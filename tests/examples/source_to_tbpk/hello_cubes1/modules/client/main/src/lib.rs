@@ -1,6 +1,6 @@
 //! Spawns a camera, a light, a floor and a grid of colored cubes, then every
 //! frame spins and bobs the cubes in place through a MIRROR query: the host
-//! copies the rows into this script's memory before the stage, the script
+//! copies the rows into this module's memory before the stage, the module
 //! edits them there, and the host writes the edited rows back after it.
 
 use std::cell::Cell;
@@ -115,7 +115,7 @@ fn spin() {
     log(&(1.0 / FrameInfo::get().delta_secs()).to_string())
 }
 
-/// Every entity of this script with a mesh and a transform: the cubes and the
+/// Every entity of this module with a mesh and a transform: the cubes and the
 /// floor. Mirrored on first use; after that the host keeps the copy current.
 type Meshes = Mirror<(Read<Mesh>, Write<Transform>)>;
 

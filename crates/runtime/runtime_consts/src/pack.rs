@@ -46,7 +46,7 @@ pub const RESERVED_NAMES: [&str; 22] = [
 pub const SELF_NAMESPACE: &str = "self";
 /// the manifest a dev directory is read from, at its root
 pub const DEV_MANIFEST_FILE: &str = "manifest.toml";
-/// extension every script file must have
-pub const SCRIPT_EXTENSION: &str = ".wasm";
+/// extension every module file must have
+pub const MODULE_EXTENSION: &str = ".wasm";
 /// name of the bevy asset source packs are served from, `pack://<pack path>`
 pub const PACK_ASSET_SOURCE: &str = "pack";

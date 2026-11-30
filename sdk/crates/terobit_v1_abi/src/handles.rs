@@ -1,7 +1,7 @@
-//! Per-script entity handles and the handle pool the HOST fills for the GUEST.
+//! Per-module entity handles and the handle pool the HOST fills for the GUEST.
 //!
-//! A [`Handle`] names one of the script's own entities. Slots index that
-//! script's table only, so a handle means nothing to any other script.
+//! A [`Handle`] names one of the module's own entities. Slots index that
+//! module's table only, so a handle means nothing to any other module.
 //!
 //! The HOST hands out handles through a [`HandlePool`] the GUEST exports (see
 //! [`HANDLE_POOL_PTR_ENDPOINT`](crate::endpoints::HANDLE_POOL_PTR_ENDPOINT)).
@@ -12,7 +12,7 @@
 //!
 //! The HOST only trusts `count`; it rewrites every entry each refill.
 
-/// A script's reference to one of its own entities.
+/// A module's reference to one of its own entities.
 ///
 /// | bytes      | field      |
 /// |------------|------------|

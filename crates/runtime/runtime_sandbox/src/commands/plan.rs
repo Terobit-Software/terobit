@@ -22,7 +22,7 @@ use terobit_v1_abi::{
 use crate::{
     commands::util::decode_components::{ComponentKind, DecodeComponentsError, Decoded},
     handles::{HandleError, HandleTable, SlotState},
-    owned::{ScriptId, ScriptOwned},
+    owned::{ModuleId, ModuleOwned},
 };
 
 /// One checked record, ready to apply.
@@ -260,12 +260,12 @@ pub fn split_handle(payload: &[u8]) -> Result<(Handle, &[u8]), RecordError> {
 
 /// Applies checked steps in order. Every step was checked, so a failure here
 /// is a host bug; it is logged and the step skipped.
-pub fn apply(world: &mut World, script: ScriptId, table: &mut HandleTable, steps: Vec<Step>) {
+pub fn apply(world: &mut World, module: ModuleId, table: &mut HandleTable, steps: Vec<Step>) {
     for step in steps {
         match step {
             Step::Spawn { handle, components } => {
                 let spawned =
-                    table.bind_with(handle, || world.spawn(ScriptOwned { script, handle }).id());
+                    table.bind_with(handle, || world.spawn(ModuleOwned { module, handle }).id());
                 match spawned {
                     Ok(entity) => insert_all(world, entity, components),
                     Err(e) => tracing::error!(

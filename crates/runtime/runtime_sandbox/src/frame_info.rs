@@ -8,7 +8,7 @@ use bevy::{
 use snafu::{OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{endpoints, frame_info::FrameInfo};
 
-use crate::{RuntimeSandboxResource, ScriptInstance};
+use crate::{ModuleInstance, RuntimeSandboxResource};
 
 #[derive(Debug, Snafu)]
 pub enum WriteFrameInfoError {
@@ -58,14 +58,14 @@ pub fn write_frame_info(
 /// Writes the current frame's [`FrameInfo`] into every instance, then advances
 /// its frame counter. Runs once per frame, before the first update stage.
 pub fn write_frame_info_update(mut sandbox: ResMut<RuntimeSandboxResource>, time: Res<Time>) {
-    for script in sandbox.instances.iter_mut().filter(|s| !s.poisoned) {
-        let ScriptInstance {
+    for module in sandbox.instances.iter_mut().filter(|s| !s.poisoned) {
+        let ModuleInstance {
             instance,
             store,
             loaded_at,
             frame,
             ..
-        } = script;
+        } = module;
 
         let info = FrameInfo {
             delta_secs: time.delta_secs_f64(),

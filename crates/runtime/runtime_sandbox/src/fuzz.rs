@@ -1,7 +1,7 @@
 //! Differential fuzz harness for the command, DIRECT and MIRROR paths.
 //!
 //! [`run`] plays one [`FuzzInput`] through two sides, each its own `World`,
-//! script state and guest memory, built identically:
+//! module state and guest memory, built identically:
 //!
 //! - the DIRECT side writes components with DIRECT `set` and `set_range`
 //! - the MIRROR side writes the same components into its mirror's columns and
@@ -9,14 +9,14 @@
 //!
 //! Everything else (command buffers, host changes between stages, garbage in
 //! the handle pool, notice and status pointers) is the same on both. A pure
-//! Rust `model::Model` tracks what every script entity's components should
+//! Rust `model::Model` tracks what every module entity's components should
 //! be. After every flush and every stage the harness asserts (see
 //! `side::Pair::check`):
 //!
-//! - both sides, and the model, agree on every script entity's components
+//! - both sides, and the model, agree on every module entity's components
 //! - both sides have the same handle table, pool and notice queue
 //! - both sides got the same command statuses and write acceptances
-//! - entities the script doesn't own are untouched
+//! - entities the module doesn't own are untouched
 //! - nothing is left bound after a stage: no world pointer, no DIRECT views
 //!
 //! A failed check panics, which the fuzzer records as a crash. Places where
@@ -163,16 +163,16 @@ impl Comp {
     }
 }
 
-/// An entity in the world before the script runs.
+/// An entity in the world before the module runs.
 #[derive(Debug, Clone, Arbitrary)]
 pub struct Seed {
-    /// 0 and 1: the script's (spawned through commands); 2: a host entity;
-    /// 3: another script's.
+    /// 0 and 1: the module's (spawned through commands); 2: a host entity;
+    /// 3: another module's.
     pub owner: u8,
     pub comps: Vec<Comp>,
 }
 
-/// What the script does during a stage.
+/// What the module does during a stage.
 #[derive(Debug, Clone, Arbitrary)]
 pub enum Op {
     Spawn(Vec<Comp>),
@@ -217,7 +217,7 @@ pub enum Op {
     },
 }
 
-/// What host code does to the script's entities between stages.
+/// What host code does to the module's entities between stages.
 #[derive(Debug, Clone, Arbitrary)]
 pub enum HostOp {
     /// Inserts or replaces a component, if the value is valid.

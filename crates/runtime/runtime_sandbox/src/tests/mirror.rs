@@ -21,8 +21,8 @@ use crate::{
     commands::util::decode_components::ComponentKind,
     direct::{self, Access},
     mirror::{
-        MirrorRegistry, ReserveTrapped, ScriptView,
-        journal::ScriptStructureLog,
+        MirrorRegistry, ModuleView, ReserveTrapped,
+        journal::ModuleStructureLog,
         layout::mirror_bytes,
         sync_mirror, sync_mirrors,
         vec_guest::{ReserveMode, VecGuest},
@@ -65,8 +65,8 @@ fn sync_with(h: &mut Harness, guest: &mut VecGuest) -> Result<(), ReserveTrapped
         mirrors,
         ..
     } = &mut h.state;
-    let view = ScriptView {
-        script: *id,
+    let view = ModuleView {
+        module: *id,
         table: handles,
         queries,
     };
@@ -87,8 +87,8 @@ fn writeback(h: &mut Harness, guest: &mut VecGuest) {
         mirrors,
         ..
     } = &mut h.state;
-    let view = ScriptView {
-        script: *id,
+    let view = ModuleView {
+        module: *id,
         table: handles,
         queries,
     };
@@ -242,7 +242,7 @@ fn structural_changes_move_rows_in_and_out() {
     assert_eq!((g.header(q).len, g.header(q).added), (3, 3));
     assert_eq!(xs(&g, q).len(), 3);
 
-    // a spawn with both moves in; a host despawn, the script's own despawn
+    // a spawn with both moves in; a host despawn, the module's own despawn
     // and a removed mesh move out
     let mut both = transform_component_at([7.0, 0.0, 0.0]);
     both.extend_from_slice(&mesh);
@@ -305,11 +305,11 @@ fn journal_overflow_falls_back_to_a_full_resync() {
     let q = mirror(&mut h, &mut g, &[(ACCESS_READ, TRANSFORM_COMPONENT_ID)]);
     sync(&mut h, &mut g);
 
-    let script = h.state.id();
+    let module = h.state.id();
     let other = h.world.spawn_empty().id();
-    if let Some(mut log) = h.world.get_resource_mut::<ScriptStructureLog>() {
+    if let Some(mut log) = h.world.get_resource_mut::<ModuleStructureLog>() {
         for _ in 0..=MAX_MIRROR_JOURNAL {
-            log.touch(script, other);
+            log.touch(module, other);
         }
     }
     sync(&mut h, &mut g);
@@ -523,7 +523,7 @@ fn reserve_grows_and_failures_are_reported() {
     assert_eq!(g.header(q).len, 5);
     assert!(stats(&h, q).full);
 
-    // a trap comes back as an error, for the caller to poison the script
+    // a trap comes back as an error, for the caller to poison the module
     spawn_row(&mut h, 1);
     g.mode = ReserveMode::Trap;
     assert!(sync_with(&mut h, &mut g).is_err());
@@ -561,7 +561,7 @@ fn the_caps_fail_the_sync_without_calling_reserve() {
     );
     assert_eq!(g.reserves, 0);
 
-    // the byte cap counts every mirror of the script
+    // the byte cap counts every mirror of the module
     let q2 = register(&mut h, &[(ACCESS_WRITE, TRANSFORM_COMPONENT_ID)]);
     let terms2 = h
         .state
@@ -816,8 +816,8 @@ fn registering_syncs_one_mirror_and_leaves_the_journal() {
         mirrors,
         ..
     } = &mut h.state;
-    let view = ScriptView {
-        script: *id,
+    let view = ModuleView {
+        module: *id,
         table: handles,
         queries,
     };
@@ -827,7 +827,7 @@ fn registering_syncs_one_mirror_and_leaves_the_journal() {
     // the spawns' journal entries are still there for the next stage
     let left = h
         .world
-        .get_resource_mut::<ScriptStructureLog>()
+        .get_resource_mut::<ModuleStructureLog>()
         .map(|mut log| log.take(*id).entities.len());
     assert!(left.is_some_and(|n| n > 0));
 }

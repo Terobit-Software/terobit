@@ -3,9 +3,9 @@
 pub struct FrameInfo {
     /// Seconds since the previous frame.
     pub delta_secs: f64,
-    /// Seconds since the script was loaded.
+    /// Seconds since the module was loaded.
     pub elapsed_secs: f64,
-    /// Number of frames since the script was loaded, starting at 0.
+    /// Number of frames since the module was loaded, starting at 0.
     pub frame: u64,
 }
 

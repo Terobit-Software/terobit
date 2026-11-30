@@ -1,27 +1,27 @@
-//! checks a script only imports from host modules terobit provides.
+//! checks a module only imports from host modules terobit provides.
 //!
-//! tbman v1 says a script may only import from versioned host modules
+//! tbman v1 says a module may only import from versioned host modules
 //! (`terobit_v1`, ...), no wasi and nothing else. the pack writer runs this
-//! before packing a script and the sandbox runs it again before compiling one,
+//! before packing a module and the sandbox runs it again before compiling one,
 //! so a bad import is caught with a clear error instead of a link failure
 
 use runtime_consts::sandbox::HOST_MODULES;
 use snafu::{ResultExt, Snafu, ensure};
 
-/// a script's imports couldn't be read, or it imports something the host
+/// a module's imports couldn't be read, or it imports something the host
 /// doesn't provide
 #[derive(Debug, Snafu)]
-pub enum ScriptImportError {
+pub enum ModuleImportError {
     #[snafu(display("not a valid wasm module"))]
     Parse {
         source: wasmparser::BinaryReaderError,
     },
 
-    #[snafu(display("is a wasm component, but scripts must be core wasm modules"))]
+    #[snafu(display("is a wasm component, but modules must be core wasm modules"))]
     Component,
 
     #[snafu(display(
-        "imports `{module}::{name}`, but scripts may only import from {}",
+        "imports `{module}::{name}`, but modules may only import from {}",
         allowed_modules()
     ))]
     ForeignImport { module: String, name: String },
@@ -36,7 +36,7 @@ fn allowed_modules() -> String {
 }
 
 /// fails on the first import whose module isn't in [`HOST_MODULES`]
-pub fn check_script_imports(wasm: &[u8]) -> Result<(), ScriptImportError> {
+pub fn check_module_imports(wasm: &[u8]) -> Result<(), ModuleImportError> {
     for payload in wasmparser::Parser::new(0).parse_all(wasm) {
         match payload.context(ParseSnafu)? {
             wasmparser::Payload::Version {
@@ -87,12 +87,12 @@ mod tests {
     #[test]
     fn accepts_terobit_v1() {
         let wasm = module_importing(&[("terobit_v1", "log"), ("terobit_v1", "set_title")]);
-        check_script_imports(&wasm).unwrap();
+        check_module_imports(&wasm).unwrap();
     }
 
     #[test]
     fn accepts_no_imports() {
-        check_script_imports(&module_importing(&[])).unwrap();
+        check_module_imports(&module_importing(&[])).unwrap();
     }
 
     #[test]
@@ -105,8 +105,8 @@ mod tests {
             "terobit_v1x",
         ] {
             let wasm = module_importing(&[("terobit_v1", "log"), (module, "f")]);
-            match check_script_imports(&wasm) {
-                Err(ScriptImportError::ForeignImport { module: m, name }) => {
+            match check_module_imports(&wasm) {
+                Err(ModuleImportError::ForeignImport { module: m, name }) => {
                     assert_eq!((m.as_str(), name.as_str()), (module, "f"));
                 }
                 other => panic!("`{module}` should be refused, got {other:?}"),
@@ -117,8 +117,8 @@ mod tests {
     #[test]
     fn refuses_garbage() {
         assert!(matches!(
-            check_script_imports(b"not wasm"),
-            Err(ScriptImportError::Parse { .. })
+            check_module_imports(b"not wasm"),
+            Err(ModuleImportError::Parse { .. })
         ));
     }
 }

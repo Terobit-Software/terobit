@@ -39,7 +39,7 @@ fn encode_components(components: &[(ComponentId, Vec<u8>)], payload: &mut Vec<u8
     }
 }
 
-/// Despawns an entity this script spawned.
+/// Despawns an entity this module spawned.
 pub struct Despawn {
     handle: Handle,
 }
@@ -61,7 +61,7 @@ impl Command for Despawn {
     }
 }
 
-/// Inserts components onto an entity this script spawned, replacing any it
+/// Inserts components onto an entity this module spawned, replacing any it
 /// already has.
 pub struct Insert {
     handle: Handle,
@@ -87,7 +87,7 @@ impl Command for Insert {
     }
 }
 
-/// Removes components from an entity this script spawned.
+/// Removes components from an entity this module spawned.
 pub struct Remove {
     handle: Handle,
     ids: &'static [ComponentId],

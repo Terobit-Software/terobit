@@ -1,6 +1,6 @@
 //! `cargo xtask pkgen`: builds `.tbpk` packs from a dev directory. it stands in
-//! for the editor's publish step until the editor exists. each target's scripts
-//! are built first, see [`crate::scripts`]
+//! for the editor's publish step until the editor exists. each target's modules
+//! are built first, see [`crate::modules`]
 
 use std::fmt;
 use std::num::ParseIntError;
@@ -14,7 +14,7 @@ use runtime_consts::paths::TBPK_GENERATOR_OUT;
 use snafu::{Report, ResultExt, Snafu, ensure};
 use tracing::{error, info, warn};
 
-use crate::scripts::{self, ScriptError};
+use crate::modules::{self, ModuleError};
 
 #[derive(Debug, Args)]
 pub struct PkgenArgs {
@@ -37,7 +37,7 @@ pub struct PkgenArgs {
     #[arg(long, value_parser = parse_zstd_level, default_value_t = ZstdLevel(Some(ZSTD_LEVEL)))]
     pub zstd_level: ZstdLevel,
 
-    /// Pass `--final` to each script's build.py
+    /// Pass `--final` to each module's build.py
     #[arg(long = "final")]
     pub r#final: bool,
 }
@@ -107,15 +107,15 @@ pub enum PkgenError {
         source: Box<PackWriterError>,
     },
 
-    #[snafu(display("failed to read the loaded manifest to build the {target:?} scripts"))]
-    ScriptsManifest {
+    #[snafu(display("failed to read the loaded manifest to build the {target:?} modules"))]
+    ModulesManifest {
         target: Target,
         #[snafu(source(from(PackWriterError, Box::new)))]
         source: Box<PackWriterError>,
     },
 
-    #[snafu(display("failed to build the {target:?} scripts"))]
-    BuildScripts { target: Target, source: ScriptError },
+    #[snafu(display("failed to build the {target:?} modules"))]
+    BuildModules { target: Target, source: ModuleError },
 
     #[snafu(display("failed to build the {target:?} pack"))]
     BuildPack {
@@ -211,8 +211,8 @@ fn write_pack(
 ) -> Result<(), PkgenError> {
     let source = writer
         .get_manifest_source()
-        .context(ScriptsManifestSnafu { target })?;
-    scripts::build_side(source, target, is_final).context(BuildScriptsSnafu { target })?;
+        .context(ModulesManifestSnafu { target })?;
+    modules::build_side(source, target, is_final).context(BuildModulesSnafu { target })?;
     writer
         .build_tbpk(target)
         .context(BuildPackSnafu { target })?;

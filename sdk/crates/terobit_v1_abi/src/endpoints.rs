@@ -1,4 +1,4 @@
-/// Called after the script is loaded and host resources are initialized.
+/// Called after the module is loaded and host resources are initialized.
 ///
 /// `fn()` -> `()`
 ///
@@ -125,5 +125,5 @@ pub const DESPAWN_NOTICES_PTR_ENDPOINT: &str = "_terobit_v1_despawn_notices_ptr"
 /// (query id, rows needed) -> (0, or a negative value if it couldn't grow)
 ///
 /// A guest that never mirrors a query doesn't need it. A trap here poisons
-/// the script like any other.
+/// the module like any other.
 pub const MIRROR_RESERVE_ENDPOINT: &str = "_terobit_v1_mirror_reserve";

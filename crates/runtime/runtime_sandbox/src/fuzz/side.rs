@@ -26,8 +26,8 @@ use crate::{
     commands::{apply_buffer, parse_prefix, util::decode_components::ComponentKind, write_status},
     direct::{self, Access},
     host::state::with_world,
-    mirror::{ScriptView, sync_mirror, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
-    owned::{ScriptId, ScriptOwned, drain_despawns, write_notices},
+    mirror::{ModuleView, sync_mirror, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
+    owned::{ModuleId, ModuleOwned, drain_despawns, write_notices},
 };
 
 /// Bytes of the guest buffer that holds the handle pool (at 0) and takes
@@ -35,8 +35,8 @@ use crate::{
 const POOL_MEMORY: usize = 16 * 1024;
 /// Bytes of scratch memory DIRECT calls read and write.
 const SCRATCH: usize = 64 * 1024;
-/// The script entities of other scripts are marked with this.
-const OTHER_SCRIPT: ScriptId = ScriptId(u32::MAX - 7);
+/// The module entities of other modules are marked with this.
+const OTHER_MODULE: ModuleId = ModuleId(u32::MAX - 7);
 
 fn engine() -> &'static wasmtime::Engine {
     static ENGINE: OnceLock<wasmtime::Engine> = OnceLock::new();
@@ -138,8 +138,8 @@ impl Ctx<'_> {
             mirrors,
             ..
         } = &mut *self.state;
-        let view = ScriptView {
-            script: *id,
+        let view = ModuleView {
+            module: *id,
             table: handles,
             queries,
         };
@@ -161,8 +161,8 @@ impl Ctx<'_> {
             mirrors,
             ..
         } = &mut *self.state;
-        let view = ScriptView {
-            script: *id,
+        let view = ModuleView {
+            module: *id,
             table: handles,
             queries,
         };
@@ -284,11 +284,11 @@ impl Ctx<'_> {
 
 /// What the harness tracks across both sides.
 struct Shared {
-    /// What each side's script entities should hold.
+    /// What each side's module entities should hold.
     model: [Model; 2],
-    /// Every handle the script has named, stale ones included.
+    /// Every handle the module has named, stale ones included.
     known: Vec<Handle>,
-    /// Entities the script doesn't own, and what they held at the start.
+    /// Entities the module doesn't own, and what they held at the start.
     foreign: Vec<(Entity, Cells)>,
     query: Option<u32>,
     terms: Vec<(Access, ComponentKind)>,
@@ -369,7 +369,7 @@ impl Pair {
             },
         };
 
-        // host and other scripts' entities first, the same on both sides
+        // host and other modules' entities first, the same on both sides
         for seed in input.seeds.iter().take(MAX_SEEDS) {
             match seed.owner % 4 {
                 2 | 3 => {
@@ -377,8 +377,8 @@ impl Pair {
                     for side in [&mut pair.d, &mut pair.m] {
                         let mut e = side.world.spawn_empty();
                         if seed.owner % 4 == 3 {
-                            e.insert(ScriptOwned {
-                                script: OTHER_SCRIPT,
+                            e.insert(ModuleOwned {
+                                module: OTHER_MODULE,
                                 handle: Handle {
                                     slot: 0,
                                     generation: 0,
@@ -410,7 +410,7 @@ impl Pair {
                 _ => {}
             }
         }
-        // the script's seeds, spawned through one command buffer
+        // the module's seeds, spawned through one command buffer
         let spawns: Vec<Op> = input
             .seeds
             .iter()
@@ -475,8 +475,8 @@ impl Pair {
                 mirrors,
                 ..
             } = &mut *c.state;
-            let view = ScriptView {
-                script: *id,
+            let view = ModuleView {
+                module: *id,
                 table: handles,
                 queries,
             };
@@ -603,13 +603,13 @@ impl Pair {
                     "{when}: a foreign entity changed"
                 );
             }
-            // every entity marked as the script's is bound to its handle
-            let script = c.state.id;
+            // every entity marked as the module's is bound to its handle
+            let module = c.state.id;
             let mut owned = 0;
-            let mut q = c.world.try_query::<(Entity, &ScriptOwned)>();
+            let mut q = c.world.try_query::<(Entity, &ModuleOwned)>();
             if let Some(q) = q.as_mut() {
                 for (entity, marker) in q.iter(c.world) {
-                    if marker.script == script {
+                    if marker.module == module {
                         owned += 1;
                         assert_eq!(
                             c.state.handles.resolve(marker.handle, c.world),
@@ -1019,7 +1019,7 @@ impl Shared {
             {
                 cells[index(kind)] = Some(*v);
             }
-            // MIRROR: the script writes each row; each is checked alone
+            // MIRROR: the module writes each row; each is checked alone
             self.mirror_write(m, q, *handle, kind, bytes, *value);
         }
     }

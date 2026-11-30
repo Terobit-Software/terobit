@@ -6,7 +6,7 @@
 //! ever written, never trusted.
 //!
 //! - [`sync_mirrors`] runs before every stage and after every flush. It
-//!   re-checks the entities in the script's structure [`journal`], appends new
+//!   re-checks the entities in the module's structure [`journal`], appends new
 //!   matches and swap-removes old ones, then copies the components that changed
 //!   since the last sync. Change ticks come from Bevy: each column is one pass
 //!   over the dense tick column of the matching archetypes, and only changed
@@ -27,7 +27,7 @@ use bevy::ecs::{
     query::With,
     world::{Ref, World},
 };
-use runtime_consts::sandbox::{MAX_MIRROR_ROWS, MAX_SCRIPT_MIRROR_BYTES};
+use runtime_consts::sandbox::{MAX_MIRROR_ROWS, MAX_MODULE_MIRROR_BYTES};
 use snafu::Snafu;
 use terobit_v1_abi::{
     ecs::{
@@ -48,8 +48,8 @@ use crate::{
     },
     direct::{Access, DirectError, QueryRegistry, matching_rows},
     handles::{HandleTable, SlotState},
-    owned::{ScriptId, ScriptOwned},
-    render::{ScriptColor, ScriptMesh},
+    owned::{ModuleId, ModuleOwned},
+    render::{ModuleColor, ModuleMesh},
 };
 
 pub mod journal;
@@ -57,7 +57,7 @@ pub mod layout;
 #[doc(hidden)]
 pub mod vec_guest;
 
-use journal::{Journal, ScriptStructureLog};
+use journal::{Journal, ModuleStructureLog};
 use layout::{Layout, LayoutError, mirror_bytes, read_layout, span};
 
 /// Why a sync or writeback of one mirror didn't happen. Each maps to the
@@ -70,7 +70,7 @@ pub enum MirrorError {
     #[snafu(display("mirror needs {rows} rows, the max is {max}"))]
     TooManyRows { rows: usize, max: u32 },
 
-    #[snafu(display("script mirrors need {bytes} bytes, the max is {max}"))]
+    #[snafu(display("module mirrors need {bytes} bytes, the max is {max}"))]
     TooManyBytes { bytes: u64, max: u64 },
 
     #[snafu(display("guest has no mirror reserve export"))]
@@ -100,7 +100,7 @@ impl MirrorError {
     }
 }
 
-/// The guest's reserve export trapped; the script must be poisoned.
+/// The guest's reserve export trapped; the module must be poisoned.
 #[derive(Debug, Snafu)]
 #[snafu(display("guest mirror reserve export trapped for query {query}"))]
 pub struct ReserveTrapped {
@@ -153,7 +153,7 @@ pub struct Mirror {
     layout: Option<Layout>,
     /// The guest's columns may not match `rows`: rewrite every row next sync.
     resync: bool,
-    /// Column bytes the last good sync needed, for the per-script cap.
+    /// Column bytes the last good sync needed, for the per-module cap.
     bytes: u64,
     stats: SyncStats,
 }
@@ -192,7 +192,7 @@ impl Mirror {
     }
 }
 
-/// One script's mirrors.
+/// One module's mirrors.
 #[derive(Debug)]
 pub struct MirrorRegistry {
     mirrors: Vec<Mirror>,
@@ -202,7 +202,7 @@ pub struct MirrorRegistry {
 
 impl Default for MirrorRegistry {
     fn default() -> Self {
-        Self::with_limits(MAX_MIRROR_ROWS, MAX_SCRIPT_MIRROR_BYTES)
+        Self::with_limits(MAX_MIRROR_ROWS, MAX_MODULE_MIRROR_BYTES)
     }
 }
 
@@ -241,42 +241,42 @@ impl MirrorRegistry {
     }
 }
 
-/// What a sync needs from the script that isn't in guest memory.
-pub struct ScriptView<'a> {
-    pub script: ScriptId,
+/// What a sync needs from the module that isn't in guest memory.
+pub struct ModuleView<'a> {
+    pub module: ModuleId,
     pub table: &'a HandleTable,
     pub queries: &'a QueryRegistry,
 }
 
-/// The handle of `entity`, if it is the script's, bound, and has every term.
+/// The handle of `entity`, if it is the module's, bound, and has every term.
 fn member(
     world: &World,
-    view: &ScriptView,
+    view: &ModuleView,
     terms: &[(Access, ComponentKind)],
     entity: Entity,
 ) -> Option<Handle> {
     let e = world.get_entity(entity).ok()?;
-    let owned = e.get::<ScriptOwned>()?;
-    let ok = owned.script == view.script
+    let owned = e.get::<ModuleOwned>()?;
+    let ok = owned.module == view.module
         && view.table.state(owned.handle) == Some(SlotState::Bound(entity))
         && terms.iter().all(|(_, kind)| kind.is_on(e));
     ok.then_some(owned.handle)
 }
 
-/// Syncs every mirror of a script, draining its structure journal.
+/// Syncs every mirror of a module, draining its structure journal.
 ///
 /// `flush` skips mirrors the guest marked busy. Only a trap in the reserve
 /// export is an error; everything else is reported in the mirror's header.
 pub fn sync_mirrors(
     world: &mut World,
-    view: &ScriptView,
+    view: &ModuleView,
     mirrors: &mut MirrorRegistry,
     guest: &mut dyn MirrorGuest,
     flush: bool,
 ) -> Result<(), ReserveTrapped> {
     let journal = world
-        .get_resource_mut::<ScriptStructureLog>()
-        .map(|mut log| log.take(view.script))
+        .get_resource_mut::<ModuleStructureLog>()
+        .map(|mut log| log.take(view.module))
         .unwrap_or_default();
     for index in 0..mirrors.mirrors.len() {
         sync_at(world, view, mirrors, index, guest, &journal, flush)?;
@@ -288,7 +288,7 @@ pub fn sync_mirrors(
 /// journal is left for the next [`sync_mirrors`].
 pub fn sync_mirror(
     world: &mut World,
-    view: &ScriptView,
+    view: &ModuleView,
     mirrors: &mut MirrorRegistry,
     query: u32,
     guest: &mut dyn MirrorGuest,
@@ -314,7 +314,7 @@ pub fn sync_mirror(
 /// Syncs `mirrors[index]` and writes its `sync_code`. Returns that code.
 fn sync_at(
     world: &mut World,
-    view: &ScriptView,
+    view: &ModuleView,
     mirrors: &mut MirrorRegistry,
     index: usize,
     guest: &mut dyn MirrorGuest,
@@ -385,7 +385,7 @@ fn layout_of(
 #[allow(clippy::too_many_arguments)]
 fn sync_one(
     world: &mut World,
-    view: &ScriptView,
+    view: &ModuleView,
     m: &mut Mirror,
     terms: &[(Access, ComponentKind)],
     guest: &mut dyn MirrorGuest,
@@ -561,16 +561,16 @@ fn sync_one(
     Ok(())
 }
 
-/// Rows from scratch: every bound handle of the script that matches, in slot
+/// Rows from scratch: every bound handle of the module that matches, in slot
 /// order.
 fn rebuild(
     world: &mut World,
-    view: &ScriptView,
+    view: &ModuleView,
     m: &mut Mirror,
     terms: &[(Access, ComponentKind)],
 ) {
     let kinds: Vec<ComponentKind> = terms.iter().map(|(_, k)| *k).collect();
-    m.rows = matching_rows(world, view.script, view.table, &kinds);
+    m.rows = matching_rows(world, view.module, view.table, &kinds);
     m.index.clear();
     for (row, (_, entity)) in m.rows.iter().enumerate() {
         m.index.insert(*entity, row as u32);
@@ -581,7 +581,7 @@ fn rebuild(
 /// that stopped matching. Rows that need a full copy go in `fresh`.
 fn apply_journal(
     world: &World,
-    view: &ScriptView,
+    view: &ModuleView,
     m: &mut Mirror,
     terms: &[(Access, ComponentKind)],
     entities: &[Entity],
@@ -667,12 +667,12 @@ fn copy_column(
             Some(encode_transform(t))
         }),
         ComponentKind::Mesh => {
-            scan::<ScriptMesh, _>(world, pick, index, memory, data, stale, |m| {
+            scan::<ModuleMesh, _>(world, pick, index, memory, data, stale, |m| {
                 Some(encode_mesh(m))
             })
         }
         ComponentKind::Color => {
-            scan::<ScriptColor, _>(world, pick, index, memory, data, stale, |c| {
+            scan::<ModuleColor, _>(world, pick, index, memory, data, stale, |c| {
                 Some(encode_color(c))
             })
         }
@@ -683,7 +683,7 @@ fn copy_column(
     }
 }
 
-/// One pass over every script entity with `T`: the tick check is on Bevy's
+/// One pass over every module entity with `T`: the tick check is on Bevy's
 /// dense tick column, and only wanted members are looked up and copied.
 fn scan<T: Component, A: bytemuck::Pod>(
     world: &mut World,
@@ -698,7 +698,7 @@ fn scan<T: Component, A: bytemuck::Pod>(
         return 0;
     }
     let mut copied = 0;
-    let mut query = world.query_filtered::<(Entity, Ref<T>), With<ScriptOwned>>();
+    let mut query = world.query_filtered::<(Entity, Ref<T>), With<ModuleOwned>>();
     for (entity, value) in query.iter(world) {
         if !pick.wants(value.last_changed()) {
             continue;
@@ -772,11 +772,11 @@ pub struct WritebackStatus {
     pub first_bad_row: u32,
 }
 
-/// Writes back every mirror of a script and fills in each header's writeback
+/// Writes back every mirror of a module and fills in each header's writeback
 /// fields. `flush` skips mirrors the guest marked busy.
 pub fn writeback_mirrors(
     world: &mut World,
-    view: &ScriptView,
+    view: &ModuleView,
     mirrors: &mut MirrorRegistry,
     memory: &mut [u8],
     flush: bool,
@@ -814,7 +814,7 @@ pub fn writeback_mirrors(
 
 fn writeback_one(
     world: &mut World,
-    view: &ScriptView,
+    view: &ModuleView,
     m: &mut Mirror,
     terms: &[(Access, ComponentKind)],
     memory: &mut [u8],
@@ -902,7 +902,7 @@ fn writeback_one(
 #[allow(clippy::too_many_arguments)]
 fn write_row(
     world: &mut World,
-    view: &ScriptView,
+    view: &ModuleView,
     m: &Mirror,
     id: u32,
     data: u32,

@@ -40,7 +40,7 @@ pub struct ManifestV1 {
     /// sorted by path, byte order
     pub files: Vec<FileEntry>,
     pub assets: Vec<AssetEntry>,
-    pub scripts: Vec<ScriptEntry>,
+    pub modules: Vec<ModuleEntry>,
     /// the pack index, which says where every file's bytes are and holds every
     /// chunk's hash
     pub index: IndexRef,
@@ -79,7 +79,7 @@ pub struct AssetEntry {
 }
 
 #[derive(serde::Serialize)]
-pub struct ScriptEntry {
+pub struct ModuleEntry {
     /// `namespace:name`, see conventions
     pub id: String,
     /// index into `files`, must be a `.wasm` file

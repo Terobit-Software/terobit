@@ -8,10 +8,10 @@ use crate::ecs::{
     handles,
 };
 
-/// A handle to an entity this script spawned, returned by
+/// A handle to an entity this module spawned, returned by
 /// [`EntityBuilder::spawn`].
 ///
-/// Only valid inside this script. Once the entity is gone the handle goes
+/// Only valid inside this module. Once the entity is gone the handle goes
 /// stale and never refers to a different entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -22,7 +22,7 @@ impl Entity {
         Self(handle)
     }
 
-    /// The slot in this script's handle table.
+    /// The slot in this module's handle table.
     pub fn slot(&self) -> u32 {
         self.0.slot
     }

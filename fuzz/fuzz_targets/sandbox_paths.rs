@@ -1,4 +1,4 @@
-//! Plays arbitrary scripts through the DIRECT and MIRROR paths side by side
+//! Plays arbitrary modules through the DIRECT and MIRROR paths side by side
 //! and checks they agree. See `runtime_sandbox::fuzz`.
 
 #![no_main]

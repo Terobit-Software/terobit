@@ -15,7 +15,7 @@ disagree, one of them is a bug.
 | `.tbres` | `TBRS` | resource, undefined                                           | -       | stub   |
 
 standard formats (`.wasm`, `.glb`, `.png`, ...) are stored in packs as-is and aren't
-documented here. scripts are plain `.wasm` modules, see [tbman v1](tbman/v1.md#scripts).
+documented here. modules are plain `.wasm` modules, see [tbman v1](tbman/v1.md#modules).
 
 ## how they fit together
 

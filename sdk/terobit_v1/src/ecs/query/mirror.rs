@@ -2,7 +2,7 @@
 //!
 //! Each mirrored query owns a [`Store`]: the header the host reads, the
 //! handle column, one data column per term and a dirty bitset per Write term.
-//! Stores live in a thread local for the life of the script, boxed so the
+//! Stores live in a thread local for the life of the module, boxed so the
 //! header never moves. Columns only move in the reserve export, which the
 //! host calls during a sync, and which refuses while a [`Mirror`] is alive.
 
@@ -201,7 +201,7 @@ fn stays_mirrored(code: i32) -> bool {
     )
 }
 
-/// The rows of `F` copied into this script's memory, read and written
+/// The rows of `F` copied into this module's memory, read and written
 /// without host calls. See `terobit_v1_abi::ecs::mirror`.
 ///
 /// ```rust,ignore
@@ -321,7 +321,7 @@ pub struct MirrorChanges {
 
 impl<F: QueryFilter> Mirror<F> {
     fn store(&self) -> &Store {
-        // SAFETY: the store lives for the life of the script, and this
+        // SAFETY: the store lives for the life of the module, and this
         // `Mirror` is its only borrower while alive (`borrowed`)
         unsafe { self.store.as_ref() }
     }

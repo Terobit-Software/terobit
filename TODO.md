@@ -53,9 +53,9 @@ Roughly in the order they depend on each other.
 - [ ] **F5. Server.** `terobit_server` prints "Hello, world!". See its
   [README](bins/terobit_server/README.md) for the plan.
 
-- [ ] **F6. Script sandbox.** `runtime_sandbox` is an empty file and nothing depends on it.
-  Scripts are plain `.wasm` that may only import versioned `terobit_v1`, `terobit_v2`, ...
-  host modules, with no WASI ([tbman v1 scripts](docs/formats/tbman/v1.md#scripts)). Pick a
+- [ ] **F6. Module sandbox.** `runtime_sandbox` is an empty file and nothing depends on it.
+  Modules are plain `.wasm` that may only import versioned `terobit_v1`, `terobit_v2`, ...
+  host modules, with no WASI ([tbman v1 modules](docs/formats/tbman/v1.md#modules)). Pick a
   wasm runtime and define `terobit_v1`.
 
 - [ ] **F7. Editor.** `terobit_editor` prints "Hello, world!". See its
@@ -96,7 +96,7 @@ Roughly in the order they depend on each other.
 - [ ] **C4. Error names and messages.** `HandleError::UknownHandle` is misspelled, never
   used, and its message ends with a period (CONVENTIONS says no trailing period).
   `RegistryError` variants all start with `Failed` and say "realmid". `InvalidHandle` says
-  "asset id" when the bad id is in a scripts table.
+  "asset id" when the bad id is in a modules table.
 
 - [ ] **C5. `ClientDevPlugin` panics if run flags are missing.** It calls
   `resource::<RuntimeFlags>()` (`client_dev/src/lib.rs:24`). Use `get_resource` and warn,
@@ -138,7 +138,7 @@ Roughly in the order they depend on each other.
 - [ ] The signed "last logged in user" record (F3).
 - [ ] The signed developer token that lets a released editor play a dev directory
   ([tbpk REF](docs/formats/tbpk/REF.md#dev-directory)).
-- [ ] The `terobit_v1` host API for scripts (F6).
+- [ ] The `terobit_v1` host API for modules (F6).
 
 ## Later
 

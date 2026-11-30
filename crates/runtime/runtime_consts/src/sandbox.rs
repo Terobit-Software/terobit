@@ -2,9 +2,9 @@ use core::time::Duration;
 
 use crate::units::MIB;
 
-/// wasm import modules this build of the host provides. a script may only
+/// wasm import modules this build of the host provides. a module may only
 /// import from these, the pack writer and the loader both refuse anything else
-/// (tbman v1, "scripts"). a new api version adds its module here, and old ones
+/// (tbman v1, "modules"). a new api version adds its module here, and old ones
 /// stay as long as games use them
 pub const HOST_MODULES: &[&str] = &["terobit_v1"];
 
@@ -33,29 +33,29 @@ pub const WASM_CYCLE_TICKS: u64 = budget_ticks(WASM_CYCLE_BUDGET);
 /// epoch ticks for an instance's main entrypoint
 pub const MAIN_WASM_TICKS: u64 = budget_ticks(MAIN_WASM_BUDGET);
 
-/// max memory in bytes for one script
+/// max memory in bytes for one module
 pub const WASM_MEMORY_LIMIT: usize = (512 * MIB) as usize;
 
-/// max live entity handles one script may hold. a spawn past this is
-/// rejected. 64Ki is far more than one script should need, and caps the
-/// host's table at about 1 MiB per script
-pub const MAX_SCRIPT_HANDLES: u32 = 65_536;
+/// max live entity handles one module may hold. a spawn past this is
+/// rejected. 64Ki is far more than one module should need, and caps the
+/// host's table at about 1 MiB per module
+pub const MAX_MODULE_HANDLES: u32 = 65_536;
 
-/// max distinct script mesh shapes, and separately colors, the host keeps a
+/// max distinct module mesh shapes, and separately colors, the host keeps a
 /// shared asset for. past this, each new one gets its own asset that is freed
-/// with its entities, so a script can't grow the cache without bound
-pub const MAX_CACHED_SCRIPT_RENDER_ASSETS: usize = 1_024;
+/// with its entities, so a module can't grow the cache without bound
+pub const MAX_CACHED_MODULE_RENDER_ASSETS: usize = 1_024;
 
-/// max rows one mirrored query may hold. a script can't own more entities
-/// than it has handles, so this matches [`MAX_SCRIPT_HANDLES`]
-pub const MAX_MIRROR_ROWS: u32 = MAX_SCRIPT_HANDLES;
+/// max rows one mirrored query may hold. a module can't own more entities
+/// than it has handles, so this matches [`MAX_MODULE_HANDLES`]
+pub const MAX_MIRROR_ROWS: u32 = MAX_MODULE_HANDLES;
 
-/// max bytes of handle, component and dirty bit columns all of one script's
+/// max bytes of handle, component and dirty bit columns all of one module's
 /// mirrors may need at once. 64 MiB fits a few full size mirrors of every
-/// component while keeping a script well inside [`WASM_MEMORY_LIMIT`]
-pub const MAX_SCRIPT_MIRROR_BYTES: u64 = 64 * MIB;
+/// component while keeping a module well inside [`WASM_MEMORY_LIMIT`]
+pub const MAX_MODULE_MIRROR_BYTES: u64 = 64 * MIB;
 
-/// max entities one script's structure journal holds between two syncs. past
-/// this the journal is dropped and every mirror of the script is resynced in
+/// max entities one module's structure journal holds between two syncs. past
+/// this the journal is dropped and every mirror of the module is resynced in
 /// full, so a burst of spawns can't grow it without bound
 pub const MAX_MIRROR_JOURNAL: usize = 16_384;

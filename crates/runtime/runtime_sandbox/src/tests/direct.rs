@@ -15,14 +15,14 @@ use terobit_v1_abi::{
             DIRECT_NOT_IN_QUERY, DIRECT_NOT_WRITABLE, DIRECT_OK, DIRECT_OUT_OF_BOUNDS,
             DIRECT_RANGE_TOO_LARGE, DIRECT_ROW_GONE, DIRECT_ROW_OUT_OF_RANGE, DIRECT_STALE_VIEW,
             DIRECT_TOO_MANY_QUERIES, DIRECT_UNKNOWN_COMPONENT, DIRECT_UNKNOWN_QUERY,
-            MAX_QUERY_TERMS, MAX_RANGE_ROWS, MAX_SCRIPT_QUERIES, QueryTerm,
+            MAX_MODULE_QUERIES, MAX_QUERY_TERMS, MAX_RANGE_ROWS, QueryTerm,
         },
     },
     handles::HANDLE_LEN,
 };
 
 use super::*;
-use crate::{direct, owned::ScriptOwned};
+use crate::{direct, owned::ModuleOwned};
 
 /// Guest scratch memory the calls read and write.
 const SCRATCH_LEN: usize = 64 * 1024;
@@ -321,7 +321,7 @@ fn register_rejects_bad_term_lists() {
 }
 
 #[test]
-fn register_caps_queries_per_script() {
+fn register_caps_queries_per_module() {
     let mut h = Harness::new();
     // every component absent, With, Read or Write: far more than the cap
     let lists: Vec<Vec<(u32, u32)>> = (0..4u32.pow(5))
@@ -335,14 +335,14 @@ fn register_caps_queries_per_script() {
             }
             list
         })
-        .take(MAX_SCRIPT_QUERIES + 1)
+        .take(MAX_MODULE_QUERIES + 1)
         .collect();
 
-    for (i, list) in lists[..MAX_SCRIPT_QUERIES].iter().enumerate() {
+    for (i, list) in lists[..MAX_MODULE_QUERIES].iter().enumerate() {
         assert_eq!(register(&mut h, list), i as i32);
     }
     assert_eq!(
-        register(&mut h, &lists[MAX_SCRIPT_QUERIES]),
+        register(&mut h, &lists[MAX_MODULE_QUERIES]),
         DIRECT_TOO_MANY_QUERIES
     );
     // ones already registered are still found
@@ -350,7 +350,7 @@ fn register_caps_queries_per_script() {
 }
 
 #[test]
-fn bind_matches_only_this_scripts_entities_with_the_components() {
+fn bind_matches_only_this_modules_entities_with_the_components() {
     let mut h = Harness::new();
     let mesh = component(MESH_COMPONENT_ID, ABI_MESH);
     let mut both = transform_component();
@@ -360,13 +360,13 @@ fn bind_matches_only_this_scripts_entities_with_the_components() {
     let (only_mesh, _) = h.spawn(&mesh);
     let (bare, _) = h.spawn(&[]);
 
-    // a host entity and another script's entity, both with a transform
+    // a host entity and another module's entity, both with a transform
     h.world.spawn(Transform::default());
     let other = Harness::new();
     h.world.spawn((
         Transform::default(),
-        ScriptOwned {
-            script: other.state.id(),
+        ModuleOwned {
+            module: other.state.id(),
             handle: only_transform,
         },
     ));
@@ -387,7 +387,7 @@ fn bind_matches_only_this_scripts_entities_with_the_components() {
     assert_eq!(bind(&mut h, 99), DIRECT_UNKNOWN_QUERY);
     assert_eq!(bind(&mut h, -1), DIRECT_UNKNOWN_QUERY);
 
-    // rows come in slot order, and are the script's own handles
+    // rows come in slot order, and are the module's own handles
     let mut memory = vec![0u8; 64];
     let mut rows = Vec::new();
     for row in 0..4 {
@@ -818,7 +818,7 @@ fn set_stamps_change_ticks_and_get_does_not() {
         let e = h.world.entity(entity);
         (
             e.get_change_ticks::<Transform>().map(|t| t.changed),
-            e.get_change_ticks::<crate::render::ScriptMesh>()
+            e.get_change_ticks::<crate::render::ModuleMesh>()
                 .map(|t| t.changed),
         )
     };

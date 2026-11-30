@@ -25,6 +25,6 @@ pub mod ecs;
 #[track_caller]
 pub(crate) fn outside_sandbox(function: &str) {
     panic!(
-        "`{function}` calls the terobit host, which only exists when the script runs as wasm32 inside terobit"
+        "`{function}` calls the terobit host, which only exists when the module runs as wasm32 inside terobit"
     )
 }

@@ -14,7 +14,7 @@ use terobit_v1_abi::{
 use super::*;
 use crate::{
     commands::{ParsedBuffer, parse_from_memory, parse_prefix},
-    owned::ScriptDespawnLog,
+    owned::ModuleDespawnLog,
 };
 
 /// Everything a rejected buffer must leave alone.
@@ -86,9 +86,9 @@ fn every_rejection_reports_its_code_index_and_opcode() {
     assert_eq!(h.apply(&[despawn_record(stale)]), CommandStatus::OK);
     let (gone, gone_entity) = h.spawn(&[]);
     // gone without the observer seeing it, so only the lazy path finds it
-    h.world.remove_resource::<ScriptDespawnLog>();
+    h.world.remove_resource::<ModuleDespawnLog>();
     h.world.despawn(gone_entity);
-    h.world.init_resource::<ScriptDespawnLog>();
+    h.world.init_resource::<ModuleDespawnLog>();
 
     let mut too_short = bound.to_le_bytes().to_vec();
     too_short.pop();
@@ -267,9 +267,9 @@ fn handles_before_a_malformed_record_do_not_leak() {
 fn a_rejected_despawn_of_a_gone_entity_still_frees_the_slot() {
     let mut h = Harness::new();
     let (gone, entity) = h.spawn(&[]);
-    h.world.remove_resource::<ScriptDespawnLog>();
+    h.world.remove_resource::<ModuleDespawnLog>();
     h.world.despawn(entity);
-    h.world.init_resource::<ScriptDespawnLog>();
+    h.world.init_resource::<ModuleDespawnLog>();
 
     let status = h.apply(&[
         despawn_record(gone),
@@ -280,7 +280,7 @@ fn a_rejected_despawn_of_a_gone_entity_still_frees_the_slot() {
     ]);
 
     assert_eq!(status.code, STATUS_UNKNOWN_OPCODE);
-    // the script's despawn didn't apply, so it's told the entity is gone
+    // the module's despawn didn't apply, so it's told the entity is gone
     assert_eq!(h.table().state(gone), None);
     assert_eq!(h.queued_notices(), vec![gone]);
 }

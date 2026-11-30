@@ -12,7 +12,7 @@ use crate::{
     commands::read_and_apply_commands,
     handles::init_pool,
     host::{flush, mirror, query, state::with_world},
-    owned::{ScriptDespawnLog, on_script_owned_removed},
+    owned::{ModuleDespawnLog, on_module_owned_removed},
     update::deliver_notices,
 };
 
@@ -122,8 +122,8 @@ impl Guest {
             panic!("init pool: {e}");
         }
         let mut world = World::new();
-        world.init_resource::<ScriptDespawnLog>();
-        world.add_observer(on_script_owned_removed);
+        world.init_resource::<ModuleDespawnLog>();
+        world.add_observer(on_module_owned_removed);
         Self {
             store,
             instance,
@@ -456,7 +456,7 @@ fn guest_queries_and_moves_its_cubes() {
     g.call("_terobit_v1_main");
     g.end_of_stage();
     assert_eq!(g.status(), CommandStatus::OK);
-    // not the script's, so never a row
+    // not the module's, so never a row
     let host = g.world.spawn(Transform::default()).id();
 
     let cubes: Vec<Entity> = (0..3)

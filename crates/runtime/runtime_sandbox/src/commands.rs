@@ -99,7 +99,7 @@ pub enum ReadCommandsError {
 /// Once the pointer and length are read the buffer is cleared even if it is
 /// malformed: a rejected buffer is dropped, and the guest learns why from its
 /// [`CommandStatus`]. A buffer of [`MAX_COMMAND_BUFFER_SIZE`] or more is an
-/// error the caller poisons the script for.
+/// error the caller poisons the module for.
 pub fn read_commands(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
@@ -231,11 +231,11 @@ pub(crate) fn apply_buffer(
         queries,
         ..
     } = state;
-    let script = *id;
+    let module = *id;
     // the world may change, so no row bound before this may be used after it
     queries.clear_views();
 
-    drain_despawns(world, script, handles, notices);
+    drain_despawns(world, module, handles, notices);
     if let Err(e) = handles.sync_pool(memory) {
         tracing::warn!(
             "Guest handle pool could not be read before applying commands, spawns naming handles it took since the last refill will be rejected: {}",
@@ -260,7 +260,7 @@ pub(crate) fn apply_buffer(
 
     let status = match planned {
         Ok(steps) => {
-            plan::apply(world, script, handles, steps);
+            plan::apply(world, module, handles, steps);
             CommandStatus::OK
         }
         Err(status) => {
@@ -272,8 +272,8 @@ pub(crate) fn apply_buffer(
         }
     };
 
-    // the apply may have despawned other script entities, e.g. children
-    drain_despawns(world, script, handles, notices);
+    // the apply may have despawned other module entities, e.g. children
+    drain_despawns(world, module, handles, notices);
     handles.service_pool(memory);
     status
 }

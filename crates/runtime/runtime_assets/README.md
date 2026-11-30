@@ -66,7 +66,7 @@ fn spawn(assets: PackAssets) {
   names, at most 255 bytes (`validate_path`)
 - handles: `self:<name>`, name uses `a-z 0-9 _ - /` (`AssetHandle`)
 - manifests: `realm_id` and `owner_id` aren't 0, unknown fields are rejected, every id and
-  path is checked on load, no id is in both `[assets]` and a side's `assets`, and scripts
+  path is checked on load, no id is in both `[assets]` and a side's `assets`, and modules
   are `.wasm`
 - reading: only the shared entries and the reading side's are visible, by handle or by
   `pack://` path

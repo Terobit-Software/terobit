@@ -179,7 +179,7 @@ fn resolve_fails_once_entity_is_gone() {
 
 #[test]
 fn forged_and_rebound_handles_are_rejected() {
-    let (mut table, mut memory) = pooled_table(MAX_SCRIPT_HANDLES);
+    let (mut table, mut memory) = pooled_table(MAX_MODULE_HANDLES);
 
     let forged = Handle {
         slot: 9_999,
@@ -252,7 +252,7 @@ fn cap_limits_live_slots() {
 #[test]
 fn default_cap_is_enforced() {
     let mut table = HandleTable::default();
-    for _ in 0..MAX_SCRIPT_HANDLES {
+    for _ in 0..MAX_MODULE_HANDLES {
         assert!(table.allocate().is_ok());
     }
     assert!(matches!(
@@ -263,7 +263,7 @@ fn default_cap_is_enforced() {
 
 #[test]
 fn refill_tops_up_only_to_capacity() {
-    let (mut table, mut memory) = pooled_table(MAX_SCRIPT_HANDLES);
+    let (mut table, mut memory) = pooled_table(MAX_MODULE_HANDLES);
     assert_eq!(guest_count(&memory) as usize, HANDLE_POOL_CAPACITY);
     assert_eq!(table.live() as usize, HANDLE_POOL_CAPACITY);
 
@@ -287,7 +287,7 @@ fn refill_tops_up_only_to_capacity() {
 
 #[test]
 fn guest_tampering_with_pool_entries_is_overwritten() {
-    let (mut table, mut memory) = pooled_table(MAX_SCRIPT_HANDLES);
+    let (mut table, mut memory) = pooled_table(MAX_MODULE_HANDLES);
     let real = guest_handle(&memory, 0);
     let at = POOL_PTR as usize + 4;
     memory[at..at + 8].copy_from_slice(&[0xff; 8]);
@@ -298,7 +298,7 @@ fn guest_tampering_with_pool_entries_is_overwritten() {
 
 #[test]
 fn bad_count_leaves_state_alone() {
-    let (mut table, mut memory) = pooled_table(MAX_SCRIPT_HANDLES);
+    let (mut table, mut memory) = pooled_table(MAX_MODULE_HANDLES);
     let before = table.pooled().to_vec();
 
     for count in [HANDLE_POOL_CAPACITY as u32 + 1, u32::MAX] {
@@ -380,7 +380,7 @@ fn free_bound_rejects_reserved_and_leaves_it() {
 #[test]
 fn bound_only_resolves_bound_slots_and_changes_nothing() {
     let mut world = World::new();
-    let (mut table, mut memory) = pooled_table(MAX_SCRIPT_HANDLES);
+    let (mut table, mut memory) = pooled_table(MAX_MODULE_HANDLES);
 
     let pooled = guest_handle(&memory, 0);
     assert!(matches!(

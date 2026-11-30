@@ -1,4 +1,4 @@
-//! A pure Rust model of what every script entity's components should be.
+//! A pure Rust model of what every module entity's components should be.
 //!
 //! It only follows the records the harness built itself. A buffer the host
 //! accepted that held raw records can't be followed, so the model is reset
@@ -22,7 +22,7 @@ use crate::{
         encode_mesh, encode_transform,
     },
     handles::HandleTable,
-    render::{ScriptColor, ScriptMesh},
+    render::{ModuleColor, ModuleMesh},
 };
 
 /// An entity's components, by [`index`].
@@ -144,10 +144,10 @@ pub fn cells_of(e: EntityRef) -> Cells {
     if let Some(t) = e.get::<Transform>() {
         cells[0] = Some(Decoded::Transform(*t));
     }
-    if let Some(m) = e.get::<ScriptMesh>() {
+    if let Some(m) = e.get::<ModuleMesh>() {
         cells[1] = Some(Decoded::Mesh(m.0));
     }
-    if let Some(c) = e.get::<ScriptColor>() {
+    if let Some(c) = e.get::<ModuleColor>() {
         cells[2] = Some(Decoded::Color(c.0));
     }
     if e.contains::<Camera3d>()
@@ -174,8 +174,8 @@ pub fn cells_of(e: EntityRef) -> Cells {
 pub fn abi_bytes(value: &Decoded) -> Vec<u8> {
     match *value {
         Decoded::Transform(t) => bytemuck::bytes_of(&encode_transform(&t)).to_vec(),
-        Decoded::Mesh(shape) => bytemuck::bytes_of(&encode_mesh(&ScriptMesh(shape))).to_vec(),
-        Decoded::Color(rgba) => bytemuck::bytes_of(&encode_color(&ScriptColor(rgba))).to_vec(),
+        Decoded::Mesh(shape) => bytemuck::bytes_of(&encode_mesh(&ModuleMesh(shape))).to_vec(),
+        Decoded::Color(rgba) => bytemuck::bytes_of(&encode_color(&ModuleColor(rgba))).to_vec(),
         Decoded::Camera { fov_y, near, far } => {
             let projection = Projection::Perspective(bevy::camera::PerspectiveProjection {
                 fov: fov_y,

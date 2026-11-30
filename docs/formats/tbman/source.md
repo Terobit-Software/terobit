@@ -5,7 +5,7 @@ compiles it into **two** [`manifest.tbman`](v1.md) files, one for the client pac
 for the server pack. it has no sizes, hashes or indexes, since the tool works those out.
 
 with `--dev` (only in builds with the `dev` feature), the client and server read this
-directly from the dev directory, so you can edit assets and scripts without rebuilding
+directly from the dev directory, so you can edit assets and modules without rebuilding
 anything. each side only reads its own sections, the same as it would from a built pack.
 see
 [tbpk dev directories](../tbpk/REF.md#dev-directory).
@@ -27,15 +27,15 @@ access = "licensed"     # or "free"
 "self:grass" = "textures/grass.png"
 "self:music" = "audio/theme.ogg"
 
-[client.scripts]
-"self:main" = "scripts/client.wasm"
+[client.modules]
+"self:main" = "modules/client.wasm"
 
 # server only: never put in the client pack
 [server.assets]
 "self:loot_tables" = "data/loot.bin"
 
-[server.scripts]
-"self:main" = "scripts/server.wasm"
+[server.modules]
+"self:main" = "modules/server.wasm"
 ```
 
 ## fields
@@ -48,19 +48,19 @@ access = "licensed"     # or "free"
 | `access`           | yes      | both packs, `"free"` or `"licensed"`         |
 | `[assets]`         | no       | `assets` of both packs, id = path            |
 | `[client.assets]`  | no       | `assets` of the client pack only             |
-| `[client.scripts]` | no       | `scripts` of the client pack only, id = path |
+| `[client.modules]` | no       | `modules` of the client pack only, id = path |
 | `[server.assets]`  | no       | `assets` of the server pack only             |
-| `[server.scripts]` | no       | `scripts` of the server pack only, id = path |
+| `[server.modules]` | no       | `modules` of the server pack only, id = path |
 
 an id can't appear in both `[assets]` and a side's `[*.assets]`. the client and server
-namespaces are separate, so `self:main` can be a script on both sides.
+namespaces are separate, so `self:main` can be a module on both sides.
 
 each pack's `files` is built from every path referenced by that pack's entries,
 deduplicated and sorted. a file that nothing references isn't packed. every path must
 follow the [path rules](../common/CONVENTIONS.md#paths-inside-a-pack), checked by both the
 dev loader and the pack tool.
 
-code shared by both sides is shared at the source level (a rust crate both scripts depend
+code shared by both sides is shared at the source level (a rust crate both modules depend
 on) and compiled into each side's `.wasm` separately.
 
 ## not versioned

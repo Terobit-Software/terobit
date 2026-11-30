@@ -1,10 +1,10 @@
-//! The structure journal: which of a script's entities may have started or
+//! The structure journal: which of a module's entities may have started or
 //! stopped matching a query since its mirrors last synced.
 //!
 //! Observers on adding and removing every component a query can name (and the
-//! [`ScriptOwned`] marker itself) log the entity under its owning script, so
+//! [`ModuleOwned`] marker itself) log the entity under its owning module, so
 //! a sync only re-checks those entities instead of scanning the world. Past
-//! [`MAX_MIRROR_JOURNAL`] entries a script's journal is dropped and marked
+//! [`MAX_MIRROR_JOURNAL`] entries a module's journal is dropped and marked
 //! overflowed, and its mirrors resync in full.
 
 use std::collections::HashMap;
@@ -26,11 +26,11 @@ use bevy::{
 use runtime_consts::sandbox::MAX_MIRROR_JOURNAL;
 
 use crate::{
-    owned::{ScriptId, ScriptOwned},
-    render::{ScriptColor, ScriptMesh},
+    owned::{ModuleId, ModuleOwned},
+    render::{ModuleColor, ModuleMesh},
 };
 
-/// One script's journal.
+/// One module's journal.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Journal {
     /// Entities to re-check, possibly repeated, oldest first.
@@ -53,46 +53,46 @@ impl Journal {
     }
 }
 
-/// Every script's journal since its mirrors last synced.
+/// Every module's journal since its mirrors last synced.
 #[derive(Resource, Debug, Default)]
-pub struct ScriptStructureLog(HashMap<ScriptId, Journal>);
+pub struct ModuleStructureLog(HashMap<ModuleId, Journal>);
 
-impl ScriptStructureLog {
-    /// Takes `script`'s journal.
-    pub fn take(&mut self, script: ScriptId) -> Journal {
-        self.0.remove(&script).unwrap_or_default()
+impl ModuleStructureLog {
+    /// Takes `module`'s journal.
+    pub fn take(&mut self, module: ModuleId) -> Journal {
+        self.0.remove(&module).unwrap_or_default()
     }
 
-    /// Drops the journals of scripts `keep` rejects, e.g. poisoned ones.
-    pub fn retain(&mut self, mut keep: impl FnMut(ScriptId) -> bool) {
-        self.0.retain(|script, _| keep(*script));
+    /// Drops the journals of modules `keep` rejects, e.g. poisoned ones.
+    pub fn retain(&mut self, mut keep: impl FnMut(ModuleId) -> bool) {
+        self.0.retain(|module, _| keep(*module));
     }
 
-    /// Logs `entity` for `script`.
-    pub fn touch(&mut self, script: ScriptId, entity: Entity) {
-        self.0.entry(script).or_default().push(entity);
+    /// Logs `entity` for `module`.
+    pub fn touch(&mut self, module: ModuleId, entity: Entity) {
+        self.0.entry(module).or_default().push(entity);
     }
 }
 
-fn log(entity: Entity, owned: &Query<&ScriptOwned>, log: Option<ResMut<ScriptStructureLog>>) {
+fn log(entity: Entity, owned: &Query<&ModuleOwned>, log: Option<ResMut<ModuleStructureLog>>) {
     let (Ok(owned), Some(mut log)) = (owned.get(entity), log) else {
         return;
     };
-    log.touch(owned.script, entity);
+    log.touch(owned.module, entity);
 }
 
 fn on_added<C: Component>(
     event: On<Add<C>>,
-    owned: Query<&ScriptOwned>,
-    journal: Option<ResMut<ScriptStructureLog>>,
+    owned: Query<&ModuleOwned>,
+    journal: Option<ResMut<ModuleStructureLog>>,
 ) {
     log(event.entity, &owned, journal);
 }
 
 fn on_removed<C: Component>(
     event: On<Remove<C>>,
-    owned: Query<&ScriptOwned>,
-    journal: Option<ResMut<ScriptStructureLog>>,
+    owned: Query<&ModuleOwned>,
+    journal: Option<ResMut<ModuleStructureLog>>,
 ) {
     log(event.entity, &owned, journal);
 }
@@ -106,11 +106,11 @@ fn observe<C: Component>(world: &mut World) {
 /// and every Bevy component a query term can need. Add new components here
 /// along with `ComponentKind::is_on`.
 pub fn observe_structure(world: &mut World) {
-    world.init_resource::<ScriptStructureLog>();
-    observe::<ScriptOwned>(world);
+    world.init_resource::<ModuleStructureLog>();
+    observe::<ModuleOwned>(world);
     observe::<Transform>(world);
-    observe::<ScriptMesh>(world);
-    observe::<ScriptColor>(world);
+    observe::<ModuleMesh>(world);
+    observe::<ModuleColor>(world);
     observe::<Camera3d>(world);
     observe::<Projection>(world);
     observe::<DirectionalLight>(world);
