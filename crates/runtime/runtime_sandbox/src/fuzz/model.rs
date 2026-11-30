@@ -39,7 +39,6 @@ pub fn index(kind: ComponentKind) -> usize {
     }
 }
 
-
 /// One command record, as the harness built it.
 #[derive(Debug, Clone)]
 pub enum Rec {
@@ -67,7 +66,11 @@ fn decoded(id: u32, data: &[u8], what: &str) -> Decoded {
 /// `Transform`, so inserting either adds an identity one if there is none.
 pub fn put(cells: &mut Cells, kind: ComponentKind, value: Decoded) {
     cells[index(kind)] = Some(value);
-    if matches!(kind, ComponentKind::Camera | ComponentKind::DirectionalLight) && cells[0].is_none() {
+    if matches!(
+        kind,
+        ComponentKind::Camera | ComponentKind::DirectionalLight
+    ) && cells[0].is_none()
+    {
         cells[0] = Some(Decoded::Transform(Transform::default()));
     }
 }
@@ -131,12 +134,7 @@ impl Model {
 pub fn snapshot(world: &World, table: &HandleTable) -> HashMap<Handle, Cells> {
     table
         .bound_slots()
-        .filter_map(|(handle, entity)| {
-            world
-                .get_entity(entity)
-                .ok()
-                .map(|e| (handle, cells_of(e)))
-        })
+        .filter_map(|(handle, entity)| world.get_entity(entity).ok().map(|e| (handle, cells_of(e))))
         .collect()
 }
 

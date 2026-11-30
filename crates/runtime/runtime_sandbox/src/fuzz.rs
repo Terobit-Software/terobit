@@ -9,9 +9,9 @@
 //!
 //! Everything else (command buffers, host changes between stages, garbage in
 //! the handle pool, notice and status pointers) is the same on both. A pure
-//! Rust [`model::Model`] tracks what every script entity's components should
+//! Rust `model::Model` tracks what every script entity's components should
 //! be. After every flush and every stage the harness asserts (see
-//! [`side::Side::check`] and [`check_stage`]):
+//! `side::Pair::check`):
 //!
 //! - both sides, and the model, agree on every script entity's components
 //! - both sides have the same handle table, pool and notice queue
@@ -137,14 +137,12 @@ impl Comp {
                 far: f[2],
             })
             .to_vec(),
-            Some(ComponentKind::DirectionalLight) => {
-                bytemuck::bytes_of(&light::DirectionalLight {
-                    color: [f[0], f[1], f[2]],
-                    illuminance: f[3],
-                    shadows: u32::from(self.tag % 3),
-                })
-                .to_vec()
-            }
+            Some(ComponentKind::DirectionalLight) => bytemuck::bytes_of(&light::DirectionalLight {
+                color: [f[0], f[1], f[2]],
+                illuminance: f[3],
+                shadows: u32::from(self.tag % 3),
+            })
+            .to_vec(),
             None => vec![self.tag; 8],
         };
         // tear only rarely, so most records are well formed
@@ -183,30 +181,54 @@ pub enum Op {
     /// Component ids: 0 to 4 known, the rest unknown.
     Remove(u8, Vec<u8>),
     /// A record with any opcode and payload.
-    Raw { opcode: u8, payload: Vec<u8> },
+    Raw {
+        opcode: u8,
+        payload: Vec<u8>,
+    },
     /// Bytes appended to the buffer as they are, usually tearing it.
     Torn(Vec<u8>),
     Flush,
     /// Writes one component of one entity, through DIRECT `set` or the mirror.
-    Write { target: u8, comp: Comp },
+    Write {
+        target: u8,
+        comp: Comp,
+    },
     /// DIRECT `set_range` over rows `first..`, or the same rows in the mirror.
-    WriteRange { first: u8, comps: Vec<Comp> },
+    WriteRange {
+        first: u8,
+        comps: Vec<Comp>,
+    },
     /// Reads every row through DIRECT `get_range` and checks it.
     Read,
     /// Any DIRECT call with any arguments, on the DIRECT side, read only.
-    DirectRaw { call: u8, args: [i32; 6] },
+    DirectRaw {
+        call: u8,
+        args: [i32; 6],
+    },
     /// Garbage into the mirror header, columns or bitsets (MIRROR side).
-    ScribbleMirror { at: u16, bytes: Vec<u8> },
+    ScribbleMirror {
+        at: u16,
+        bytes: Vec<u8>,
+    },
     /// Garbage into the handle pool (both sides).
-    ScribblePool { at: u16, bytes: Vec<u8> },
+    ScribblePool {
+        at: u16,
+        bytes: Vec<u8>,
+    },
 }
 
 /// What host code does to the script's entities between stages.
 #[derive(Debug, Clone, Arbitrary)]
 pub enum HostOp {
     /// Inserts or replaces a component, if the value is valid.
-    Insert { target: u8, comp: Comp },
-    Remove { target: u8, kind: u8 },
+    Insert {
+        target: u8,
+        comp: Comp,
+    },
+    Remove {
+        target: u8,
+        kind: u8,
+    },
     Despawn(u8),
 }
 

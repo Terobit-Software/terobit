@@ -111,7 +111,9 @@ impl Ctx<'_> {
         let count = count - 1;
         pool[0..4].copy_from_slice(&count.to_le_bytes());
         let at = 4 + count as usize * 8;
-        Some(Handle::from_le_bytes(pool.get(at..at + 8)?.try_into().ok()?))
+        Some(Handle::from_le_bytes(
+            pool.get(at..at + 8)?.try_into().ok()?,
+        ))
     }
 
     fn apply(&mut self, buffer: &[u8]) -> CommandStatus {
@@ -203,7 +205,13 @@ impl Ctx<'_> {
             .map(|row| {
                 let code = direct::code(
                     "row_handle",
-                    direct::row_handle(&self.state.queries, &mut self.mem.scratch, query as i32, row, 0),
+                    direct::row_handle(
+                        &self.state.queries,
+                        &mut self.mem.scratch,
+                        query as i32,
+                        row,
+                        0,
+                    ),
                 );
                 assert_eq!(code, DIRECT_OK, "row_handle of a bound row");
                 let mut bytes = [0u8; 8];
@@ -231,7 +239,14 @@ impl Ctx<'_> {
         )
     }
 
-    fn direct_set_range(&mut self, query: u32, first: usize, id: u32, data: &[u8], count: usize) -> i32 {
+    fn direct_set_range(
+        &mut self,
+        query: u32,
+        first: usize,
+        id: u32,
+        data: &[u8],
+        count: usize,
+    ) -> i32 {
         self.mem.scratch[..data.len()].copy_from_slice(data);
         direct::code(
             "set_range",
@@ -252,9 +267,18 @@ impl Ctx<'_> {
 
     /// Asserts nothing is left bound after a stage.
     fn assert_unbound(&self, when: &str) {
-        assert!(self.state.world.is_none(), "{when}: world pointer still set");
-        assert!(!self.state.queries.has_views(), "{when}: DIRECT views still bound");
-        assert!(!self.state.in_reserve, "{when}: still marked inside reserve");
+        assert!(
+            self.state.world.is_none(),
+            "{when}: world pointer still set"
+        );
+        assert!(
+            !self.state.queries.has_views(),
+            "{when}: DIRECT views still bound"
+        );
+        assert!(
+            !self.state.in_reserve,
+            "{when}: still marked inside reserve"
+        );
     }
 }
 
@@ -363,10 +387,11 @@ impl Pair {
                         }
                         for comp in seed.comps.iter().take(MAX_COMPS) {
                             if let Some(kind) = kind_of(comp.kind)
-                                && let Ok(value) = crate::commands::util::decode_components::decode_component(
-                                    kind.id(),
-                                    &comp.data_as(Some(kind)),
-                                )
+                                && let Ok(value) =
+                                    crate::commands::util::decode_components::decode_component(
+                                        kind.id(),
+                                        &comp.data_as(Some(kind)),
+                                    )
                             {
                                 value.insert(&mut e);
                             }
@@ -500,7 +525,8 @@ impl Pair {
         } = m;
         with_world(ds, dw, |ds| {
             with_world(ms, mw, |ms| {
-                let (Some(mut dworld), Some(mut mworld)) = (ds.data().world, ms.data().world) else {
+                let (Some(mut dworld), Some(mut mworld)) = (ds.data().world, ms.data().world)
+                else {
                     panic!("with_world didn't set the world");
                 };
                 // SAFETY: `with_world` set these to the sides' worlds for
@@ -539,7 +565,10 @@ impl Pair {
         let Pair { d, m, sh } = self;
         let (dc, mc) = (d.ctx(), m.ctx());
         let (ds, ms) = (side_snapshot(&dc), side_snapshot(&mc));
-        assert_eq!(ds, sh.model[0].entities, "{when}: DIRECT side differs from the model");
+        assert_eq!(
+            ds, sh.model[0].entities,
+            "{when}: DIRECT side differs from the model"
+        );
         let keys = |s: &HashMap<Handle, Cells>| {
             let mut k: Vec<Handle> = s.keys().copied().collect();
             k.sort_by_key(|h| (h.slot, h.generation));
@@ -547,21 +576,32 @@ impl Pair {
         };
         assert_eq!(keys(&ds), keys(&ms), "{when}: sides own different entities");
         if !sh.scribbled {
-            assert_eq!(ms, sh.model[1].entities, "{when}: MIRROR side differs from its model");
+            assert_eq!(
+                ms, sh.model[1].entities,
+                "{when}: MIRROR side differs from its model"
+            );
         }
         assert_eq!(
             dc.state.handles.slots(),
             mc.state.handles.slots(),
             "{when}: handle tables differ"
         );
-        assert_eq!(dc.mem.pool[..HANDLE_POOL_LEN], mc.mem.pool[..HANDLE_POOL_LEN], "{when}: pools differ");
+        assert_eq!(
+            dc.mem.pool[..HANDLE_POOL_LEN],
+            mc.mem.pool[..HANDLE_POOL_LEN],
+            "{when}: pools differ"
+        );
         let notices = |c: &Ctx| c.state.notices.iter().copied().collect::<Vec<_>>();
         assert_eq!(notices(&dc), notices(&mc), "{when}: notice queues differ");
 
         for c in [&dc, &mc] {
             for (entity, cells) in &sh.foreign {
                 let now = c.world.get_entity(*entity).map(cells_of).ok();
-                assert_eq!(now.as_ref(), Some(cells), "{when}: a foreign entity changed");
+                assert_eq!(
+                    now.as_ref(),
+                    Some(cells),
+                    "{when}: a foreign entity changed"
+                );
             }
             // every entity marked as the script's is bound to its handle
             let script = c.state.id;
@@ -612,7 +652,10 @@ impl Shared {
         let mut rows = handles.clone();
         members.sort_by_key(|h| (h.slot, h.generation));
         rows.sort_by_key(|h| (h.slot, h.generation));
-        assert_eq!(rows, members, "{when}: mirror rows aren't the query's members");
+        assert_eq!(
+            rows, members,
+            "{when}: mirror rows aren't the query's members"
+        );
         for (row, handle) in handles.iter().enumerate() {
             let Some(cells) = self.model[1].entities.get(handle) else {
                 continue;
@@ -663,7 +706,9 @@ impl Shared {
 
     fn host_op<'a>(&mut self, d: &mut Ctx<'a>, m: &mut Ctx<'a>, op: &HostOp) {
         let target = match op {
-            HostOp::Insert { target, .. } | HostOp::Remove { target, .. } | HostOp::Despawn(target) => *target,
+            HostOp::Insert { target, .. }
+            | HostOp::Remove { target, .. }
+            | HostOp::Despawn(target) => *target,
         };
         let Some(handle) = self.handle(target) else {
             return;
@@ -674,7 +719,9 @@ impl Shared {
             };
             match op {
                 HostOp::Insert { comp, .. } => {
-                    let Some(kind) = kind_of(comp.kind) else { continue };
+                    let Some(kind) = kind_of(comp.kind) else {
+                        continue;
+                    };
                     let Ok(value) = crate::commands::util::decode_components::decode_component(
                         kind.id(),
                         &comp.data_as(Some(kind)),
@@ -707,10 +754,13 @@ impl Shared {
             Op::Spawn(comps) => {
                 let taken = (d.take(), m.take());
                 assert_eq!(taken.0, taken.1, "sides took different handles");
-                let handle = taken.0.or_else(|| self.known.first().copied()).unwrap_or(Handle {
-                    slot: 40_000,
-                    generation: 0,
-                });
+                let handle = taken
+                    .0
+                    .or_else(|| self.known.first().copied())
+                    .unwrap_or(Handle {
+                        slot: 40_000,
+                        generation: 0,
+                    });
                 if taken.0.is_some() {
                     self.known.push(handle);
                 }
@@ -721,12 +771,16 @@ impl Shared {
                 self.seg.recs.push(Rec::Spawn(handle, parsed));
             }
             Op::Despawn(target) => {
-                let Some(handle) = self.handle(*target) else { return };
+                let Some(handle) = self.handle(*target) else {
+                    return;
+                };
                 push_record(&mut self.seg.buffer, DESPAWN, &handle.to_le_bytes());
                 self.seg.recs.push(Rec::Despawn(handle));
             }
             Op::Insert(target, comps) => {
-                let Some(handle) = self.handle(*target) else { return };
+                let Some(handle) = self.handle(*target) else {
+                    return;
+                };
                 let (bytes, parsed) = comp_records(comps);
                 let mut payload = handle.to_le_bytes().to_vec();
                 payload.extend_from_slice(&bytes);
@@ -734,7 +788,9 @@ impl Shared {
                 self.seg.recs.push(Rec::Insert(handle, parsed));
             }
             Op::Remove(target, ids) => {
-                let Some(handle) = self.handle(*target) else { return };
+                let Some(handle) = self.handle(*target) else {
+                    return;
+                };
                 let ids: Vec<u32> = ids.iter().take(MAX_COMPS).map(|i| known_id(*i)).collect();
                 let mut payload = handle.to_le_bytes().to_vec();
                 for id in &ids {
@@ -766,7 +822,18 @@ impl Shared {
                     1 => direct::bind(&mut s.queries, d.world, s.id, &s.handles, a % 8),
                     2 => direct::row_handle(&s.queries, scratch, a % 8, b, c),
                     3 => direct::get(&s.queries, d.world, &s.handles, scratch, a % 8, b, c, e, f),
-                    _ => direct::get_range(&s.queries, d.world, &s.handles, scratch, a % 8, b, c, e, f, g),
+                    _ => direct::get_range(
+                        &s.queries,
+                        d.world,
+                        &s.handles,
+                        scratch,
+                        a % 8,
+                        b,
+                        c,
+                        e,
+                        f,
+                        g,
+                    ),
                 };
                 // a raw bind may have rebound the main query's view: fine,
                 // its rows are the same
@@ -809,7 +876,11 @@ impl Shared {
         let id = comp.id();
         let kind = kind_of(comp.kind);
         let data = comp.data_as(kind).iter().copied().collect::<Vec<u8>>();
-        let data = if comp.torn > 250 { comp_untorn(comp, kind) } else { data };
+        let data = if comp.torn > 250 {
+            comp_untorn(comp, kind)
+        } else {
+            data
+        };
         let cell = kind.map(|k| (handle, index(k)));
         if let Some(cell) = cell
             && !self.seg.written.insert(cell)
@@ -824,19 +895,30 @@ impl Shared {
         // DIRECT
         let rows = d.direct_rows(q);
         let row = rows.iter().position(|h| *h == handle);
-        assert_eq!(row.is_some(), member, "DIRECT rows aren't the query's members");
+        assert_eq!(
+            row.is_some(),
+            member,
+            "DIRECT rows aren't the query's members"
+        );
         if let Some(row) = row {
             let code = d.direct_set(q, row, id, &data);
             let writable = kind.is_some_and(|k| self.access(k) == Some(Access::Write));
             match (writable, &value) {
                 (true, Some(v)) => {
                     assert_eq!(code, DIRECT_OK, "a valid DIRECT set was rejected");
-                    if let (Some(k), Some(cells)) = (kind, self.model[0].entities.get_mut(&handle)) {
+                    if let (Some(k), Some(cells)) = (kind, self.model[0].entities.get_mut(&handle))
+                    {
                         cells[index(k)] = Some(*v);
                     }
                 }
-                (true, None) => assert_eq!(code, DIRECT_BAD_COMPONENT, "a bad DIRECT set wasn't rejected as bad"),
-                (false, _) => assert!(code < 0, "a DIRECT set of a non Write component was accepted"),
+                (true, None) => assert_eq!(
+                    code, DIRECT_BAD_COMPONENT,
+                    "a bad DIRECT set wasn't rejected as bad"
+                ),
+                (false, _) => assert!(
+                    code < 0,
+                    "a DIRECT set of a non Write component was accepted"
+                ),
             }
         }
 
@@ -864,7 +946,10 @@ impl Shared {
         let guest = &mut m.mem.guest;
         let Some(row) = guest.handles(q).iter().position(|h| *h == handle) else {
             if !self.scribbled {
-                assert!(!self.members.contains(&handle), "a member has no mirror row");
+                assert!(
+                    !self.members.contains(&handle),
+                    "a member has no mirror row"
+                );
             }
             return;
         };
@@ -899,7 +984,10 @@ impl Shared {
         let comps: Vec<&Comp> = comps.iter().take(MAX_COMPS).collect();
         let in_range = first + comps.len() <= rows.len();
         let targets: Vec<Handle> = rows.iter().skip(first).take(comps.len()).copied().collect();
-        if targets.iter().any(|h| self.seg.written.contains(&(*h, index(kind)))) {
+        if targets
+            .iter()
+            .any(|h| self.seg.written.contains(&(*h, index(kind))))
+        {
             return;
         }
         let data: Vec<Vec<u8>> = comps.iter().map(|c| comp_untorn(c, Some(kind))).collect();
@@ -917,7 +1005,10 @@ impl Shared {
         if all_valid {
             assert_eq!(code, DIRECT_OK, "a valid DIRECT set_range was rejected");
         } else {
-            assert_eq!(code, DIRECT_BAD_COMPONENT, "a bad DIRECT set_range wasn't rejected");
+            assert_eq!(
+                code, DIRECT_BAD_COMPONENT,
+                "a bad DIRECT set_range wasn't rejected"
+            );
         }
         assert!(comps.len() <= MAX_RANGE_ROWS);
         for ((handle, bytes), value) in targets.iter().zip(&data).zip(&values) {
@@ -961,7 +1052,9 @@ impl Shared {
             );
             assert_eq!(code, DIRECT_OK, "DIRECT get_range of every row failed");
             for (row, handle) in rows.iter().enumerate() {
-                let Some(Some(value)) = self.model[0].entities.get(handle).map(|c| &c[index(*kind)]) else {
+                let Some(Some(value)) =
+                    self.model[0].entities.get(handle).map(|c| &c[index(*kind)])
+                else {
                     panic!("a DIRECT row lacks a term's component in the model");
                 };
                 assert_eq!(
