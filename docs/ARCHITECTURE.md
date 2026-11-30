@@ -144,7 +144,15 @@ script's entities.
 - a script holds at most `MAX_SCRIPT_HANDLES` (65,536) live slots
 - a poisoned script's table is dropped, but its entities stay in the world for now
 
-Despawn, insert and remove commands and queries will use the same handles.
+- `Entity::despawn()` writes a `DESPAWN` record whose payload is exactly the handle. The
+  host frees the slot (bumping its generation, so the handle goes stale) and despawns the
+  bound entity. It rejects a payload that isn't 8 bytes, or a handle that is unknown, not
+  bound, or on the wrong generation, so a double despawn is rejected. If the entity is
+  already gone from the world the slot is still freed. Records apply in order, so a
+  `SPAWN` and `DESPAWN` of the same handle in one buffer spawn then despawn it, whether
+  the buffer is applied at the end of a stage or by `Commands::flush()`
+
+Insert and remove commands and queries will use the same handles.
 
 ## Why it's built this way
 

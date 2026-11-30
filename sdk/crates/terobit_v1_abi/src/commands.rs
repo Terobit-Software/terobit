@@ -41,3 +41,19 @@ pub const MAX_COMMAND_BUFFER_SIZE: u32 = 5e7 as u32;
 ///
 /// [`Handle`]: crate::handles::Handle
 pub const SPAWN: Opcode = 0;
+
+/// Despawn an entity the GUEST spawned, by its handle.
+///
+/// | bytes                    | field                                        |
+/// |--------------------------|----------------------------------------------|
+/// | [`Handle`] (8 bytes)     | handle of the entity, see [`crate::handles`] |
+///
+/// The payload is exactly one handle, nothing else.
+///
+/// The HOST frees the slot and bumps its generation, so the handle goes stale.
+/// It rejects the record, and despawns nothing, if the payload isn't exactly 8
+/// bytes, or the handle is unknown, not bound, or has the wrong generation. If
+/// the entity was already removed from the world, the slot is still freed.
+///
+/// [`Handle`]: crate::handles::Handle
+pub const DESPAWN: Opcode = 1;

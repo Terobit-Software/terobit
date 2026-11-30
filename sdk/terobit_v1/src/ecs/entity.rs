@@ -3,7 +3,7 @@ use core::fmt;
 use terobit_v1_abi::handles::Handle;
 
 use crate::ecs::{
-    Commands, Spawn,
+    Commands, Despawn, Spawn,
     components::{Component, ComponentId},
     handles,
 };
@@ -25,6 +25,15 @@ impl Entity {
     /// How many times the slot has been reused.
     pub fn generation(&self) -> u32 {
         self.0.generation
+    }
+
+    /// Queues a despawn of this entity. The host removes it when it next reads
+    /// commands, and the handle goes stale.
+    ///
+    /// Takes the entity by value, but it is `Copy`: despawning a copy again is
+    /// rejected by the host and logged, nothing else happens.
+    pub fn despawn(self) {
+        Commands::push(Despawn::new(self.0));
     }
 }
 
@@ -121,5 +130,22 @@ mod tests {
             Err(e) => e,
         };
         assert_eq!(err.into_builder().components.len(), 1);
+    }
+
+    #[test]
+    fn despawn_payload_is_exactly_the_handle() {
+        use crate::ecs::Command;
+
+        let handle = Handle {
+            slot: 7,
+            generation: 2,
+        };
+        let mut payload = Vec::new();
+        Despawn::new(handle).encode(&mut payload);
+        assert_eq!(payload, handle.to_le_bytes());
+        assert_eq!(
+            <Despawn as Command>::OPCODE,
+            terobit_v1_abi::commands::DESPAWN
+        );
     }
 }

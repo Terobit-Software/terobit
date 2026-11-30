@@ -346,3 +346,33 @@ fn no_pool_export_means_no_handles() {
     assert_eq!(table.live(), 0);
     assert!(memory.iter().all(|b| *b == 0));
 }
+
+#[test]
+fn free_bound_rejects_reserved_and_leaves_it() {
+    let mut world = World::new();
+    let mut table = HandleTable::default();
+    let handle = reserved(&mut table);
+
+    assert!(matches!(
+        table.free_bound(handle),
+        Err(HandleError::WrongState {
+            state: "reserved",
+            expected: "bound",
+            ..
+        })
+    ));
+    assert_eq!(table.state(handle), Some(SlotState::Reserved));
+    assert_eq!(table.live(), 1);
+
+    let entity = match table.bind_with(handle, || world.spawn_empty().id()) {
+        Ok(e) => e,
+        Err(e) => panic!("bind failed: {e}"),
+    };
+    assert!(matches!(table.free_bound(handle), Ok(e) if e == entity));
+    assert_eq!(table.state(handle), None);
+    assert_eq!(table.live(), 0);
+    assert!(matches!(
+        table.free_bound(handle),
+        Err(HandleError::StaleGeneration { .. })
+    ));
+}

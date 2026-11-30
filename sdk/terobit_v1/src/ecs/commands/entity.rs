@@ -1,5 +1,5 @@
 use terobit_v1_abi::{
-    commands::{Opcode, SPAWN},
+    commands::{DESPAWN, Opcode, SPAWN},
     handles::Handle,
 };
 
@@ -31,5 +31,26 @@ impl Command for Spawn {
             payload.extend_from_slice(&(bytes.len() as u32).to_le_bytes()); // the payload length
             payload.extend_from_slice(bytes); // the payload
         }
+    }
+}
+
+/// Despawns an entity this script spawned.
+pub struct Despawn {
+    handle: Handle,
+}
+
+impl Despawn {
+    /// A despawn of the entity bound to `handle`.
+    pub(crate) fn new(handle: Handle) -> Self {
+        Self { handle }
+    }
+}
+
+impl Command for Despawn {
+    const OPCODE: Opcode = DESPAWN;
+
+    /// Payload: the handle (`slot: u32 LE`, `generation: u32 LE`), nothing else.
+    fn encode(&self, payload: &mut Vec<u8>) {
+        payload.extend_from_slice(&self.handle.to_le_bytes());
     }
 }

@@ -5,7 +5,7 @@ use bevy::ecs::{system::Commands, world::World};
 use crate::{HostState, handles::HandleTable};
 use snafu::{OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{
-    commands::{HEADER_LEN, MAX_COMMAND_BUFFER_SIZE, Opcode, SPAWN},
+    commands::{DESPAWN, HEADER_LEN, MAX_COMMAND_BUFFER_SIZE, Opcode, SPAWN},
     endpoints,
 };
 
@@ -117,6 +117,7 @@ pub fn read_and_apply_commands(
     return Ok(());
 }
 
+pub(crate) mod despawn;
 pub(crate) mod spawn;
 pub(crate) mod util;
 
@@ -151,6 +152,14 @@ pub fn apply_commands(
                 if let Err(e) = spawn::command(commands, handles, command) {
                     tracing::warn!(
                         "Rejected guest spawn, no entity was created: {}",
+                        snafu::Report::from_error(&e)
+                    );
+                }
+            }
+            DESPAWN => {
+                if let Err(e) = despawn::command(commands, handles, command) {
+                    tracing::warn!(
+                        "Rejected guest despawn, nothing was despawned: {}",
                         snafu::Report::from_error(&e)
                     );
                 }

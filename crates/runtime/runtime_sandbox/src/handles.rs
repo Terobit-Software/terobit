@@ -271,6 +271,25 @@ impl HandleTable {
         Ok(entity)
     }
 
+    /// Like [`free`](Self::free), but only for a bound slot. Returns the entity
+    /// it was bound to; a reserved slot is rejected and left as is.
+    pub fn free_bound(&mut self, handle: Handle) -> Result<Entity, HandleError> {
+        let slot = self.slot_mut(handle)?;
+        ensure!(
+            matches!(slot.state, SlotState::Bound(_)),
+            WrongStateSnafu {
+                slot: handle.slot,
+                state: slot.state.name(),
+                expected: "bound",
+            }
+        );
+        self.free(handle)?.context(WrongStateSnafu {
+            slot: handle.slot,
+            state: SlotState::Reserved.name(),
+            expected: "bound",
+        })
+    }
+
     /// Sets where the guest's pool lives. `None` disables the pool.
     pub(crate) fn set_pool_ptr(&mut self, ptr: Option<u32>) {
         self.pool_ptr = ptr;
