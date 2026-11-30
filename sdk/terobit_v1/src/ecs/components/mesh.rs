@@ -9,7 +9,7 @@ use crate::ecs::components::{Component, ComponentId};
 ///
 /// Build one with [`cuboid`](Self::cuboid), [`cube`](Self::cube),
 /// [`sphere`](Self::sphere) or [`plane`](Self::plane). Sizes must be finite and
-/// above zero, or the host skips the component.
+/// above zero, or the host rejects the buffer it is in.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Mesh {

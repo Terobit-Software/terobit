@@ -36,7 +36,7 @@ pub enum SlotState {
 }
 
 impl SlotState {
-    fn name(&self) -> &'static str {
+    pub(crate) fn name(&self) -> &'static str {
         match self {
             SlotState::Free => "free",
             SlotState::Pooled => "pooled",
@@ -269,6 +269,28 @@ impl HandleTable {
         self.live -= 1;
 
         Ok(entity)
+    }
+
+    /// State of `handle`'s slot, failing if the slot is unknown or on another
+    /// generation.
+    pub fn check(&self, handle: Handle) -> Result<SlotState, HandleError> {
+        let len = self.slots.len();
+        let slot = self
+            .slots
+            .get(handle.slot as usize)
+            .context(UnknownSlotSnafu {
+                slot: handle.slot,
+                len,
+            })?;
+        ensure!(
+            slot.generation == handle.generation,
+            StaleGenerationSnafu {
+                slot: handle.slot,
+                got: handle.generation,
+                current: slot.generation,
+            }
+        );
+        Ok(slot.state)
     }
 
     /// The entity a bound `handle` points at. Doesn't check that the entity

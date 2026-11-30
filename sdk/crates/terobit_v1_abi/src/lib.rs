@@ -11,3 +11,4 @@ pub mod crosspoints;
 pub mod ecs;
 pub mod frame_info;
 pub mod handles;
+pub mod notices;

@@ -2,7 +2,10 @@ use core::cell::RefCell;
 
 use terobit_v1_abi::commands::HEADER_LEN;
 
-use crate::ecs::Command;
+use crate::ecs::{
+    Command,
+    commands::status::{self, CommandRejected},
+};
 
 thread_local! {
     /// The guest's command buffer. The host reads it in place.
@@ -30,26 +33,43 @@ impl Commands {
         });
     }
 
-    /// Asks the host to apply everything queued so far, then clears the buffer.
-    pub fn flush() {
+    /// Asks the host to apply everything queued so far, then clears the buffer
+    /// either way.
+    ///
+    /// The buffer is all or nothing: on `Err` nothing in it was applied, and
+    /// every entity it spawned is already stale. An empty buffer is `Ok`
+    /// without calling the host.
+    pub fn flush() -> Result<(), CommandRejected> {
         BUFFER.with_borrow_mut(|buffer| {
             if buffer.is_empty() {
-                return;
+                return Ok(());
             }
             #[cfg(not(target_arch = "wasm32"))]
-            crate::outside_sandbox("flush_commands");
+            let code: i32 = {
+                crate::outside_sandbox("flush_commands");
+                0
+            };
 
             // SAFETY: the host only reads `len` bytes from `ptr` during the
             // call, and wasm32 pointers and lengths always fit in an i32.
             #[cfg(target_arch = "wasm32")]
-            unsafe {
+            let code = unsafe {
                 terobit_v1_abi::crosspoints::commands::flush_commands(
                     buffer.as_ptr() as i32,
                     buffer.len() as i32,
-                );
-            }
+                )
+            };
             buffer.clear();
-        });
+            status::to_result(code as u32, status::read())
+        })
+    }
+
+    /// Whether the host applied the last command buffer it read: at the end
+    /// of the previous stage, in `main`, or on the last [`flush`](Self::flush),
+    /// whichever was most recent.
+    pub fn last_status() -> Result<(), CommandRejected> {
+        let status = status::read();
+        status::to_result(status.code, status)
     }
 }
 

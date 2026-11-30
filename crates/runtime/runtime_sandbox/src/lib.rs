@@ -11,6 +11,7 @@ pub mod frame_info;
 pub mod handles;
 mod host;
 mod loader;
+pub mod owned;
 pub mod render;
 #[cfg(test)]
 mod tests;
@@ -97,6 +98,8 @@ impl Plugin for RuntimeSandboxPlugin {
         });
         tracing::info!("Inserted resource");
 
+        app.init_resource::<owned::ScriptDespawnLog>();
+        app.add_observer(owned::on_script_owned_removed);
         app.add_observer(observe_load_module_event);
         app.add_observer(observe_pack_read_event);
 

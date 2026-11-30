@@ -86,3 +86,27 @@ pub const FRAME_INFO_PTR_ENDPOINT: &str = "_terobit_v1_frame_info_ptr";
 ///
 /// (nothing) -> (pointer to handle pool)
 pub const HANDLE_POOL_PTR_ENDPOINT: &str = "_terobit_v1_handle_pool_ptr";
+
+// command status:
+//   after every command buffer it reads (end of stage, main, or a flush) the
+//   host writes one `crate::commands::CommandStatus` to `ptr`.
+
+/// Pointer to the command status in guest memory. See
+/// [`crate::commands::CommandStatus`] for the layout.
+///
+/// `fn()` -> `i32`
+///
+/// (nothing) -> (pointer to command status)
+pub const COMMAND_STATUS_PTR_ENDPOINT: &str = "_terobit_v1_command_status_ptr";
+
+// despawn notices:
+//   before each update stage the host writes one
+//   `crate::notices::DespawnNotices` to `ptr`.
+
+/// Pointer to the despawn notices in guest memory. See
+/// [`crate::notices::DespawnNotices`] for the layout.
+///
+/// `fn()` -> `i32`
+///
+/// (nothing) -> (pointer to despawn notices)
+pub const DESPAWN_NOTICES_PTR_ENDPOINT: &str = "_terobit_v1_despawn_notices_ptr";

@@ -5,7 +5,7 @@ use crate::ecs::components::{Component, ComponentId};
 /// A 3D perspective camera that renders from the entity's
 /// [`Transform`](super::Transform), looking down its -Z.
 ///
-/// The host skips the component unless `0 < fov_y < PI`, `near > 0` and
+/// The host rejects the buffer it is in unless `0 < fov_y < PI`, `near > 0` and
 /// `far > near`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]

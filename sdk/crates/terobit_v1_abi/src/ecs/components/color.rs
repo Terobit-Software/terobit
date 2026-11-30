@@ -5,8 +5,8 @@
 /// |----------------|---------------------------------------------|
 /// | `[f32; 4]`     | red, green, blue, alpha, in sRGB, 0.0..=1.0 |
 ///
-/// Every channel must be finite and at least zero, or the HOST skips the
-/// component. Channels above 1.0 are allowed. Alpha below 1.0 is blended.
+/// Every channel must be finite and at least zero, or the HOST rejects the
+/// buffer it is in. Channels above 1.0 are allowed. Alpha below 1.0 is blended.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Color {

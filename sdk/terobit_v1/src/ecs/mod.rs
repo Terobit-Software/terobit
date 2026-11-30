@@ -13,3 +13,6 @@ mod entity;
 pub use entity::*;
 
 mod handles;
+
+mod notices;
+pub use notices::*;

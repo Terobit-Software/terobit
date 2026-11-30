@@ -1,9 +1,9 @@
-use terobit_v1_abi::crosspoints::HOST_MODULE;
+use terobit_v1_abi::{crosspoints::HOST_MODULE, endpoints};
 use wasmtime::{Caller, Linker, Result, bail};
 
 use crate::{
     HostState,
-    commands::{read_commands_from_memory, sync_and_apply},
+    commands::{apply_buffer, parse_from_memory, write_status},
 };
 
 /// links `terobit_v1::flush_commands` (see
@@ -13,18 +13,43 @@ pub(crate) fn link(linker: &mut Linker<HostState>) -> Result<()> {
     Ok(())
 }
 
-fn flush_commands(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> Result<()> {
+/// Applies the buffer at `ptr..ptr + len` all or nothing, writes the command
+/// status, and returns its code. A bad buffer is reported, never trapped on.
+fn flush_commands(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> Result<i32> {
     let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
         bail!("guest has no exported `memory`");
     };
-    let guest_commands = read_commands_from_memory(memory.data(&caller), ptr, len)?;
+    let parsed = parse_from_memory(memory.data(&caller), ptr, len);
 
     let Some(mut world) = caller.data().world else {
         bail!("no world access");
     };
     let world = unsafe { world.as_mut() };
 
-    let (data, state) = memory.data_and_store_mut(&mut caller);
-    sync_and_apply(world, data, &mut state.handles, &guest_commands);
-    Ok(())
+    let status = {
+        let (data, state) = memory.data_and_store_mut(&mut caller);
+        apply_buffer(world, data, state, &parsed)
+    };
+
+    // re-entrant call into the guest; it only returns a pointer
+    let status_ptr = caller
+        .get_export(endpoints::COMMAND_STATUS_PTR_ENDPOINT)
+        .and_then(|e| e.into_func());
+    match status_ptr {
+        Some(func) => {
+            let ptr = func.typed::<(), i32>(&caller)?.call(&mut caller, ())?;
+            if let Err(e) = write_status(memory.data_mut(&mut caller), ptr as u32, &status) {
+                tracing::warn!(
+                    "Failed to write the guest's command status after a flush, it still gets the code: {}",
+                    snafu::Report::from_error(&e)
+                );
+            }
+        }
+        None => tracing::trace!(
+            "guest has no `{}`, only returning the flush code",
+            endpoints::COMMAND_STATUS_PTR_ENDPOINT
+        ),
+    }
+
+    Ok(status.code as i32)
 }

@@ -17,6 +17,10 @@ use crate::ecs::{
 pub struct Entity(Handle);
 
 impl Entity {
+    pub(crate) fn from_handle(handle: Handle) -> Self {
+        Self(handle)
+    }
+
     /// The slot in this script's handle table.
     pub fn slot(&self) -> u32 {
         self.0.slot
@@ -78,7 +82,9 @@ impl EntityBuilder {
     /// commands.
     ///
     /// The handle is returned right away and can be used before the entity
-    /// exists. Fails if the handle pool is empty; [`Commands::flush`] refills
+    /// exists. If the host rejects the buffer it's in, nothing is spawned and
+    /// the handle is already stale (see [`Commands::last_status`]). Fails if
+    /// the handle pool is empty; [`Commands::flush`] refills
     /// it, as does the start of the next stage.
     pub fn spawn(self) -> Result<Entity, SpawnError> {
         let Some(handle) = handles::pop() else {

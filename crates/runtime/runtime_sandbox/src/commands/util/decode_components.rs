@@ -1,6 +1,7 @@
-//! Decodes the component list a guest attaches to a `SPAWN` or `INSERT`
-//! payload, and the id list of a `REMOVE` payload (see
-//! `terobit_v1_abi::commands`).
+//! Decodes and checks the component list a guest attaches to a `SPAWN` or
+//! `INSERT` payload, and the id list of a `REMOVE` payload (see
+//! `terobit_v1_abi::commands`), without touching the world. The results are
+//! inserted or removed once the whole buffer has been checked.
 //!
 //! The list is a flat run of records, each laid out as:
 //!
@@ -13,7 +14,7 @@
 use bevy::{
     camera::{Camera, Camera3d, PerspectiveProjection, Projection},
     color::Color,
-    ecs::system::EntityCommands,
+    ecs::world::EntityWorldMut,
     light::DirectionalLight,
     math::{Quat, Vec3, Vec4},
     mesh::Mesh3d,
@@ -55,20 +56,121 @@ pub enum DecodeComponentsError {
     #[snafu(display("component {id} ({name}) has out of range values"))]
     OutOfRange { id: u32, name: &'static str },
 
+    #[snafu(display("unknown component id {id}"))]
+    UnknownComponent { id: u32 },
+
     #[snafu(display("component id list is {len} bytes, not a whole number of 4 byte ids"))]
     MalformedIds { len: usize },
 }
 
-/// Decodes every component in `payload` and inserts it onto `entity`.
-///
-/// Unknown component ids are skipped with a warning, so a guest built against
-/// a newer SDK still runs. Stops at the first malformed record; components
-/// before it have already been inserted.
-pub fn insert_components(
-    entity: &mut EntityCommands,
-    mut payload: &[u8],
-) -> Result<(), DecodeComponentsError> {
+/// One component decoded and checked, ready to insert. Holds no assets, so
+/// decoding never touches the world.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Decoded {
+    Transform(Transform),
+    Mesh(MeshShape),
+    Color([f32; 4]),
+    Camera {
+        fov_y: f32,
+        near: f32,
+        far: f32,
+    },
+    DirectionalLight {
+        color: [f32; 3],
+        illuminance: f32,
+        shadows: bool,
+    },
+}
+
+impl Decoded {
+    /// Inserts the component, replacing one the entity already has.
+    pub fn insert(self, entity: &mut EntityWorldMut) {
+        match self {
+            Decoded::Transform(t) => {
+                entity.insert(t);
+            }
+            Decoded::Mesh(shape) => {
+                entity.insert(ScriptMesh(shape));
+            }
+            Decoded::Color(rgba) => {
+                entity.insert(ScriptColor(rgba));
+            }
+            Decoded::Camera { fov_y, near, far } => {
+                entity.insert((
+                    Camera3d::default(),
+                    Projection::Perspective(PerspectiveProjection {
+                        fov: fov_y,
+                        near,
+                        far,
+                        ..PerspectiveProjection::default()
+                    }),
+                ));
+            }
+            Decoded::DirectionalLight {
+                color: [r, g, b],
+                illuminance,
+                shadows,
+            } => {
+                entity.insert(DirectionalLight {
+                    color: Color::srgb(r, g, b),
+                    illuminance,
+                    shadow_maps_enabled: shadows,
+                    ..DirectionalLight::default()
+                });
+            }
+        }
+    }
+}
+
+/// A component id a `REMOVE` can name. Add new components here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removable {
+    Transform,
+    Mesh,
+    Color,
+    Camera,
+    DirectionalLight,
+}
+
+impl Removable {
+    fn from_id(id: u32) -> Result<Self, DecodeComponentsError> {
+        Ok(match id {
+            TRANSFORM_COMPONENT_ID => Removable::Transform,
+            MESH_COMPONENT_ID => Removable::Mesh,
+            COLOR_COMPONENT_ID => Removable::Color,
+            CAMERA_COMPONENT_ID => Removable::Camera,
+            DIRECTIONAL_LIGHT_COMPONENT_ID => Removable::DirectionalLight,
+            id => return UnknownComponentSnafu { id }.fail(),
+        })
+    }
+
+    /// Removes the component, if the entity has it.
+    pub fn remove(self, entity: &mut EntityWorldMut) {
+        match self {
+            Removable::Transform => {
+                entity.remove::<Transform>();
+            }
+            Removable::Mesh => {
+                entity.remove::<(ScriptMesh, Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+            }
+            Removable::Color => {
+                entity.remove::<ScriptColor>();
+            }
+            Removable::Camera => {
+                entity.remove::<(Camera3d, Camera, Projection)>();
+            }
+            Removable::DirectionalLight => {
+                entity.remove::<DirectionalLight>();
+            }
+        }
+    }
+}
+
+/// Decodes and checks every component in `payload`. Fails on the first
+/// malformed, wrong sized, out of range or unknown component.
+pub fn decode_components(mut payload: &[u8]) -> Result<Vec<Decoded>, DecodeComponentsError> {
     let total = payload.len();
+    let mut out = Vec::new();
 
     while !payload.is_empty() {
         let offset = total - payload.len();
@@ -83,20 +185,16 @@ pub fn insert_components(
             .split_at_checked(len)
             .context(MalformedSnafu { offset })?;
 
-        insert_component(entity, id, data)?;
+        out.push(decode_component(id, data)?);
         payload = rest;
     }
 
-    Ok(())
+    Ok(out)
 }
 
-/// Decodes one component and inserts it. Add new components here.
-fn insert_component(
-    entity: &mut EntityCommands,
-    id: u32,
-    data: &[u8],
-) -> Result<(), DecodeComponentsError> {
-    match id {
+/// Decodes and checks one component. Add new components here.
+fn decode_component(id: u32, data: &[u8]) -> Result<Decoded, DecodeComponentsError> {
+    Ok(match id {
         TRANSFORM_COMPONENT_ID => {
             let t: transform::Transform = read(id, data)?;
             let translation = Vec3::from_array(t.translation);
@@ -108,15 +206,15 @@ fn insert_component(
             let rotation = Vec4::from_array(t.rotation)
                 .try_normalize()
                 .context(InvalidTransformSnafu { id })?;
-            entity.try_insert(Transform {
+            Decoded::Transform(Transform {
                 translation,
                 rotation: Quat::from_vec4(rotation),
                 scale,
-            });
+            })
         }
         MESH_COMPONENT_ID => {
             let m: mesh::Mesh = read(id, data)?;
-            entity.try_insert(ScriptMesh(mesh_shape(id, m)?));
+            Decoded::Mesh(mesh_shape(id, m)?)
         }
         COLOR_COMPONENT_ID => {
             let c: color::Color = read(id, data)?;
@@ -124,7 +222,7 @@ fn insert_component(
                 c.rgba.iter().all(|v| v.is_finite() && *v >= 0.0),
                 OutOfRangeSnafu { id, name: "color" }
             );
-            entity.try_insert(ScriptColor(c.rgba));
+            Decoded::Color(c.rgba)
         }
         CAMERA_COMPONENT_ID => {
             let c: camera::Camera = read(id, data)?;
@@ -138,15 +236,11 @@ fn insert_component(
                     && c.far > c.near,
                 OutOfRangeSnafu { id, name: "camera" }
             );
-            entity.try_insert((
-                Camera3d::default(),
-                Projection::Perspective(PerspectiveProjection {
-                    fov: c.fov_y,
-                    near: c.near,
-                    far: c.far,
-                    ..PerspectiveProjection::default()
-                }),
-            ));
+            Decoded::Camera {
+                fov_y: c.fov_y,
+                near: c.near,
+                far: c.far,
+            }
         }
         DIRECTIONAL_LIGHT_COMPONENT_ID => {
             let l: light::DirectionalLight = read(id, data)?;
@@ -160,65 +254,29 @@ fn insert_component(
                     name: "directional light"
                 }
             );
-            let [r, g, b] = l.color;
-            entity.try_insert(DirectionalLight {
-                color: Color::srgb(r, g, b),
+            Decoded::DirectionalLight {
+                color: l.color,
                 illuminance: l.illuminance,
-                shadow_maps_enabled: l.shadows == 1,
-                ..DirectionalLight::default()
-            });
+                shadows: l.shadows == 1,
+            }
         }
-        id => tracing::warn!(
-            "unknown guest component id {} ({} bytes), skipping",
-            id,
-            data.len()
-        ),
-    }
-
-    Ok(())
+        id => return UnknownComponentSnafu { id }.fail(),
+    })
 }
 
-/// Decodes a `REMOVE` payload's list of `u32` (LE) component ids.
-pub fn decode_ids(payload: &[u8]) -> Result<Vec<u32>, DecodeComponentsError> {
+/// Decodes a `REMOVE` payload's list of `u32` (LE) component ids. Fails if the
+/// list is torn or names an unknown id.
+pub fn decode_ids(payload: &[u8]) -> Result<Vec<Removable>, DecodeComponentsError> {
     ensure!(
         payload.len() % 4 == 0,
         MalformedIdsSnafu { len: payload.len() }
     );
-    Ok(payload
+    payload
         .chunks_exact(4)
-        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect())
-}
-
-/// Removes each of `ids` from `entity`. Unknown ids are skipped with a
-/// warning.
-pub fn remove_components(entity: &mut EntityCommands, ids: &[u32]) {
-    for id in ids {
-        remove_component(entity, *id);
-    }
-}
-
-/// Removes one component by id. Add new components here, next to
-/// [`insert_component`].
-fn remove_component(entity: &mut EntityCommands, id: u32) {
-    match id {
-        TRANSFORM_COMPONENT_ID => {
-            entity.try_remove::<Transform>();
-        }
-        MESH_COMPONENT_ID => {
-            entity.try_remove::<(ScriptMesh, Mesh3d, MeshMaterial3d<StandardMaterial>)>();
-        }
-        COLOR_COMPONENT_ID => {
-            entity.try_remove::<ScriptColor>();
-        }
-        CAMERA_COMPONENT_ID => {
-            entity.try_remove::<(Camera3d, Camera, Projection)>();
-        }
-        DIRECTIONAL_LIGHT_COMPONENT_ID => {
-            entity.try_remove::<DirectionalLight>();
-        }
-        id => tracing::warn!("unknown guest component id {} to remove, skipping", id),
-    }
+        .map(|chunk| {
+            Removable::from_id(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        })
+        .collect()
 }
 
 /// Checks a mesh component's shape and the sizes that shape uses.

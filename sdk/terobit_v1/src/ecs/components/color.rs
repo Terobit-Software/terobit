@@ -5,7 +5,7 @@ use crate::ecs::components::{Component, ComponentId};
 /// The surface color of the entity's [`Mesh`](super::Mesh), in sRGB.
 ///
 /// Channels are usually 0.0..=1.0; they must be finite and at least zero, or
-/// the host skips the component. Alpha below 1.0 is blended.
+/// the host rejects the buffer it is in. Alpha below 1.0 is blended.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Color {

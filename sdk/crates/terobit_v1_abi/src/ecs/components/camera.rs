@@ -7,7 +7,7 @@
 /// | `f32`          | near clip distance                        |
 /// | `f32`          | far clip distance                         |
 ///
-/// The HOST skips the component unless `0 < fov_y < PI`, `near > 0` and
+/// The HOST rejects the buffer it is in unless `0 < fov_y < PI`, `near > 0` and
 /// `far > near`, all finite.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]

@@ -117,13 +117,15 @@ What reading a `.tbpk` should do (from the [tbpk docs](formats/tbpk/v1.md#readin
 ## Scripts
 
 `runtime_sandbox` runs each script in its own wasmtime store. Scripts are untrusted:
-every byte read back from guest memory is validated, and a bad record is logged and
-skipped, never a panic. The ABI lives in `terobit_v1_abi`, the Rust SDK in `terobit_v1`.
+every byte read back from guest memory is validated, and a bad command buffer is rejected
+whole and reported back, never a panic. The ABI lives in `terobit_v1_abi`, the Rust SDK in
+`terobit_v1`.
 
 1. load: instantiate, fill the handle pool, run `main`, apply its commands
 2. every frame: write `FrameInfo`, then call pre-physics, post-physics, pre-render and
-   post-render. Before each stage the pool is topped up; after it the command buffer is
-   applied
+   post-render. Before each stage the host frees slots of entities that were removed,
+   writes the next batch of despawn notices and tops up the pool; after it the command
+   buffer is applied and its status written
 3. a script that traps is poisoned and never called again
 
 ### Entity handles
@@ -143,32 +145,98 @@ script's entities.
   resolve; a slot whose generation hits `u32::MAX` is retired instead of wrapping
 - a script holds at most `MAX_SCRIPT_HANDLES` (65,536) live slots
 - a poisoned script's table is dropped, but its entities stay in the world for now
+- every spawned entity gets a `ScriptOwned { script, handle }` marker
 
 - `Entity::despawn()` writes a `DESPAWN` record whose payload is exactly the handle. The
   host frees the slot (bumping its generation, so the handle goes stale) and despawns the
-  bound entity. It rejects a payload that isn't 8 bytes, or a handle that is unknown, not
-  bound, or on the wrong generation, so a double despawn is rejected. If the entity is
-  already gone from the world the slot is still freed. Records apply in order, so a
-  `SPAWN` and `DESPAWN` of the same handle in one buffer spawn then despawn it, whether
-  the buffer is applied at the end of a stage or by `Commands::flush()`
-
+  bound entity. If the entity is already gone from the world the slot is still freed
 - `Entity::insert(component)` writes an `INSERT` record: the handle, then component
-  records in `SPAWN`'s format. A component the entity already has is replaced.
-  `Entity::remove::<C>()` writes a `REMOVE` record: the handle, then `u32` component ids,
-  for one component or a tuple. Both reject a payload too short for a handle, or a handle
-  that is unknown, not bound, or on the wrong generation, and neither changes the slot.
-  A `REMOVE` whose ids aren't a whole number of `u32`s removes nothing. Unknown component
-  ids are skipped, and components the entity doesn't have are ignored. If the entity is
-  already gone from the world, nothing happens and it is logged at debug
+  records in `SPAWN`'s format. A component the entity already has is replaced
+- `Entity::remove::<C>()` writes a `REMOVE` record: the handle, then `u32` component ids,
+  for one component or a tuple. Components the entity doesn't have are ignored
 
 Queries will use the same handles.
+
+### Command buffers
+
+Each buffer is all or nothing, and behaves the same at the end of a stage, after `main`,
+and through `flush_commands`. `commands::apply_buffer` does it in two passes:
+
+1. plan: `commands::plan::Planner` decodes and checks every record in order, without
+   touching the world or the handle table. It tracks each handle it touches in an overlay,
+   so a `SPAWN` then a `DESPAWN` of the same handle checks out, and anything after that
+   `DESPAWN` sees a stale handle. Components are decoded into plain values here
+2. apply: only if every record checked out, the steps run in order on the world
+
+A record fails if its opcode is unknown, its payload is the wrong length, its handle is
+unknown, stale, or in the wrong state, its entity is gone, or any component is malformed,
+out of range or unknown. A buffer whose records don't fit (a header or length that runs
+past the end) or that lies outside guest memory fails as a whole. On failure nothing is
+applied, every handle a `SPAWN` in the buffer named is freed so it neither leaks nor
+comes back from the pool with the same generation, and the failing record is reported.
+The guest's buffer is cleared either way.
+
+### Command status
+
+After every buffer it reads the host writes a 12 byte `CommandStatus` to the address the
+script exports as `_terobit_v1_command_status_ptr`:
+
+| bytes      | field                                                         |
+|------------|---------------------------------------------------------------|
+| `u32` (LE) | `code`, 0 for ok or a rejection reason below                  |
+| `u32` (LE) | `record`, index of the failing record, `u32::MAX` if none     |
+| `u32` (LE) | `opcode`, opcode of the failing record, 0 if none             |
+
+| code | name                 | meaning                                                         |
+|------|----------------------|-----------------------------------------------------------------|
+| 0    | `OK`                 | every record was applied                                        |
+| 1    | `MALFORMED_BUFFER`   | a record doesn't fit, or the buffer is outside guest memory     |
+| 2    | `UNKNOWN_OPCODE`     | the opcode isn't one this host knows                            |
+| 3    | `BAD_PAYLOAD`        | too short for a handle, a `DESPAWN` that isn't 8 bytes, a torn `REMOVE` id list |
+| 4    | `UNKNOWN_HANDLE`     | the slot was never handed out                                   |
+| 5    | `STALE_HANDLE`       | the generation doesn't match: the entity is gone                |
+| 6    | `WRONG_HANDLE_STATE` | a `SPAWN` of a handle not taken from the pool, or another command on an unbound handle |
+| 7    | `ENTITY_GONE`        | the handle was bound but its entity no longer exists            |
+| 8    | `BAD_COMPONENT`      | a component is malformed, the wrong size, or out of range       |
+| 9    | `UNKNOWN_COMPONENT`  | a component id isn't one this host knows                        |
+
+`flush_commands` now returns the code as an `i32` too, so the SDK's `Commands::flush()`
+returns a `Result`. `Commands::last_status()` reads the struct. Changing the import's
+signature means scripts built against the old SDK no longer link and need a rebuild.
+
+### Despawn notices
+
+When something other than a script's own `DESPAWN` removes one of its entities (host code,
+a parent's despawn, a scene unload, or removing the `ScriptOwned` marker), the script is
+told. An observer on removal of `ScriptOwned` logs `(script, handle, entity)` in the
+`ScriptDespawnLog` resource, so nothing scans the world per frame. Before each stage, and
+before and after each buffer is applied, the host drains that script's entries: a handle
+still bound to the logged entity has its slot freed and is queued as a notice. A script's
+own `DESPAWN` frees the slot before despawning, so its entry no longer matches and makes no
+notice. Entries for poisoned scripts are dropped.
+
+Before each stage the host writes the next batch to the address the script exports as
+`_terobit_v1_despawn_notices_ptr`, replacing the last stage's:
+
+| bytes                 | field                                           |
+|-----------------------|-------------------------------------------------|
+| `u32` (LE)            | `count`, at most 64                             |
+| `u32` (LE)            | `overflow`, 1 if more stay queued, else 0       |
+| `[Handle; 64]`        | `handles`, only `..count` are valid             |
+
+520 bytes, kept apart from `FrameInfo`, which stays 24. Notices past 64 wait for the next
+stages. A script without the export gets none, and its queue is dropped. The SDK's
+`despawned()` returns them as `Entity` values, which are already stale.
+
+As a fallback, a command that names a bound handle whose entity is gone frees the slot
+and queues a notice too, instead of leaking it.
 
 ### Components
 
 Each component is a `#[repr(C)]` `Pod` struct in `terobit_v1_abi::ecs::components` with a
 `u32` id. The SDK mirrors it, and the host decodes it in `decode_components.rs`. A
-component with the wrong size, non-finite values or out of range values is skipped with a
-warning; the rest of the record still applies.
+component with the wrong size, non-finite values or out of range values, or an unknown id,
+rejects the whole buffer it's in.
 
 | id | component          | becomes in Bevy                                                  |
 |----|--------------------|------------------------------------------------------------------|

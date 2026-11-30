@@ -7,7 +7,7 @@
 /// | `f32`          | illuminance, in lux                       |
 /// | `u32` (LE)     | shadows, 0 off or 1 on                    |
 ///
-/// The HOST skips the component unless every color channel and the
+/// The HOST rejects the buffer it is in unless every color channel and the
 /// illuminance are finite and at least zero, and shadows is 0 or 1.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
