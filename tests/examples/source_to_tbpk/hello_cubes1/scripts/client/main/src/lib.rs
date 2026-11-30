@@ -110,6 +110,7 @@ fn spin() {
     {
         log(&format!("failed to move the cubes: {e}"));
     }
+    log(&(1.0 / FrameInfo::get().delta_secs()).to_string())
 }
 
 /// Every entity of this script with a mesh and a transform: the cubes and the
