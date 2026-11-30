@@ -1,14 +1,15 @@
 //! checks a script only imports from host modules terobit provides.
 //!
-//! tbman v1 says a script may only import from versioned host modules (`terobit_v1`, ...),
-//! no wasi and nothing else. the pack writer runs this before packing a script and the
-//! sandbox runs it again before compiling one, so a bad import is caught with a clear
-//! error instead of a link failure
+//! tbman v1 says a script may only import from versioned host modules
+//! (`terobit_v1`, ...), no wasi and nothing else. the pack writer runs this
+//! before packing a script and the sandbox runs it again before compiling one,
+//! so a bad import is caught with a clear error instead of a link failure
 
 use runtime_consts::sandbox::HOST_MODULES;
 use snafu::{ResultExt, Snafu, ensure};
 
-/// a script's imports couldn't be read, or it imports something the host doesn't provide
+/// a script's imports couldn't be read, or it imports something the host
+/// doesn't provide
 #[derive(Debug, Snafu)]
 pub enum ScriptImportError {
     #[snafu(display("not a valid wasm module"))]

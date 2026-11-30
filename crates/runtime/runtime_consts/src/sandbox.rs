@@ -2,16 +2,19 @@ use core::time::Duration;
 
 use crate::units::MIB;
 
-/// wasm import modules this build of the host provides. a script may only import from these,
-/// the pack writer and the loader both refuse anything else (tbman v1, "scripts").
-/// a new api version adds its module here, and old ones stay as long as games use them
+/// wasm import modules this build of the host provides. a script may only
+/// import from these, the pack writer and the loader both refuse anything else
+/// (tbman v1, "scripts"). a new api version adds its module here, and old ones
+/// stay as long as games use them
 pub const HOST_MODULES: &[&str] = &["terobit_v1"];
 
-/// how often the engine's epoch is incremented; the granularity of every wasm time budget
+/// how often the engine's epoch is incremented; the granularity of every wasm
+/// time budget
 pub const WASM_EPOCH_TICK: Duration = Duration::from_millis(1);
 
-/// wall-clock budget for each update cycle (pre-physics, post-physics, pre-render, post-render)
-/// and for module instantiation, shared across all instances
+/// wall-clock budget for each update cycle (pre-physics, post-physics,
+/// pre-render, post-render) and for module instantiation, shared across all
+/// instances
 pub const WASM_CYCLE_BUDGET: Duration = Duration::from_millis(5000 / 4); // max of 5 seconds across all updates before poison
 
 /// wall-clock budget for an instance's main entrypoint
