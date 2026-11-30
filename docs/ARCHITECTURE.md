@@ -260,6 +260,10 @@ argument can make the host panic or trap; only a guest with no exported `memory`
 - only entities in the script's own handle table, still carrying its `ScriptOwned`
   marker, are rows. Host entities and other scripts' entities are invisible. Rows are in
   slot order, so they're stable within a stage
+- `view_bind` (and a mirror's full resync, which shares `direct::matching_rows`) is one
+  pass of a Bevy query built at runtime over the archetypes with the marker and every
+  term's components, then a pass over the handle table in slot order. A camera term also
+  checks the projection is perspective
 - a view lasts one stage. The host clears every view when a stage or `main` returns and
   whenever a command buffer is applied, flushes included, since the world may have
   changed. A cleared view returns `STALE_VIEW`. The SDK also tracks binds itself, so an
@@ -276,8 +280,20 @@ argument can make the host panic or trap; only a guest with no exported `memory`
   into 1,024 row calls
 
 `.direct()` picks DIRECT; MIRROR is picked with `Mirror::<F>::open()` (or `.mirror()` on
-a bound `Query`). Inlined builtins will be more component ids, so they don't change
-what's here.
+a bound `Query`).
+
+#### Why there are no inlined builtins
+
+Reading and writing Bevy's component memory from wasm without a host call was looked
+at and dropped. In wasmtime 50 and 51, compile-time builtins and the unsafe intrinsics
+they need (native loads and stores) only exist for components, and a component instance
+exposes no core memory to the host. Every script would have to become a component, and
+then the host could no longer read or write guest memory directly: the command buffer,
+handle pool, notices, status, frame info and MIRROR's in-place columns would all break,
+and host imports would copy data through the canonical ABI. Of Bevy's components, only
+`Transform` and the script color have layouts a builtin could write soundly; the mesh,
+camera and light are Rust enums or hold them. DIRECT host calls were made faster
+instead, and MIRROR stays the fast path for bulk reads and writes.
 
 ### Queries (MIRROR mode)
 
@@ -359,6 +375,10 @@ rejects the whole buffer it's in.
 | 3  | `Color`            | the mesh's `StandardMaterial`, sRGB. A mesh without one is white |
 | 4  | `Camera`           | `Camera3d` with a perspective `Projection`                       |
 | 5  | `DirectionalLight` | `DirectionalLight`                                               |
+
+Bevy requires a `Transform` on cameras and lights, so adding a `Camera` or
+`DirectionalLight` to an entity without one also gives it an identity `Transform`. The
+entity then matches queries on `Transform`, and removing the camera or light leaves it.
 
 Decoding a mesh or color only inserts `ScriptMesh` or `ScriptColor`, so it works without
 the render plugins. `render::apply_script_render` runs in `PostUpdate` and gives them their

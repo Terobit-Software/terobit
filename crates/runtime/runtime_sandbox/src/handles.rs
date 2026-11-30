@@ -138,6 +138,12 @@ impl HandleTable {
         }
     }
 
+    /// Number of slots ever allocated, live or not; every slot index is
+    /// below it.
+    pub fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+
     /// Number of live slots (pooled, reserved or bound).
     pub fn live(&self) -> u32 {
         self.live
@@ -155,6 +161,12 @@ impl HandleTable {
             .get(handle.slot as usize)
             .filter(|slot| slot.generation == handle.generation)
             .map(|slot| slot.state)
+    }
+
+    /// Every slot's generation and state, by slot index, for the fuzzer.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn slots(&self) -> Vec<(u32, SlotState)> {
+        self.slots.iter().map(|s| (s.generation, s.state)).collect()
     }
 
     /// Every bound slot and its entity, in ascending slot order.

@@ -1,0 +1,267 @@
+//! Differential fuzz harness for the command, DIRECT and MIRROR paths.
+//!
+//! [`run`] plays one [`FuzzInput`] through two sides, each its own `World`,
+//! script state and guest memory, built identically:
+//!
+//! - the DIRECT side writes components with DIRECT `set` and `set_range`
+//! - the MIRROR side writes the same components into its mirror's columns and
+//!   sets dirty bits, which are applied at writeback
+//!
+//! Everything else (command buffers, host changes between stages, garbage in
+//! the handle pool, notice and status pointers) is the same on both. A pure
+//! Rust `model::Model` tracks what every script entity's components should
+//! be. After every flush and every stage the harness asserts (see
+//! `side::Pair::check`):
+//!
+//! - both sides, and the model, agree on every script entity's components
+//! - both sides have the same handle table, pool and notice queue
+//! - both sides got the same command statuses and write acceptances
+//! - entities the script doesn't own are untouched
+//! - nothing is left bound after a stage: no world pointer, no DIRECT views
+//!
+//! A failed check panics, which the fuzzer records as a crash. Places where
+//! the modes are allowed to differ are named where they are handled: an
+//! invalid value inside a DIRECT range (all or nothing) against MIRROR's per
+//! row writeback, and garbage the guest writes into its own mirror.
+//!
+//! Built for tests and with the `fuzzing` feature only.
+
+use arbitrary::Arbitrary;
+use terobit_v1_abi::ecs::components::{
+    camera::{self, CAMERA_COMPONENT_ID},
+    color::{self, COLOR_COMPONENT_ID},
+    light::{self, DIRECTIONAL_LIGHT_COMPONENT_ID},
+    mesh::{self, MESH_COMPONENT_ID},
+    transform::{self, TRANSFORM_COMPONENT_ID},
+};
+
+use crate::commands::util::decode_components::ComponentKind;
+
+mod model;
+mod side;
+
+/// Caps on the shape of one case, so each runs in a few milliseconds.
+const MAX_SEEDS: usize = 24;
+const MAX_STAGES: usize = 6;
+const MAX_OPS: usize = 32;
+const MAX_HOST_OPS: usize = 6;
+const MAX_COMPS: usize = 6;
+const MAX_TERMS: usize = 6;
+const MAX_BYTES: usize = 64;
+
+/// A float, biased towards values that pass validation.
+#[derive(Debug, Clone, Copy, Arbitrary)]
+pub enum F {
+    /// `n / 4`.
+    Small(i8),
+    Bits(u32),
+    /// 0, -0, NaN, ±inf, a subnormal, max.
+    Special(u8),
+}
+
+impl F {
+    pub fn get(self) -> f32 {
+        match self {
+            F::Small(n) => f32::from(n) / 4.0,
+            F::Bits(bits) => f32::from_bits(bits),
+            F::Special(s) => [
+                0.0,
+                -0.0,
+                f32::NAN,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                1e-40,
+                f32::MAX,
+            ][s as usize % 7],
+        }
+    }
+}
+
+/// One component record: its kind (or an unknown id), raw values, and
+/// sometimes a torn length.
+#[derive(Debug, Clone, Arbitrary)]
+pub struct Comp {
+    /// 0 to 4 pick a known component, anything else an unknown id.
+    pub kind: u8,
+    pub f: [F; 10],
+    /// Mesh shape or light shadows; the unknown id otherwise.
+    pub tag: u8,
+    /// Drop this many bytes off the end (mostly 0).
+    pub torn: u8,
+}
+
+/// The known component `kind` picks, if any.
+pub fn kind_of(kind: u8) -> Option<ComponentKind> {
+    Some(match kind {
+        0 => ComponentKind::Transform,
+        1 => ComponentKind::Mesh,
+        2 => ComponentKind::Color,
+        3 => ComponentKind::Camera,
+        4 => ComponentKind::DirectionalLight,
+        _ => return None,
+    })
+}
+
+impl Comp {
+    /// The record's component id.
+    pub fn id(&self) -> u32 {
+        match kind_of(self.kind) {
+            Some(kind) => kind.id(),
+            None => 6 + u32::from(self.tag),
+        }
+    }
+
+    /// The component's data, in the ABI layout of `kind` (its own kind if
+    /// `None`), torn if asked.
+    pub fn data_as(&self, kind: Option<ComponentKind>) -> Vec<u8> {
+        let f = self.f.map(F::get);
+        let mut data = match kind.or_else(|| kind_of(self.kind)) {
+            Some(ComponentKind::Transform) => bytemuck::bytes_of(&transform::Transform {
+                translation: [f[0], f[1], f[2]],
+                rotation: [f[3], f[4], f[5], f[6]],
+                scale: [f[7], f[8], f[9]],
+            })
+            .to_vec(),
+            Some(ComponentKind::Mesh) => bytemuck::bytes_of(&mesh::Mesh {
+                shape: u32::from(self.tag % 4),
+                size: [f[0], f[1], f[2]],
+            })
+            .to_vec(),
+            Some(ComponentKind::Color) => bytemuck::bytes_of(&color::Color {
+                rgba: [f[0], f[1], f[2], f[3]],
+            })
+            .to_vec(),
+            Some(ComponentKind::Camera) => bytemuck::bytes_of(&camera::Camera {
+                fov_y: f[0],
+                near: f[1],
+                far: f[2],
+            })
+            .to_vec(),
+            Some(ComponentKind::DirectionalLight) => bytemuck::bytes_of(&light::DirectionalLight {
+                color: [f[0], f[1], f[2]],
+                illuminance: f[3],
+                shadows: u32::from(self.tag % 3),
+            })
+            .to_vec(),
+            None => vec![self.tag; 8],
+        };
+        // tear only rarely, so most records are well formed
+        if self.torn > 250 {
+            let cut = usize::from(self.torn - 250).min(data.len());
+            data.truncate(data.len() - cut);
+        }
+        data
+    }
+
+    /// The `id, len, data` record SPAWN and INSERT take.
+    pub fn record(&self) -> Vec<u8> {
+        let data = self.data_as(None);
+        let mut out = self.id().to_le_bytes().to_vec();
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&data);
+        out
+    }
+}
+
+/// An entity in the world before the script runs.
+#[derive(Debug, Clone, Arbitrary)]
+pub struct Seed {
+    /// 0 and 1: the script's (spawned through commands); 2: a host entity;
+    /// 3: another script's.
+    pub owner: u8,
+    pub comps: Vec<Comp>,
+}
+
+/// What the script does during a stage.
+#[derive(Debug, Clone, Arbitrary)]
+pub enum Op {
+    Spawn(Vec<Comp>),
+    Despawn(u8),
+    Insert(u8, Vec<Comp>),
+    /// Component ids: 0 to 4 known, the rest unknown.
+    Remove(u8, Vec<u8>),
+    /// A record with any opcode and payload.
+    Raw {
+        opcode: u8,
+        payload: Vec<u8>,
+    },
+    /// Bytes appended to the buffer as they are, usually tearing it.
+    Torn(Vec<u8>),
+    Flush,
+    /// Writes one component of one entity, through DIRECT `set` or the mirror.
+    Write {
+        target: u8,
+        comp: Comp,
+    },
+    /// DIRECT `set_range` over rows `first..`, or the same rows in the mirror.
+    WriteRange {
+        first: u8,
+        comps: Vec<Comp>,
+    },
+    /// Reads every row through DIRECT `get_range` and checks it.
+    Read,
+    /// Any DIRECT call with any arguments, on the DIRECT side, read only.
+    DirectRaw {
+        call: u8,
+        args: [i32; 6],
+    },
+    /// Garbage into the mirror header, columns or bitsets (MIRROR side).
+    ScribbleMirror {
+        at: u16,
+        bytes: Vec<u8>,
+    },
+    /// Garbage into the handle pool (both sides).
+    ScribblePool {
+        at: u16,
+        bytes: Vec<u8>,
+    },
+}
+
+/// What host code does to the script's entities between stages.
+#[derive(Debug, Clone, Arbitrary)]
+pub enum HostOp {
+    /// Inserts or replaces a component, if the value is valid.
+    Insert {
+        target: u8,
+        comp: Comp,
+    },
+    Remove {
+        target: u8,
+        kind: u8,
+    },
+    Despawn(u8),
+}
+
+#[derive(Debug, Clone, Arbitrary)]
+pub struct Stage {
+    pub host: Vec<HostOp>,
+    pub ops: Vec<Op>,
+    /// Where the host writes despawn notices and the command status; near
+    /// the guest's buffers, or anywhere.
+    pub notices_ptr: u16,
+    pub status_ptr: u16,
+}
+
+/// One fuzz case.
+#[derive(Debug, Clone, Arbitrary)]
+pub struct FuzzInput {
+    pub seeds: Vec<Seed>,
+    /// The query both sides use: `(access, kind)`, raw.
+    pub terms: Vec<(u8, u8)>,
+    pub stages: Vec<Stage>,
+}
+
+/// Plays `input` through both sides and checks them after every flush and
+/// stage. Panics on the first disagreement or broken invariant.
+pub fn run(input: &FuzzInput) {
+    side::Pair::new(input).run(input);
+}
+
+/// The ids of the five known components, by `kind_of` index.
+pub const KNOWN_IDS: [u32; 5] = [
+    TRANSFORM_COMPONENT_ID,
+    MESH_COMPONENT_ID,
+    COLOR_COMPONENT_ID,
+    CAMERA_COMPONENT_ID,
+    DIRECTIONAL_LIGHT_COMPONENT_ID,
+];

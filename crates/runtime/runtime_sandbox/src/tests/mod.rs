@@ -21,6 +21,7 @@ use crate::{
 mod atomic;
 mod commands;
 mod direct;
+mod fuzz;
 mod mirror;
 mod notices;
 mod render;

@@ -52,10 +52,10 @@ fn query_register(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> Resu
 }
 
 fn view_bind(mut caller: Caller<'_, HostState>, query: i32) -> Result<i32> {
-    let result = world(&caller).and_then(|world| {
+    let result = world(&caller).and_then(|mut world| {
         // SAFETY: set by `with_world` for the length of this guest call, and
         // nothing else touches the world while the guest runs
-        let world = unsafe { world.as_ref() };
+        let world = unsafe { world.as_mut() };
         let HostState {
             id,
             handles,

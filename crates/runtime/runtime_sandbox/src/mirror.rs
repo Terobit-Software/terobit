@@ -46,7 +46,7 @@ use crate::{
         ComponentKind, decode_component, encode_camera, encode_color, encode_light, encode_mesh,
         encode_transform,
     },
-    direct::{Access, DirectError, QueryRegistry, owned_by},
+    direct::{Access, DirectError, QueryRegistry, matching_rows},
     handles::{HandleTable, SlotState},
     owned::{ScriptId, ScriptOwned},
     render::{ScriptColor, ScriptMesh},
@@ -563,17 +563,17 @@ fn sync_one(
 
 /// Rows from scratch: every bound handle of the script that matches, in slot
 /// order.
-fn rebuild(world: &World, view: &ScriptView, m: &mut Mirror, terms: &[(Access, ComponentKind)]) {
-    m.rows.clear();
+fn rebuild(
+    world: &mut World,
+    view: &ScriptView,
+    m: &mut Mirror,
+    terms: &[(Access, ComponentKind)],
+) {
+    let kinds: Vec<ComponentKind> = terms.iter().map(|(_, k)| *k).collect();
+    m.rows = matching_rows(world, view.script, view.table, &kinds);
     m.index.clear();
-    for (handle, entity) in view.table.bound_slots() {
-        let matches = world.get_entity(entity).is_ok_and(|e| {
-            owned_by(e, view.script, handle) && terms.iter().all(|(_, kind)| kind.is_on(e))
-        });
-        if matches {
-            m.index.insert(entity, m.rows.len() as u32);
-            m.rows.push((handle, entity));
-        }
+    for (row, (_, entity)) in m.rows.iter().enumerate() {
+        m.index.insert(*entity, row as u32);
     }
 }
 

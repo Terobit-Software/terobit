@@ -219,7 +219,7 @@ fn direct(c: &mut Criterion) {
                         host_changes(&mut s, scenario, round);
                         let start = Instant::now();
                         let (script, table, queries, _) = s.state.parts_mut();
-                        let rows = match direct::bind(queries, &s.world, script, table, q) {
+                        let rows = match direct::bind(queries, &mut s.world, script, table, q) {
                             Ok(rows) => rows,
                             Err(e) => panic!("bind: {e}"),
                         };
@@ -305,5 +305,117 @@ fn direct(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, mirror, direct);
+criterion_group!(benches, mirror, direct, direct_wasm);
 criterion_main!(benches);
+
+/// A guest that drives DIRECT through real host calls. `setup` registers
+/// `Write<Transform>`; `read`, `all` and `pct` bind it and copy rows through
+/// a 1,024 row buffer at 65536, as a script would.
+const DIRECT_GUEST: &str = r#"
+(module
+  (import "terobit_v1" "query_register" (func $register (param i32 i32) (result i32)))
+  (import "terobit_v1" "view_bind" (func $bind (param i32) (result i32)))
+  (import "terobit_v1" "get" (func $get (param i32 i32 i32 i32 i32) (result i32)))
+  (import "terobit_v1" "set" (func $set (param i32 i32 i32 i32 i32) (result i32)))
+  (import "terobit_v1" "get_range" (func $get_range (param i32 i32 i32 i32 i32 i32) (result i32)))
+  (import "terobit_v1" "set_range" (func $set_range (param i32 i32 i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 2)
+  (global $q (mut i32) (i32.const 0))
+
+  (func (export "setup") (param i32 i32) (result i32)
+    (i32.store (i32.const 0) (i32.const 2))
+    (i32.store (i32.const 4) (i32.const 1))
+    (global.set $q (call $register (i32.const 0) (i32.const 8)))
+    (global.get $q))
+
+  ;; every row through get_range, and set_range if $write; returns the sum of codes
+  (func $sweep (param $write i32) (result i32)
+    (local $rows i32) (local $first i32) (local $n i32) (local $err i32)
+    (local.set $rows (call $bind (global.get $q)))
+    (block $done
+      (loop $next
+        (br_if $done (i32.ge_u (local.get $first) (local.get $rows)))
+        (local.set $n (i32.sub (local.get $rows) (local.get $first)))
+        (if (i32.gt_u (local.get $n) (i32.const 1024)) (then (local.set $n (i32.const 1024))))
+        (local.set $err (i32.or (local.get $err)
+          (call $get_range (global.get $q) (i32.const 1) (local.get $first) (local.get $n)
+            (i32.const 65536) (i32.mul (local.get $n) (i32.const 40)))))
+        (if (local.get $write) (then
+          (local.set $err (i32.or (local.get $err)
+            (call $set_range (global.get $q) (i32.const 1) (local.get $first) (local.get $n)
+              (i32.const 65536) (i32.mul (local.get $n) (i32.const 40)))))))
+        (local.set $first (i32.add (local.get $first) (local.get $n)))
+        (br $next)))
+    (local.get $err))
+
+  (func (export "read") (param i32 i32) (result i32) (call $sweep (i32.const 0)))
+  (func (export "all") (param i32 i32) (result i32) (call $sweep (i32.const 1)))
+
+  ;; every 100th row through get and set
+  (func (export "pct") (param i32 i32) (result i32)
+    (local $rows i32) (local $row i32) (local $err i32)
+    (local.set $rows (call $bind (global.get $q)))
+    (block $done
+      (loop $next
+        (br_if $done (i32.ge_u (local.get $row) (local.get $rows)))
+        (local.set $err (i32.or (local.get $err)
+          (call $get (global.get $q) (local.get $row) (i32.const 1) (i32.const 65536) (i32.const 40))))
+        (local.set $err (i32.or (local.get $err)
+          (call $set (global.get $q) (local.get $row) (i32.const 1) (i32.const 65536) (i32.const 40))))
+        (local.set $row (i32.add (local.get $row) (i32.const 100)))
+        (br $next)))
+    (local.get $err))
+)
+"#;
+
+fn direct_wasm(c: &mut Criterion) {
+    let mut group = c.benchmark_group("direct_wasm");
+    group.sample_size(10);
+    group.measurement_time(Duration::from_secs(4));
+    for n in SIZES {
+        let mut world = bench_support::world();
+        let mut state = HostState::with_limits(n as u32 + 1_024, n as u32 + 1_024, u64::MAX);
+        let entities = bench_support::spawn_owned(&mut world, &mut state, n, |i| {
+            Transform::from_xyz(i as f32, 0.0, 0.0)
+        });
+        let (mut store, instance) = match bench_support::wasm_guest(DIRECT_GUEST, state) {
+            Ok(g) => g,
+            Err(e) => panic!("bench guest: {e:?}"),
+        };
+        let call = |store: &mut wasmtime::Store<HostState>, world: &mut World, name: &str| {
+            match bench_support::call(store, &instance, world, name, (0, 0)) {
+                Ok(code) => code,
+                Err(e) => panic!("`{name}` trapped: {e:?}"),
+            }
+        };
+        assert!(call(&mut store, &mut world, "setup") >= 0);
+        for (scenario, export) in [
+            (Scenario::Read, "read"),
+            (Scenario::All, "all"),
+            (Scenario::OnePercent, "pct"),
+        ] {
+            let mut round = 0.0;
+            group.bench_function(BenchmarkId::new(scenario.name(), n), |b| {
+                b.iter_custom(|iters| {
+                    let mut total = Duration::ZERO;
+                    for _ in 0..iters {
+                        round += 1.0;
+                        for (i, entity) in entities.iter().enumerate() {
+                            if scenario.picks(i)
+                                && let Some(mut t) = world.get_mut::<Transform>(*entity)
+                            {
+                                t.translation.y = round;
+                            }
+                        }
+                        let start = Instant::now();
+                        let code = call(&mut store, &mut world, export);
+                        total += start.elapsed();
+                        assert_eq!(code, 0, "{export} failed");
+                    }
+                    total
+                })
+            });
+        }
+    }
+    group.finish();
+}

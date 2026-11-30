@@ -51,7 +51,7 @@ fn bind(h: &mut Harness, query: i32) -> i32 {
     } = &mut h.state;
     direct::code(
         "view_bind",
-        direct::bind(queries, &h.world, *id, handles, query),
+        direct::bind(queries, &mut h.world, *id, handles, query),
     )
 }
 

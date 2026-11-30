@@ -9,6 +9,10 @@
 ///
 /// The HOST rejects the buffer it is in unless every color channel and the
 /// illuminance are finite and at least zero, and shadows is 0 or 1.
+///
+/// Adding a light to an entity with no [`Transform`](super::transform::Transform)
+/// also gives it an identity one, so it matches queries on `Transform` from
+/// then on. Removing the light leaves the `Transform`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct DirectionalLight {
