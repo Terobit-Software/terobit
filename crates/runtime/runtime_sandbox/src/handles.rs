@@ -138,6 +138,12 @@ impl HandleTable {
         }
     }
 
+    /// Number of slots ever allocated, live or not; every slot index is
+    /// below it.
+    pub fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+
     /// Number of live slots (pooled, reserved or bound).
     pub fn live(&self) -> u32 {
         self.live

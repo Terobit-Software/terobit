@@ -18,7 +18,10 @@
 use bevy::{
     camera::{Camera, Camera3d, PerspectiveProjection, Projection},
     color::Color,
-    ecs::world::{EntityRef, EntityWorldMut},
+    ecs::{
+        component::ComponentId,
+        world::{EntityRef, EntityWorldMut, World},
+    },
     light::DirectionalLight,
     math::{Quat, Vec3, Vec4},
     mesh::Mesh3d,
@@ -237,6 +240,23 @@ impl ComponentKind {
             ComponentKind::Color => size_of::<color::Color>(),
             ComponentKind::Camera => size_of::<camera::Camera>(),
             ComponentKind::DirectionalLight => size_of::<light::DirectionalLight>(),
+        }
+    }
+
+    /// The Bevy components an entity needs for this kind to be on it, by
+    /// id; `None` for one the world has never registered. A camera also
+    /// needs a perspective projection, which only [`is_on`](Self::is_on)
+    /// checks.
+    pub fn bevy_components(self, world: &World) -> Vec<Option<ComponentId>> {
+        match self {
+            ComponentKind::Transform => vec![world.component_id::<Transform>()],
+            ComponentKind::Mesh => vec![world.component_id::<ScriptMesh>()],
+            ComponentKind::Color => vec![world.component_id::<ScriptColor>()],
+            ComponentKind::Camera => vec![
+                world.component_id::<Camera3d>(),
+                world.component_id::<Projection>(),
+            ],
+            ComponentKind::DirectionalLight => vec![world.component_id::<DirectionalLight>()],
         }
     }
 

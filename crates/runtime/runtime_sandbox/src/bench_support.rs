@@ -40,3 +40,33 @@ pub fn spawn_owned<B: Bundle>(
     }
     out
 }
+
+/// A guest built from `wat`, linked with the log, flush, DIRECT and MIRROR
+/// host calls, in a store holding `state`.
+pub fn wasm_guest(
+    wat: &str,
+    state: HostState,
+) -> wasmtime::Result<(wasmtime::Store<HostState>, wasmtime::Instance)> {
+    let engine = wasmtime::Engine::default();
+    let mut linker = wasmtime::Linker::new(&engine);
+    crate::host::log::link(&mut linker)?;
+    crate::host::flush::link(&mut linker)?;
+    crate::host::query::link(&mut linker)?;
+    crate::host::mirror::link(&mut linker)?;
+    let module = wasmtime::Module::new(&engine, wat)?;
+    let mut store = wasmtime::Store::new(&engine, state);
+    let instance = linker.instantiate(&mut store, &module)?;
+    Ok((store, instance))
+}
+
+/// Calls the guest's `name(a, b)` with `world` reachable, as a stage does.
+pub fn call(
+    store: &mut wasmtime::Store<HostState>,
+    instance: &wasmtime::Instance,
+    world: &mut World,
+    name: &str,
+    args: (i32, i32),
+) -> wasmtime::Result<i32> {
+    let func = instance.get_typed_func::<(i32, i32), i32>(&mut *store, name)?;
+    crate::host::state::with_world(store, world, |store| func.call(store, args))
+}

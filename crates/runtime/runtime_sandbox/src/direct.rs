@@ -14,9 +14,13 @@
 
 use std::ops::Range;
 
-use bevy::ecs::{
-    entity::Entity,
-    world::{EntityRef, World},
+use bevy::{
+    camera::Projection,
+    ecs::{
+        entity::Entity,
+        query::QueryBuilder,
+        world::{EntityRef, World},
+    },
 };
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use terobit_v1_abi::{
@@ -326,22 +330,19 @@ impl QueryRegistry {
 
     /// Binds `query`'s view to the script's entities that match it now,
     /// replacing an earlier view of it. Returns the row count.
+    ///
+    /// One pass over the archetypes that have the marker and every term's
+    /// components, instead of a lookup per handle; rows still come out in
+    /// slot order.
     pub fn bind(
         &mut self,
-        world: &World,
+        world: &mut World,
         script: ScriptId,
         table: &HandleTable,
         query: i32,
     ) -> Result<u32, DirectError> {
-        let terms = &self.query(query)?.terms;
-        let rows: Vec<(Handle, Entity)> = table
-            .bound_slots()
-            .filter(|(handle, entity)| {
-                world.get_entity(*entity).is_ok_and(|e| {
-                    owned_by(e, script, *handle) && terms.iter().all(|(_, kind)| kind.is_on(e))
-                })
-            })
-            .collect();
+        let terms: Vec<ComponentKind> = self.query(query)?.terms.iter().map(|(_, k)| *k).collect();
+        let rows = matching_rows(world, script, table, &terms);
         let count = rows.len() as u32;
         if let Some(view) = usize::try_from(query)
             .ok()
@@ -353,9 +354,56 @@ impl QueryRegistry {
     }
 }
 
-/// Whether `entity` still carries the marker for `script`'s `handle`.
-pub(crate) fn owned_by(entity: EntityRef, script: ScriptId, handle: Handle) -> bool {
-    entity.get::<ScriptOwned>() == Some(&ScriptOwned { script, handle })
+/// The script's bound entities that have every kind in `terms`, in slot
+/// order.
+pub(crate) fn matching_rows(
+    world: &mut World,
+    script: ScriptId,
+    table: &HandleTable,
+    terms: &[ComponentKind],
+) -> Vec<(Handle, Entity)> {
+    let mut ids = Vec::new();
+    for kind in terms {
+        for id in kind.bevy_components(world) {
+            match id {
+                Some(id) => ids.push(id),
+                // never registered, so no entity has it
+                None => return Vec::new(),
+            }
+        }
+    }
+    let check_projection = terms.contains(&ComponentKind::Camera);
+
+    let mut builder = QueryBuilder::<(Entity, &ScriptOwned)>::new(world);
+    for id in ids {
+        builder.with_id(id);
+    }
+    let mut state = builder.build();
+
+    // mark matching slots, then read them back in slot order
+    let mut matched = vec![0u64; table.slot_count().div_ceil(64)];
+    let mut count = 0;
+    for (entity, owned) in state.iter(world) {
+        if owned.script != script || table.state(owned.handle) != Some(SlotState::Bound(entity)) {
+            continue;
+        }
+        if check_projection
+            && !matches!(world.get::<Projection>(entity), Some(Projection::Perspective(_)))
+        {
+            continue;
+        }
+        let slot = owned.handle.slot as usize;
+        if let Some(word) = matched.get_mut(slot / 64) {
+            *word |= 1 << (slot % 64);
+            count += 1;
+        }
+    }
+    let mut rows = Vec::with_capacity(count);
+    rows.extend(table.bound_slots().filter(|(handle, _)| {
+        let slot = handle.slot as usize;
+        matched.get(slot / 64).is_some_and(|w| w & (1 << (slot % 64)) != 0)
+    }));
+    rows
 }
 
 /// The row's entity, if it is still bound to the row's handle and exists.
@@ -425,7 +473,7 @@ pub fn register(
 /// `view_bind`: binds `query` and returns its row count.
 pub fn bind(
     registry: &mut QueryRegistry,
-    world: &World,
+    world: &mut World,
     script: ScriptId,
     table: &HandleTable,
     query: i32,

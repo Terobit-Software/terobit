@@ -754,7 +754,7 @@ fn direct_and_mirror_on_the_same_query() {
             ..
         } = &mut h.state;
         assert_eq!(
-            direct::bind(queries, &h.world, *id, handles, q as i32).ok(),
+            direct::bind(queries, &mut h.world, *id, handles, q as i32).ok(),
             Some(2)
         );
     }

@@ -196,7 +196,7 @@ impl Ctx<'_> {
                 queries,
                 ..
             } = &mut *self.state;
-            direct::bind(queries, self.world, *id, handles, query as i32)
+            direct::bind(queries, &mut *self.world, *id, handles, query as i32)
         };
         let Ok(rows) = rows else {
             panic!("binding a registered query failed: {rows:?}");
@@ -819,7 +819,7 @@ impl Shared {
                 let scratch = &mut d.mem.scratch;
                 let _ = match call % 5 {
                     0 => direct::register(&mut s.queries, scratch, a, b),
-                    1 => direct::bind(&mut s.queries, d.world, s.id, &s.handles, a % 8),
+                    1 => direct::bind(&mut s.queries, &mut *d.world, s.id, &s.handles, a % 8),
                     2 => direct::row_handle(&s.queries, scratch, a % 8, b, c),
                     3 => direct::get(&s.queries, d.world, &s.handles, scratch, a % 8, b, c, e, f),
                     _ => direct::get_range(
