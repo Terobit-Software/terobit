@@ -1,6 +1,6 @@
 use bevy::{
     ecs::resource::Resource,
-    prelude::{App, First, IntoScheduleConfigs, Plugin, Update},
+    prelude::{App, First, IntoScheduleConfigs, Plugin, PostUpdate, Update},
 };
 use runtime_consts::sandbox::WASM_EPOCH_TICK;
 
@@ -11,6 +11,7 @@ pub mod frame_info;
 pub mod handles;
 mod host;
 mod loader;
+pub mod render;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -112,6 +113,9 @@ impl Plugin for RuntimeSandboxPlugin {
         // the previous frame has been rendered by the time `First` runs
         app.add_systems(First, update::post_render_update);
         app.add_systems(Update, host::window::apply_pending_title);
+        app.init_resource::<render::ScriptRenderCache>();
+        // after every stage's commands are applied, so new meshes draw this frame
+        app.add_systems(PostUpdate, render::apply_script_render);
     }
 }
 

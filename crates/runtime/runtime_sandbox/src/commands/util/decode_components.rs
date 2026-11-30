@@ -11,12 +11,25 @@
 //! | `[u8; length]` | component data            |
 
 use bevy::{
+    camera::{Camera, Camera3d, PerspectiveProjection, Projection},
+    color::Color,
     ecs::system::EntityCommands,
+    light::DirectionalLight,
     math::{Quat, Vec3, Vec4},
+    mesh::Mesh3d,
+    pbr::{MeshMaterial3d, StandardMaterial},
     transform::components::Transform,
 };
 use snafu::{OptionExt, Snafu, ensure};
-use terobit_v1_abi::ecs::components::transform::{self, TRANSFORM_COMPONENT_ID};
+use terobit_v1_abi::ecs::components::{
+    camera::{self, CAMERA_COMPONENT_ID},
+    color::{self, COLOR_COMPONENT_ID},
+    light::{self, DIRECTIONAL_LIGHT_COMPONENT_ID},
+    mesh::{self, MESH_COMPONENT_ID, MESH_SHAPE_CUBOID, MESH_SHAPE_PLANE, MESH_SHAPE_SPHERE},
+    transform::{self, TRANSFORM_COMPONENT_ID},
+};
+
+use crate::render::{MeshShape, ScriptColor, ScriptMesh};
 
 /// Size of a component record header (id + data length).
 const RECORD_HEADER_LEN: usize = 8;
@@ -35,6 +48,12 @@ pub enum DecodeComponentsError {
 
     #[snafu(display("component {id} has non-finite or degenerate transform values"))]
     InvalidTransform { id: u32 },
+
+    #[snafu(display("component {id} has unknown mesh shape {shape}"))]
+    UnknownMeshShape { id: u32, shape: u32 },
+
+    #[snafu(display("component {id} ({name}) has out of range values"))]
+    OutOfRange { id: u32, name: &'static str },
 
     #[snafu(display("component id list is {len} bytes, not a whole number of 4 byte ids"))]
     MalformedIds { len: usize },
@@ -95,6 +114,60 @@ fn insert_component(
                 scale,
             });
         }
+        MESH_COMPONENT_ID => {
+            let m: mesh::Mesh = read(id, data)?;
+            entity.try_insert(ScriptMesh(mesh_shape(id, m)?));
+        }
+        COLOR_COMPONENT_ID => {
+            let c: color::Color = read(id, data)?;
+            ensure!(
+                c.rgba.iter().all(|v| v.is_finite() && *v >= 0.0),
+                OutOfRangeSnafu { id, name: "color" }
+            );
+            entity.try_insert(ScriptColor(c.rgba));
+        }
+        CAMERA_COMPONENT_ID => {
+            let c: camera::Camera = read(id, data)?;
+            ensure!(
+                c.fov_y.is_finite()
+                    && c.fov_y > 0.0
+                    && c.fov_y < core::f32::consts::PI
+                    && c.near.is_finite()
+                    && c.near > 0.0
+                    && c.far.is_finite()
+                    && c.far > c.near,
+                OutOfRangeSnafu { id, name: "camera" }
+            );
+            entity.try_insert((
+                Camera3d::default(),
+                Projection::Perspective(PerspectiveProjection {
+                    fov: c.fov_y,
+                    near: c.near,
+                    far: c.far,
+                    ..PerspectiveProjection::default()
+                }),
+            ));
+        }
+        DIRECTIONAL_LIGHT_COMPONENT_ID => {
+            let l: light::DirectionalLight = read(id, data)?;
+            ensure!(
+                l.color.iter().all(|v| v.is_finite() && *v >= 0.0)
+                    && l.illuminance.is_finite()
+                    && l.illuminance >= 0.0
+                    && l.shadows <= 1,
+                OutOfRangeSnafu {
+                    id,
+                    name: "directional light"
+                }
+            );
+            let [r, g, b] = l.color;
+            entity.try_insert(DirectionalLight {
+                color: Color::srgb(r, g, b),
+                illuminance: l.illuminance,
+                shadow_maps_enabled: l.shadows == 1,
+                ..DirectionalLight::default()
+            });
+        }
         id => tracing::warn!(
             "unknown guest component id {} ({} bytes), skipping",
             id,
@@ -132,8 +205,38 @@ fn remove_component(entity: &mut EntityCommands, id: u32) {
         TRANSFORM_COMPONENT_ID => {
             entity.try_remove::<Transform>();
         }
+        MESH_COMPONENT_ID => {
+            entity.try_remove::<(ScriptMesh, Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+        }
+        COLOR_COMPONENT_ID => {
+            entity.try_remove::<ScriptColor>();
+        }
+        CAMERA_COMPONENT_ID => {
+            entity.try_remove::<(Camera3d, Camera, Projection)>();
+        }
+        DIRECTIONAL_LIGHT_COMPONENT_ID => {
+            entity.try_remove::<DirectionalLight>();
+        }
         id => tracing::warn!("unknown guest component id {} to remove, skipping", id),
     }
+}
+
+/// Checks a mesh component's shape and the sizes that shape uses.
+fn mesh_shape(id: u32, m: mesh::Mesh) -> Result<MeshShape, DecodeComponentsError> {
+    let positive = |v: f32| v.is_finite() && v > 0.0;
+    let [x, y, z] = m.size;
+    let shape = match m.shape {
+        MESH_SHAPE_CUBOID if positive(x) && positive(y) && positive(z) => {
+            MeshShape::Cuboid(Vec3::new(x, y, z))
+        }
+        MESH_SHAPE_SPHERE if positive(x) => MeshShape::Sphere { radius: x },
+        MESH_SHAPE_PLANE if positive(x) && positive(z) => MeshShape::Plane { width: x, depth: z },
+        MESH_SHAPE_CUBOID | MESH_SHAPE_SPHERE | MESH_SHAPE_PLANE => {
+            return OutOfRangeSnafu { id, name: "mesh" }.fail();
+        }
+        shape => return UnknownMeshShapeSnafu { id, shape }.fail(),
+    };
+    Ok(shape)
 }
 
 /// Reads an ABI component out of `data`, which must be exactly its size.

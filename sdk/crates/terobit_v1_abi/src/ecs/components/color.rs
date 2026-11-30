@@ -1,0 +1,15 @@
+/// Describes a Host Color Component: the surface color of the entity's
+/// [`Mesh`](super::mesh::Mesh).
+///
+/// | bytes          | field                                       |
+/// |----------------|---------------------------------------------|
+/// | `[f32; 4]`     | red, green, blue, alpha, in sRGB, 0.0..=1.0 |
+///
+/// Every channel must be finite and at least zero, or the HOST skips the
+/// component. Channels above 1.0 are allowed. Alpha below 1.0 is blended.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Color {
+    pub rgba: [f32; 4],
+}
+pub const COLOR_COMPONENT_ID: u32 = 3;

@@ -40,3 +40,8 @@ pub const WASM_MEMORY_LIMIT: usize = (512 * MIB) as usize;
 /// rejected. 64Ki is far more than one script should need, and caps the
 /// host's table at about 1 MiB per script
 pub const MAX_SCRIPT_HANDLES: u32 = 65_536;
+
+/// max distinct script mesh shapes, and separately colors, the host keeps a
+/// shared asset for. past this, each new one gets its own asset that is freed
+/// with its entities, so a script can't grow the cache without bound
+pub const MAX_CACHED_SCRIPT_RENDER_ASSETS: usize = 1_024;

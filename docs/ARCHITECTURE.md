@@ -163,6 +163,30 @@ script's entities.
 
 Queries will use the same handles.
 
+### Components
+
+Each component is a `#[repr(C)]` `Pod` struct in `terobit_v1_abi::ecs::components` with a
+`u32` id. The SDK mirrors it, and the host decodes it in `decode_components.rs`. A
+component with the wrong size, non-finite values or out of range values is skipped with a
+warning; the rest of the record still applies.
+
+| id | component          | becomes in Bevy                                                  |
+|----|--------------------|------------------------------------------------------------------|
+| 1  | `Transform`        | `Transform`                                                      |
+| 2  | `Mesh`             | a cuboid, sphere or plane `Mesh3d`                               |
+| 3  | `Color`            | the mesh's `StandardMaterial`, sRGB. A mesh without one is white |
+| 4  | `Camera`           | `Camera3d` with a perspective `Projection`                       |
+| 5  | `DirectionalLight` | `DirectionalLight`                                               |
+
+Decoding a mesh or color only inserts `ScriptMesh` or `ScriptColor`, so it works without
+the render plugins. `render::apply_script_render` runs in `PostUpdate` and gives them their
+`Mesh3d` and material. Equal shapes and equal colors share one asset, up to
+`MAX_CACHED_SCRIPT_RENDER_ASSETS` (1,024) of each; past that, each gets its own asset,
+freed with its entities, so a script can't grow the cache without bound.
+
+There is no default camera or light: a script that wants to see anything spawns its own.
+`tests/examples/source_to_tbpk/hello_cubes1` does.
+
 ## Why it's built this way
 
 Short versions. The format docs have the full reasoning.

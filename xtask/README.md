@@ -84,7 +84,8 @@ A script path in the manifest can have a source folder next to it: the same path
 
 `cargo x pkgen` does the same for each target it packs.
 
-`tests/examples/source_to_tbpk/hello_world1` is an example. Its client script is the Rust
+`tests/examples/source_to_tbpk/hello_world1` is an example (`hello_cubes1`, which renders
+a grid of spinning cubes, is laid out the same way). Its client script is the Rust
 SDK crate in `scripts/client/main/`, a workspace member, whose `build.py` builds it for
 `wasm32-unknown-unknown` with the `release-dev` profile (`release` with `--final`) and copies
 the output to `script.wasm`. The built `.wasm` files are gitignored.

@@ -1,10 +1,22 @@
 use bevy::{
+    asset::Assets,
+    camera::{Camera3d, Projection},
     ecs::{entity::Entity, world::World},
+    light::DirectionalLight,
+    math::Vec3,
+    mesh::{Mesh, Mesh3d},
+    pbr::{MeshMaterial3d, StandardMaterial},
     transform::components::Transform,
 };
 use terobit_v1_abi::{
     commands::{DESPAWN, INSERT, REMOVE, SPAWN},
-    ecs::components::transform::{self, TRANSFORM_COMPONENT_ID},
+    ecs::components::{
+        camera::{self, CAMERA_COMPONENT_ID},
+        color::{self, COLOR_COMPONENT_ID},
+        light::{self, DIRECTIONAL_LIGHT_COMPONENT_ID},
+        mesh::{self, MESH_COMPONENT_ID, MESH_SHAPE_CUBOID, MESH_SHAPE_PLANE, MESH_SHAPE_SPHERE},
+        transform::{self, TRANSFORM_COMPONENT_ID},
+    },
     handles::{HANDLE_POOL_CAPACITY, HANDLE_POOL_LEN, Handle},
 };
 
@@ -13,6 +25,7 @@ use crate::{
     commands::{GuestCommand, parse_commands, read_and_apply_commands, sync_and_apply},
     handles::{HandleTable, SlotState, init_pool},
     host::{flush, state::with_world},
+    render::{MeshShape, ScriptColor, ScriptMesh, ScriptRenderCache, apply_script_render},
 };
 
 const POOL_PTR: u32 = 0;
@@ -790,4 +803,316 @@ fn spawn_insert_remove_despawn_in_one_buffer() {
     };
     assert_eq!(translation(&world, entity), Some([1.0, 2.0, 3.0]));
     assert_eq!(table.state(second), None);
+}
+
+fn component<T: bytemuck::Pod>(id: u32, value: T) -> Vec<u8> {
+    let data = bytemuck::bytes_of(&value);
+    let mut out = id.to_le_bytes().to_vec();
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+fn mesh_component(shape: u32, size: [f32; 3]) -> Vec<u8> {
+    component(MESH_COMPONENT_ID, mesh::Mesh { shape, size })
+}
+
+fn color_component(rgba: [f32; 4]) -> Vec<u8> {
+    component(COLOR_COMPONENT_ID, color::Color { rgba })
+}
+
+fn camera_component(fov_y: f32, near: f32, far: f32) -> Vec<u8> {
+    component(CAMERA_COMPONENT_ID, camera::Camera { fov_y, near, far })
+}
+
+fn light_component(color: [f32; 3], illuminance: f32, shadows: u32) -> Vec<u8> {
+    component(
+        DIRECTIONAL_LIGHT_COMPONENT_ID,
+        light::DirectionalLight {
+            color,
+            illuminance,
+            shadows,
+        },
+    )
+}
+
+/// Spawns one entity with `components` and returns it.
+fn spawn_with(
+    world: &mut World,
+    table: &mut HandleTable,
+    memory: &mut [u8],
+    components: &[u8],
+) -> (Handle, Entity) {
+    let handle = take_top(memory);
+    sync_and_apply(world, memory, table, &[spawn_record(handle, components)]);
+    match table.resolve(handle, world) {
+        Some(entity) => (handle, entity),
+        None => panic!("spawned handle {handle:?} did not resolve"),
+    }
+}
+
+#[test]
+fn render_components_decode_onto_entities() {
+    let (mut world, mut table, mut memory) = setup();
+
+    let mut cube = mesh_component(MESH_SHAPE_CUBOID, [1.0, 2.0, 3.0]);
+    cube.extend(color_component([0.5, 0.25, 1.0, 1.0]));
+    let (_, cube) = spawn_with(&mut world, &mut table, &mut memory, &cube);
+    let (_, sphere) = spawn_with(
+        &mut world,
+        &mut table,
+        &mut memory,
+        &mesh_component(MESH_SHAPE_SPHERE, [2.0, -1.0, f32::NAN]),
+    );
+    let (_, plane) = spawn_with(
+        &mut world,
+        &mut table,
+        &mut memory,
+        &mesh_component(MESH_SHAPE_PLANE, [4.0, 0.0, 6.0]),
+    );
+    let (_, camera) = spawn_with(
+        &mut world,
+        &mut table,
+        &mut memory,
+        &camera_component(1.0, 0.5, 50.0),
+    );
+    let (_, light) = spawn_with(
+        &mut world,
+        &mut table,
+        &mut memory,
+        &light_component([1.0, 0.5, 0.0], 2_000.0, 1),
+    );
+
+    assert_eq!(
+        world.get::<ScriptMesh>(cube),
+        Some(&ScriptMesh(MeshShape::Cuboid(Vec3::new(1.0, 2.0, 3.0))))
+    );
+    assert_eq!(
+        world.get::<ScriptColor>(cube),
+        Some(&ScriptColor([0.5, 0.25, 1.0, 1.0]))
+    );
+    // only the sizes a shape uses are checked
+    assert_eq!(
+        world.get::<ScriptMesh>(sphere),
+        Some(&ScriptMesh(MeshShape::Sphere { radius: 2.0 }))
+    );
+    assert_eq!(
+        world.get::<ScriptMesh>(plane),
+        Some(&ScriptMesh(MeshShape::Plane {
+            width: 4.0,
+            depth: 6.0
+        }))
+    );
+
+    assert!(world.get::<Camera3d>(camera).is_some());
+    match world.get::<Projection>(camera) {
+        Some(Projection::Perspective(p)) => {
+            assert_eq!((p.fov, p.near, p.far), (1.0, 0.5, 50.0));
+        }
+        other => panic!("camera projection is {other:?}"),
+    }
+
+    match world.get::<DirectionalLight>(light) {
+        Some(l) => {
+            assert_eq!(l.illuminance, 2_000.0);
+            assert!(l.shadow_maps_enabled);
+        }
+        None => panic!("light has no DirectionalLight"),
+    }
+}
+
+#[test]
+fn bad_render_components_are_skipped_but_the_entity_stays() {
+    let (mut world, mut table, mut memory) = setup();
+
+    let bad_meshes = [
+        mesh_component(7, [1.0, 1.0, 1.0]),
+        mesh_component(MESH_SHAPE_CUBOID, [1.0, 0.0, 1.0]),
+        mesh_component(MESH_SHAPE_CUBOID, [1.0, f32::INFINITY, 1.0]),
+        mesh_component(MESH_SHAPE_SPHERE, [-1.0, 0.0, 0.0]),
+        mesh_component(MESH_SHAPE_PLANE, [1.0, 1.0, f32::NAN]),
+        component(MESH_COMPONENT_ID, [0u8; 15]),
+    ];
+    for bad in &bad_meshes {
+        let (_, entity) = spawn_with(&mut world, &mut table, &mut memory, bad);
+        assert!(world.get::<ScriptMesh>(entity).is_none(), "{bad:?}");
+    }
+
+    for rgba in [[f32::NAN, 0.0, 0.0, 1.0], [1.0, -0.1, 0.0, 1.0]] {
+        let (_, entity) = spawn_with(&mut world, &mut table, &mut memory, &color_component(rgba));
+        assert!(world.get::<ScriptColor>(entity).is_none(), "{rgba:?}");
+    }
+
+    let pi = core::f32::consts::PI;
+    for (fov, near, far) in [
+        (0.0, 0.1, 10.0),
+        (pi, 0.1, 10.0),
+        (1.0, 0.0, 10.0),
+        (1.0, 5.0, 5.0),
+        (1.0, 0.1, f32::INFINITY),
+    ] {
+        let (_, entity) = spawn_with(
+            &mut world,
+            &mut table,
+            &mut memory,
+            &camera_component(fov, near, far),
+        );
+        assert!(
+            world.get::<Camera3d>(entity).is_none(),
+            "{fov} {near} {far}"
+        );
+    }
+
+    for (color, illuminance, shadows) in [
+        ([1.0, 1.0, 1.0], -1.0, 0),
+        ([1.0, f32::NAN, 1.0], 1.0, 0),
+        ([1.0, 1.0, 1.0], 1.0, 2),
+    ] {
+        let (_, entity) = spawn_with(
+            &mut world,
+            &mut table,
+            &mut memory,
+            &light_component(color, illuminance, shadows),
+        );
+        assert!(world.get::<DirectionalLight>(entity).is_none());
+    }
+}
+
+#[test]
+fn render_components_can_be_removed() {
+    let (mut world, mut table, mut memory) = setup();
+    let mut all = mesh_component(MESH_SHAPE_CUBOID, [1.0; 3]);
+    all.extend(color_component([1.0; 4]));
+    all.extend(camera_component(1.0, 0.1, 10.0));
+    all.extend(light_component([1.0; 3], 1.0, 0));
+    let (handle, entity) = spawn_with(&mut world, &mut table, &mut memory, &all);
+    assert!(world.get::<Camera3d>(entity).is_some());
+
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[remove_record(
+            handle,
+            &[
+                MESH_COMPONENT_ID,
+                COLOR_COMPONENT_ID,
+                CAMERA_COMPONENT_ID,
+                DIRECTIONAL_LIGHT_COMPONENT_ID,
+            ],
+        )],
+    );
+
+    assert!(world.get::<ScriptMesh>(entity).is_none());
+    assert!(world.get::<ScriptColor>(entity).is_none());
+    assert!(world.get::<Camera3d>(entity).is_none());
+    assert!(world.get::<Projection>(entity).is_none());
+    assert!(world.get::<DirectionalLight>(entity).is_none());
+    assert!(world.get_entity(entity).is_ok());
+}
+
+fn mesh_handle(world: &World, entity: Entity) -> Option<bevy::asset::AssetId<Mesh>> {
+    world.get::<Mesh3d>(entity).map(|m| m.0.id())
+}
+
+fn material(world: &World, entity: Entity) -> Option<[f32; 4]> {
+    let handle = world.get::<MeshMaterial3d<StandardMaterial>>(entity)?;
+    let materials = world.get_resource::<Assets<StandardMaterial>>()?;
+    let m = materials.get(&handle.0)?;
+    let c = m.base_color.to_srgba();
+    Some([c.red, c.green, c.blue, c.alpha])
+}
+
+#[test]
+fn render_system_builds_shares_and_updates_assets() {
+    let (mut world, mut table, mut memory) = setup();
+    world.init_resource::<Assets<Mesh>>();
+    world.init_resource::<Assets<StandardMaterial>>();
+    world.init_resource::<ScriptRenderCache>();
+    let system = world.register_system(apply_script_render);
+    let run = |world: &mut World| {
+        if let Err(e) = world.run_system(system) {
+            panic!("render system failed: {e}");
+        }
+    };
+
+    let cube = mesh_component(MESH_SHAPE_CUBOID, [1.0; 3]);
+    let (_, plain) = spawn_with(&mut world, &mut table, &mut memory, &cube);
+    let mut red_cube = cube.clone();
+    red_cube.extend(color_component([1.0, 0.0, 0.0, 1.0]));
+    let (_, red) = spawn_with(&mut world, &mut table, &mut memory, &red_cube);
+    let (red_handle, red_too) = spawn_with(&mut world, &mut table, &mut memory, &red_cube);
+    run(&mut world);
+
+    assert_eq!(material(&world, plain), Some([1.0, 1.0, 1.0, 1.0]));
+    assert_eq!(material(&world, red), Some([1.0, 0.0, 0.0, 1.0]));
+    // same shape and color share one asset each
+    assert!(mesh_handle(&world, plain).is_some());
+    assert_eq!(mesh_handle(&world, plain), mesh_handle(&world, red));
+    assert_eq!(
+        world
+            .get::<MeshMaterial3d<StandardMaterial>>(red)
+            .map(|m| m.0.id()),
+        world
+            .get::<MeshMaterial3d<StandardMaterial>>(red_too)
+            .map(|m| m.0.id())
+    );
+    assert_eq!(world.resource::<Assets<Mesh>>().len(), 1);
+    assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), 2);
+
+    // recolor, then drop the color: back to white, mesh untouched
+    let mesh_before = mesh_handle(&world, red_too);
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[insert_record(
+            red_handle,
+            &color_component([0.0, 0.0, 1.0, 1.0]),
+        )],
+    );
+    run(&mut world);
+    assert_eq!(material(&world, red_too), Some([0.0, 0.0, 1.0, 1.0]));
+    assert_eq!(mesh_handle(&world, red_too), mesh_before);
+
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[remove_record(red_handle, &[COLOR_COMPONENT_ID])],
+    );
+    run(&mut world);
+    assert_eq!(material(&world, red_too), Some([1.0, 1.0, 1.0, 1.0]));
+
+    // a new shape gets its own mesh
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[insert_record(
+            red_handle,
+            &mesh_component(MESH_SHAPE_SPHERE, [1.0, 0.0, 0.0]),
+        )],
+    );
+    run(&mut world);
+    assert_ne!(mesh_handle(&world, red_too), mesh_before);
+    assert_eq!(world.resource::<Assets<Mesh>>().len(), 2);
+}
+
+#[test]
+fn render_system_without_asset_stores_does_nothing() {
+    let (mut world, mut table, mut memory) = setup();
+    world.init_resource::<ScriptRenderCache>();
+    let (_, entity) = spawn_with(
+        &mut world,
+        &mut table,
+        &mut memory,
+        &mesh_component(MESH_SHAPE_CUBOID, [1.0; 3]),
+    );
+    let system = world.register_system(apply_script_render);
+    if let Err(e) = world.run_system(system) {
+        panic!("render system failed: {e}");
+    }
+    assert!(world.get::<ScriptMesh>(entity).is_some());
+    assert!(world.get::<Mesh3d>(entity).is_none());
 }

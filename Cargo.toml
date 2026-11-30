@@ -25,6 +25,7 @@ members = [
 
     # examples
     "tests/examples/source_to_tbpk/hello_world1/scripts/client/main",
+    "tests/examples/source_to_tbpk/hello_cubes1/scripts/client/main",
 
     # tooling
     "xtask",
