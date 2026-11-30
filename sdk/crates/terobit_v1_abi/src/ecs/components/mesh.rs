@@ -7,8 +7,8 @@
 /// | `[f32; 3]`     | size, meaning depends on the shape      |
 ///
 /// Every size the shape uses must be finite and above zero, and the shape must
-/// be known, or the HOST rejects the buffer it is in. The entity is drawn with its
-/// [`Color`](super::color::Color), or plain white without one.
+/// be known, or the HOST rejects the buffer it is in. The entity is drawn with
+/// its [`Color`](super::color::Color), or plain white without one.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Mesh {

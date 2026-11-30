@@ -3,6 +3,10 @@
 //! `terobit_v1_abi::commands`), without touching the world. The results are
 //! inserted or removed once the whole buffer has been checked.
 //!
+//! DIRECT queries (see [`crate::direct`]) use the same checks for `set`
+//! ([`decode_component`], then [`Decoded::write`]) and the matching
+//! [`ComponentKind::encode`] for `get`.
+//!
 //! The list is a flat run of records, each laid out as:
 //!
 //! | bytes          | field                     |
@@ -14,7 +18,7 @@
 use bevy::{
     camera::{Camera, Camera3d, PerspectiveProjection, Projection},
     color::Color,
-    ecs::world::EntityWorldMut,
+    ecs::world::{EntityRef, EntityWorldMut},
     light::DirectionalLight,
     math::{Quat, Vec3, Vec4},
     mesh::Mesh3d,
@@ -83,6 +87,54 @@ pub enum Decoded {
 }
 
 impl Decoded {
+    /// Overwrites the component the entity already has through Bevy's `Mut`,
+    /// so its change tick is stamped. Returns `false`, changing nothing, if
+    /// the entity doesn't have it. Fields the ABI doesn't carry (a camera's
+    /// aspect ratio, a light's shadow settings) are kept.
+    pub fn write(self, entity: &mut EntityWorldMut) -> bool {
+        match self {
+            Decoded::Transform(t) => match entity.get_mut::<Transform>() {
+                Some(mut current) => *current = t,
+                None => return false,
+            },
+            Decoded::Mesh(shape) => match entity.get_mut::<ScriptMesh>() {
+                Some(mut current) => current.0 = shape,
+                None => return false,
+            },
+            Decoded::Color(rgba) => match entity.get_mut::<ScriptColor>() {
+                Some(mut current) => current.0 = rgba,
+                None => return false,
+            },
+            Decoded::Camera { fov_y, near, far } => {
+                if !entity.contains::<Camera3d>() {
+                    return false;
+                }
+                let Some(mut projection) = entity.get_mut::<Projection>() else {
+                    return false;
+                };
+                let Projection::Perspective(p) = &mut *projection else {
+                    return false;
+                };
+                p.fov = fov_y;
+                p.near = near;
+                p.far = far;
+            }
+            Decoded::DirectionalLight {
+                color: [r, g, b],
+                illuminance,
+                shadows,
+            } => match entity.get_mut::<DirectionalLight>() {
+                Some(mut l) => {
+                    l.color = Color::srgb(r, g, b);
+                    l.illuminance = illuminance;
+                    l.shadow_maps_enabled = shadows;
+                }
+                None => return false,
+            },
+        }
+        true
+    }
+
     /// Inserts the component, replacing one the entity already has.
     pub fn insert(self, entity: &mut EntityWorldMut) {
         match self {
@@ -122,9 +174,10 @@ impl Decoded {
     }
 }
 
-/// A component id a `REMOVE` can name. Add new components here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Removable {
+/// A component id the HOST knows, as named by a `REMOVE` or a query. Add new
+/// components here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ComponentKind {
     Transform,
     Mesh,
     Color,
@@ -132,14 +185,14 @@ pub enum Removable {
     DirectionalLight,
 }
 
-impl Removable {
-    fn from_id(id: u32) -> Result<Self, DecodeComponentsError> {
+impl ComponentKind {
+    pub fn from_id(id: u32) -> Result<Self, DecodeComponentsError> {
         Ok(match id {
-            TRANSFORM_COMPONENT_ID => Removable::Transform,
-            MESH_COMPONENT_ID => Removable::Mesh,
-            COLOR_COMPONENT_ID => Removable::Color,
-            CAMERA_COMPONENT_ID => Removable::Camera,
-            DIRECTIONAL_LIGHT_COMPONENT_ID => Removable::DirectionalLight,
+            TRANSFORM_COMPONENT_ID => ComponentKind::Transform,
+            MESH_COMPONENT_ID => ComponentKind::Mesh,
+            COLOR_COMPONENT_ID => ComponentKind::Color,
+            CAMERA_COMPONENT_ID => ComponentKind::Camera,
+            DIRECTIONAL_LIGHT_COMPONENT_ID => ComponentKind::DirectionalLight,
             id => return UnknownComponentSnafu { id }.fail(),
         })
     }
@@ -147,22 +200,126 @@ impl Removable {
     /// Removes the component, if the entity has it.
     pub fn remove(self, entity: &mut EntityWorldMut) {
         match self {
-            Removable::Transform => {
+            ComponentKind::Transform => {
                 entity.remove::<Transform>();
             }
-            Removable::Mesh => {
+            ComponentKind::Mesh => {
                 entity.remove::<(ScriptMesh, Mesh3d, MeshMaterial3d<StandardMaterial>)>();
             }
-            Removable::Color => {
+            ComponentKind::Color => {
                 entity.remove::<ScriptColor>();
             }
-            Removable::Camera => {
+            ComponentKind::Camera => {
                 entity.remove::<(Camera3d, Camera, Projection)>();
             }
-            Removable::DirectionalLight => {
+            ComponentKind::DirectionalLight => {
                 entity.remove::<DirectionalLight>();
             }
         }
+    }
+
+    /// The ABI id of this component.
+    pub fn id(self) -> u32 {
+        match self {
+            ComponentKind::Transform => TRANSFORM_COMPONENT_ID,
+            ComponentKind::Mesh => MESH_COMPONENT_ID,
+            ComponentKind::Color => COLOR_COMPONENT_ID,
+            ComponentKind::Camera => CAMERA_COMPONENT_ID,
+            ComponentKind::DirectionalLight => DIRECTIONAL_LIGHT_COMPONENT_ID,
+        }
+    }
+
+    /// Byte length of the component's ABI layout.
+    pub fn size(self) -> usize {
+        match self {
+            ComponentKind::Transform => size_of::<transform::Transform>(),
+            ComponentKind::Mesh => size_of::<mesh::Mesh>(),
+            ComponentKind::Color => size_of::<color::Color>(),
+            ComponentKind::Camera => size_of::<camera::Camera>(),
+            ComponentKind::DirectionalLight => size_of::<light::DirectionalLight>(),
+        }
+    }
+
+    /// Whether `entity` has the component, as a query term sees it.
+    pub fn is_on(self, entity: EntityRef) -> bool {
+        match self {
+            ComponentKind::Transform => entity.contains::<Transform>(),
+            ComponentKind::Mesh => entity.contains::<ScriptMesh>(),
+            ComponentKind::Color => entity.contains::<ScriptColor>(),
+            ComponentKind::Camera => {
+                entity.contains::<Camera3d>()
+                    && matches!(entity.get::<Projection>(), Some(Projection::Perspective(_)))
+            }
+            ComponentKind::DirectionalLight => entity.contains::<DirectionalLight>(),
+        }
+    }
+
+    /// Appends the component's ABI bytes to `out`, or returns `false` if the
+    /// entity doesn't have it. Never marks the component changed.
+    pub fn encode(self, entity: EntityRef, out: &mut Vec<u8>) -> bool {
+        match self {
+            ComponentKind::Transform => {
+                let Some(t) = entity.get::<Transform>() else {
+                    return false;
+                };
+                push(
+                    out,
+                    transform::Transform {
+                        translation: t.translation.to_array(),
+                        rotation: t.rotation.to_array(),
+                        scale: t.scale.to_array(),
+                    },
+                );
+            }
+            ComponentKind::Mesh => {
+                let Some(ScriptMesh(shape)) = entity.get::<ScriptMesh>() else {
+                    return false;
+                };
+                let (shape, size) = match *shape {
+                    MeshShape::Cuboid(size) => (MESH_SHAPE_CUBOID, size.to_array()),
+                    MeshShape::Sphere { radius } => (MESH_SHAPE_SPHERE, [radius, 0.0, 0.0]),
+                    MeshShape::Plane { width, depth } => (MESH_SHAPE_PLANE, [width, 0.0, depth]),
+                };
+                push(out, mesh::Mesh { shape, size });
+            }
+            ComponentKind::Color => {
+                let Some(ScriptColor(rgba)) = entity.get::<ScriptColor>() else {
+                    return false;
+                };
+                push(out, color::Color { rgba: *rgba });
+            }
+            ComponentKind::Camera => {
+                if !entity.contains::<Camera3d>() {
+                    return false;
+                }
+                let Some(Projection::Perspective(p)) = entity.get::<Projection>() else {
+                    return false;
+                };
+                push(
+                    out,
+                    camera::Camera {
+                        fov_y: p.fov,
+                        near: p.near,
+                        far: p.far,
+                    },
+                );
+            }
+            ComponentKind::DirectionalLight => {
+                let Some(l) = entity.get::<DirectionalLight>() else {
+                    return false;
+                };
+                let c = l.color.to_srgba();
+                push(
+                    out,
+                    light::DirectionalLight {
+                        color: [c.red, c.green, c.blue],
+                        illuminance: l.illuminance,
+                        shadows: u32::from(l.shadow_maps_enabled),
+                    },
+                );
+            }
+        }
+        true
     }
 }
 
@@ -193,7 +350,7 @@ pub fn decode_components(mut payload: &[u8]) -> Result<Vec<Decoded>, DecodeCompo
 }
 
 /// Decodes and checks one component. Add new components here.
-fn decode_component(id: u32, data: &[u8]) -> Result<Decoded, DecodeComponentsError> {
+pub fn decode_component(id: u32, data: &[u8]) -> Result<Decoded, DecodeComponentsError> {
     Ok(match id {
         TRANSFORM_COMPONENT_ID => {
             let t: transform::Transform = read(id, data)?;
@@ -266,7 +423,7 @@ fn decode_component(id: u32, data: &[u8]) -> Result<Decoded, DecodeComponentsErr
 
 /// Decodes a `REMOVE` payload's list of `u32` (LE) component ids. Fails if the
 /// list is torn or names an unknown id.
-pub fn decode_ids(payload: &[u8]) -> Result<Vec<Removable>, DecodeComponentsError> {
+pub fn decode_ids(payload: &[u8]) -> Result<Vec<ComponentKind>, DecodeComponentsError> {
     ensure!(
         payload.len() % 4 == 0,
         MalformedIdsSnafu { len: payload.len() }
@@ -274,7 +431,7 @@ pub fn decode_ids(payload: &[u8]) -> Result<Vec<Removable>, DecodeComponentsErro
     payload
         .chunks_exact(4)
         .map(|chunk| {
-            Removable::from_id(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            ComponentKind::from_id(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
         })
         .collect()
 }
@@ -295,6 +452,11 @@ fn mesh_shape(id: u32, m: mesh::Mesh) -> Result<MeshShape, DecodeComponentsError
         shape => return UnknownMeshShapeSnafu { id, shape }.fail(),
     };
     Ok(shape)
+}
+
+/// Appends an ABI component's bytes to `out`.
+fn push<T: bytemuck::Pod>(out: &mut Vec<u8>, value: T) {
+    out.extend_from_slice(bytemuck::bytes_of(&value));
 }
 
 /// Reads an ABI component out of `data`, which must be exactly its size.

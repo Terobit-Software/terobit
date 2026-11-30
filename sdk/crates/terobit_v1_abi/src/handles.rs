@@ -69,7 +69,8 @@ pub struct HandlePool {
 }
 
 impl HandlePool {
-    /// A pool with no handles, the GUEST's state before the HOST first fills it.
+    /// A pool with no handles, the GUEST's state before the HOST first fills
+    /// it.
     pub const EMPTY: Self = Self {
         count: 0,
         handles: [Handle {

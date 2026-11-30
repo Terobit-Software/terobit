@@ -1,7 +1,7 @@
-//! Spawns a camera, a light, a floor and a grid of colored cubes, then spins
-//! the cubes every frame by inserting a new `Transform`.
+//! Spawns a camera, a light, a floor and a grid of colored cubes, then every
+//! frame finds the cubes with a DIRECT query and spins and bobs them in place.
 
-use std::cell::RefCell;
+use std::cell::Cell;
 
 use terobit_v1::{
     ecs::{Entity, EntityBuilder},
@@ -14,10 +14,14 @@ const GRID: usize = 5;
 const SPACING: f32 = 2.0;
 /// Radians per second each cube spins.
 const SPIN_SPEED: f32 = 1.0;
+/// Side length of each cube; the floor is the only other mesh.
+const CUBE_SIZE: f32 = 1.0;
+/// How far each cube bobs up and down.
+const BOB_HEIGHT: f32 = 0.25;
 
 thread_local! {
-    /// Each cube and where it sits.
-    static CUBES: RefCell<Vec<(Entity, [f32; 3])>> = const { RefCell::new(Vec::new()) };
+    /// Set once a query error is logged, so it isn't logged every frame.
+    static LOGGED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A rotation of `angle` radians around the unit `axis`, as `[x, y, z, w]`.
@@ -72,6 +76,7 @@ fn main() {
     );
 
     let offset = (GRID - 1) as f32 * SPACING / 2.0;
+    let mut cubes = 0;
     for row in 0..GRID {
         for column in 0..GRID {
             let position = [
@@ -87,29 +92,45 @@ fn main() {
             );
             let cube = EntityBuilder::new()
                 .with(Transform::IDENTITY.translation(position))
-                .with(Mesh::cube(1.0))
+                .with(Mesh::cube(CUBE_SIZE))
                 .with(color);
-            if let Some(entity) = spawn(cube, "cube") {
-                CUBES.with_borrow_mut(|cubes| cubes.push((entity, position)));
+            if spawn(cube, "cube").is_some() {
+                cubes += 1;
             }
         }
     }
 
-    CUBES.with_borrow(|cubes| log(&format!("spawned {} cubes", cubes.len())));
+    log(&format!("spawned {cubes} cubes"));
 }
 
 #[update::pre_render]
 fn spin() {
+    if let Err(e) = move_cubes()
+        && !LOGGED.replace(true)
+    {
+        log(&format!("failed to move the cubes: {e}"));
+    }
+}
+
+/// Every entity of this script with a mesh and a transform: the cubes and the
+/// floor. The query is registered on first use and bound fresh each frame.
+type Meshes = Query<(Read<Mesh>, Write<Transform>)>;
+
+fn move_cubes() -> Result<(), QueryError> {
     let elapsed = FrameInfo::get().elapsed_secs() as f32;
-    CUBES.with_borrow(|cubes| {
-        for (i, (cube, position)) in cubes.iter().enumerate() {
-            // each cube a little ahead of the last, so the grid ripples
-            let angle = elapsed * SPIN_SPEED + i as f32 * 0.2;
-            cube.insert(
-                Transform::IDENTITY
-                    .translation(*position)
-                    .rotation(axis_angle([0.0, 1.0, 0.0], angle)),
-            );
+    let cube = Mesh::cube(CUBE_SIZE);
+    let meshes = Meshes::query()?.direct();
+    for row in meshes.rows() {
+        if row.get::<Mesh>()? != cube {
+            continue;
         }
-    });
+        let mut transform: Transform = row.get()?;
+        let [x, _, z] = transform.translation;
+        // cubes further along X and Z run a little ahead, so the grid ripples
+        let phase = (x + z) * 0.2;
+        transform.translation[1] = 0.5 + BOB_HEIGHT * (elapsed * 2.0 + phase).sin();
+        transform.rotation = axis_angle([0.0, 1.0, 0.0], elapsed * SPIN_SPEED + phase);
+        row.set(&transform)?;
+    }
+    Ok(())
 }

@@ -124,8 +124,9 @@ whole and reported back, never a panic. The ABI lives in `terobit_v1_abi`, the R
 1. load: instantiate, fill the handle pool, run `main`, apply its commands
 2. every frame: write `FrameInfo`, then call pre-physics, post-physics, pre-render and
    post-render. Before each stage the host frees slots of entities that were removed,
-   writes the next batch of despawn notices and tops up the pool; after it the command
-   buffer is applied and its status written
+   writes the next batch of despawn notices and tops up the pool. During it the script
+   may read and write its entities' components through DIRECT queries; after it the
+   command buffer is applied and its status written
 3. a script that traps is poisoned and never called again
 
 ### Entity handles
@@ -155,7 +156,7 @@ script's entities.
 - `Entity::remove::<C>()` writes a `REMOVE` record: the handle, then `u32` component ids,
   for one component or a tuple. Components the entity doesn't have are ignored
 
-Queries will use the same handles.
+Query rows name their entities with the same handles.
 
 ### Command buffers
 
@@ -231,6 +232,52 @@ stages. A script without the export gets none, and its queue is dropped. The SDK
 As a fallback, a command that names a bound handle whose entity is gone frees the slot
 and queues a notice too, instead of leaking it.
 
+### Queries (DIRECT mode)
+
+Commands create, destroy and replace components a buffer at a time. To read components,
+or change many every frame, a script uses a query: host calls that copy one component of
+one entity in or out, in the same byte layout `SPAWN` uses. `direct.rs` holds the host
+side, `terobit_v1_abi::ecs::direct` and `crosspoints::query` the ABI.
+
+1. register: `query_register(terms_ptr, terms_len)` takes a list of 8 byte terms,
+   `{ access: u32, component: u32 }` with access 0 With, 1 Read or 2 Write, and returns a
+   query id. The host rejects unknown access values or component ids, a component named
+   twice, and Read plus Write of one component. The same list returns the same id, and a
+   script may register at most 256 distinct queries
+2. bind: `view_bind(query)` lists the matching rows now and returns how many there are.
+   The view's id is the query id. Binding again replaces the view
+3. access: `row_handle`, `get`, `set`, `get_range` and `set_range`. `get` needs Read or
+   Write of the component, `set` needs Write. A range covers at most 1,024 rows and is all
+   or nothing
+
+Every call returns an `i32`: an id or a row count, `0` for success, or a negative
+`DIRECT_*` code (out of bounds, bad length, stale view, row out of range, not writable,
+bad component, row gone, ...). Nothing is written to guest memory on an error, and no
+argument can make the host panic or trap; only a guest with no exported `memory` traps.
+
+- only entities in the script's own handle table, still carrying its `ScriptOwned`
+  marker, are rows. Host entities and other scripts' entities are invisible. Rows are in
+  slot order, so they're stable within a stage
+- a view lasts one stage. The host clears every view when a stage or `main` returns and
+  whenever a command buffer is applied, flushes included, since the world may have
+  changed. A cleared view returns `STALE_VIEW`. The SDK also tracks binds itself, so an
+  old `Query` value goes stale once the same query is bound again
+- each access checks the row again: if its entity, or the component, is gone since the
+  bind, the call returns `ROW_GONE` and touches nothing
+- `set` decodes with `decode_component`, the same checks as `SPAWN`, then writes through
+  Bevy's `Mut`, so change detection (and `apply_script_render` for meshes and colors)
+  sees it. `get` encodes what the host holds, so a rotation comes back normalized and a
+  mesh's unused sizes come back as 0
+- in the SDK, `Query::<F>::query()` registers `F` on first use (cached per type) and
+  binds it. It has `len()`, `rows()`, `entity(row)`, typed `get::<C>(row)` and
+  `set::<C>(row, &c)`, and `get_range`, `set_range` and `get_all`, which split long runs
+  into 1,024 row calls
+
+MIRROR mode, a guest-side copy of the rows, isn't built yet. `.direct()` picks DIRECT,
+and for now every query is DIRECT whether or not it's called. MIRROR will bind the same
+query ids through its own calls, and inlined builtins will be more component ids, so
+neither changes what's here.
+
 ### Components
 
 Each component is a `#[repr(C)]` `Pod` struct in `terobit_v1_abi::ecs::components` with a
@@ -253,7 +300,8 @@ the render plugins. `render::apply_script_render` runs in `PostUpdate` and gives
 freed with its entities, so a script can't grow the cache without bound.
 
 There is no default camera or light: a script that wants to see anything spawns its own.
-`tests/examples/source_to_tbpk/hello_cubes1` does.
+`tests/examples/source_to_tbpk/hello_cubes1` does, then spins and bobs its cubes each
+frame with a `Query<(Read<Mesh>, Write<Transform>)>`.
 
 ## Why it's built this way
 

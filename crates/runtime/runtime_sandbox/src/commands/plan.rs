@@ -2,9 +2,9 @@
 //!
 //! [`Planner`] walks the records in order, decoding each into a [`Step`] and
 //! tracking every handle it touches in an overlay over the real
-//! [`HandleTable`], so a `SPAWN` then a `DESPAWN` of the same handle checks out.
-//! Nothing in the world or the table changes while planning. If every record
-//! checks out, [`apply`] runs the steps in order.
+//! [`HandleTable`], so a `SPAWN` then a `DESPAWN` of the same handle checks
+//! out. Nothing in the world or the table changes while planning. If every
+//! record checks out, [`apply`] runs the steps in order.
 
 use std::collections::HashMap;
 
@@ -20,7 +20,7 @@ use terobit_v1_abi::{
 };
 
 use crate::{
-    commands::util::decode_components::{DecodeComponentsError, Decoded, Removable},
+    commands::util::decode_components::{ComponentKind, DecodeComponentsError, Decoded},
     handles::{HandleError, HandleTable, SlotState},
     owned::{ScriptId, ScriptOwned},
 };
@@ -41,7 +41,7 @@ pub enum Step {
     },
     Remove {
         handle: Handle,
-        ids: Vec<Removable>,
+        ids: Vec<ComponentKind>,
     },
 }
 

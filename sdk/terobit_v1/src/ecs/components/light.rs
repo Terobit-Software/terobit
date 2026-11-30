@@ -5,8 +5,8 @@ use crate::ecs::components::{Component, ComponentId};
 /// Light from far away, like the sun, shining down the entity's -Z. Only the
 /// [`Transform`](super::Transform)'s rotation matters.
 ///
-/// The host rejects the buffer it is in unless the color and illuminance are finite
-/// and at least zero.
+/// The host rejects the buffer it is in unless the color and illuminance are
+/// finite and at least zero.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct DirectionalLight {

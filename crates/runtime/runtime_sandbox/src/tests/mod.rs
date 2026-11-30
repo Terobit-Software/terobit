@@ -20,6 +20,7 @@ use crate::{
 
 mod atomic;
 mod commands;
+mod direct;
 mod notices;
 mod render;
 mod wasm;

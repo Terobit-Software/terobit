@@ -1,7 +1,7 @@
 //! Host side of the guest command buffer (see `terobit_v1_abi::commands`).
 //!
-//! Every buffer is all or nothing. [`apply_buffer`] plans the whole buffer
-//! (see [`plan`]) without touching the world; only if every record checks out
+//! Every buffer is all or nothing. `apply_buffer` plans the whole buffer
+//! (see `plan`) without touching the world; only if every record checks out
 //! are the steps applied. Either way the guest gets a [`CommandStatus`].
 
 use bevy::ecs::world::World;
@@ -228,9 +228,12 @@ pub(crate) fn apply_buffer(
         id,
         handles,
         notices,
+        queries,
         ..
     } = state;
     let script = *id;
+    // the world may change, so no row bound before this may be used after it
+    queries.clear_views();
 
     drain_despawns(world, script, handles, notices);
     if let Err(e) = handles.sync_pool(memory) {

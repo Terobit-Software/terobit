@@ -1,7 +1,29 @@
-use core::marker::PhantomData;
+//! Queries over this script's own entities, read and written in DIRECT mode
+//! (see `terobit_v1_abi::ecs::direct`).
 
-use crate::ecs::components::{ComponentId, Components};
-use crate::ecs::{Read, With, Write};
+use core::{
+    any::TypeId,
+    cell::{Cell, RefCell},
+    fmt,
+    marker::PhantomData,
+};
+
+use terobit_v1_abi::{
+    ecs::direct::{
+        ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_BAD_LENGTH,
+        DIRECT_BAD_TERM, DIRECT_CONFLICTING_ACCESS, DIRECT_DUPLICATE_COMPONENT,
+        DIRECT_NOT_IN_QUERY, DIRECT_NOT_WRITABLE, DIRECT_OUT_OF_BOUNDS, DIRECT_RANGE_TOO_LARGE,
+        DIRECT_ROW_GONE, DIRECT_ROW_OUT_OF_RANGE, DIRECT_STALE_VIEW, DIRECT_TOO_MANY_QUERIES,
+        DIRECT_UNAVAILABLE, DIRECT_UNKNOWN_COMPONENT, DIRECT_UNKNOWN_QUERY, MAX_RANGE_ROWS,
+        QueryTerm as AbiTerm,
+    },
+    handles::{HANDLE_LEN, Handle},
+};
+
+use crate::ecs::components::{Component, ComponentId, Components};
+use crate::ecs::{Entity, Read, With, Write};
+
+mod host;
 
 /// What a query needs from a set of components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,29 +93,435 @@ impl_query_filter_for_tuple!(A, B, C, D, E, F);
 impl_query_filter_for_tuple!(A, B, C, D, E, F, G);
 impl_query_filter_for_tuple!(A, B, C, D, E, F, G, H);
 
-/// A query over entities matching `F`.
+/// Why a query call failed. See `terobit_v1_abi::ecs::direct` for what each
+/// means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryError {
+    OutOfBounds,
+    BadLength,
+    BadTerm,
+    UnknownComponent,
+    DuplicateComponent,
+    ConflictingAccess,
+    TooManyQueries,
+    UnknownQuery,
+    /// The view was bound in an earlier stage, before a flush, or the query
+    /// was bound again since. Call [`Query::query`] again.
+    StaleView,
+    RowOutOfRange,
+    NotInQuery,
+    NotWritable,
+    BadComponent,
+    RowGone,
+    RangeTooLarge,
+    Unavailable,
+    /// A code this SDK doesn't know, from a newer host.
+    Other(i32),
+}
+
+impl QueryError {
+    fn from_code(code: i32) -> Self {
+        match code {
+            DIRECT_OUT_OF_BOUNDS => Self::OutOfBounds,
+            DIRECT_BAD_LENGTH => Self::BadLength,
+            DIRECT_BAD_TERM => Self::BadTerm,
+            DIRECT_UNKNOWN_COMPONENT => Self::UnknownComponent,
+            DIRECT_DUPLICATE_COMPONENT => Self::DuplicateComponent,
+            DIRECT_CONFLICTING_ACCESS => Self::ConflictingAccess,
+            DIRECT_TOO_MANY_QUERIES => Self::TooManyQueries,
+            DIRECT_UNKNOWN_QUERY => Self::UnknownQuery,
+            DIRECT_STALE_VIEW => Self::StaleView,
+            DIRECT_ROW_OUT_OF_RANGE => Self::RowOutOfRange,
+            DIRECT_NOT_IN_QUERY => Self::NotInQuery,
+            DIRECT_NOT_WRITABLE => Self::NotWritable,
+            DIRECT_BAD_COMPONENT => Self::BadComponent,
+            DIRECT_ROW_GONE => Self::RowGone,
+            DIRECT_RANGE_TOO_LARGE => Self::RangeTooLarge,
+            DIRECT_UNAVAILABLE => Self::Unavailable,
+            code => Self::Other(code),
+        }
+    }
+}
+
+impl fmt::Display for QueryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "query call failed: {self:?}")
+    }
+}
+
+impl core::error::Error for QueryError {}
+
+/// `Ok` for a status of 0, the error otherwise.
+fn check(code: i32) -> Result<(), QueryError> {
+    match code {
+        0 => Ok(()),
+        code => Err(QueryError::from_code(code)),
+    }
+}
+
+/// A row index or count as the host takes it.
+fn as_i32(n: usize) -> Result<i32, QueryError> {
+    i32::try_from(n).map_err(|_| QueryError::RowOutOfRange)
+}
+
+thread_local! {
+    /// Query ids registered so far, per filter type.
+    static IDS: RefCell<Vec<(TypeId, i32)>> = const { RefCell::new(Vec::new()) };
+    /// For each query id, the serial of its newest bind. An older [`Query`]
+    /// of the same id is stale.
+    static BINDS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    static NEXT_SERIAL: Cell<u64> = const { Cell::new(1) };
+}
+
+/// `F`'s terms in the ABI encoding, one per component.
+pub(crate) fn encode_terms(terms: &[Term]) -> Vec<AbiTerm> {
+    terms
+        .iter()
+        .flat_map(|term| {
+            let access = match term.access {
+                Access::With => ACCESS_WITH,
+                Access::Read => ACCESS_READ,
+                Access::Write => ACCESS_WRITE,
+            };
+            term.components
+                .iter()
+                .map(move |&component| AbiTerm { access, component })
+        })
+        .collect()
+}
+
+/// `F`'s query id, registering it on first use.
+fn query_id<F: QueryFilter + 'static>() -> Result<i32, QueryError> {
+    let key = TypeId::of::<F>();
+    if let Some(id) = IDS.with_borrow(|ids| ids.iter().find(|(k, _)| *k == key).map(|e| e.1)) {
+        return Ok(id);
+    }
+    let terms = encode_terms(F::TERMS);
+    let bytes: &[u8] = bytemuck::cast_slice(&terms);
+    let id = host::query_register(bytes.as_ptr() as i32, bytes.len() as i32);
+    if id < 0 {
+        return Err(QueryError::from_code(id));
+    }
+    IDS.with_borrow_mut(|ids| ids.push((key, id)));
+    Ok(id)
+}
+
+/// Records a new bind of `id` and returns its serial.
+fn record_bind(id: i32) -> u64 {
+    let serial = NEXT_SERIAL.get();
+    NEXT_SERIAL.set(serial + 1);
+    BINDS.with_borrow_mut(|binds| {
+        let index = id as usize;
+        if binds.len() <= index {
+            binds.resize(index + 1, 0);
+        }
+        binds[index] = serial;
+    });
+    serial
+}
+
+/// The entities of this script that match `F`, bound for this stage.
 ///
 /// ```rust,ignore
-/// let q = Query::<(With<(Name, Transform)>, Write<Mesh>)>::query();
+/// let cubes = Query::<(Read<Mesh>, Write<Transform>)>::query()?;
+/// for row in cubes.rows() {
+///     let mut t: Transform = row.get()?;
+///     t.translation[1] += 0.1;
+///     row.set(&t)?;
+/// }
 /// ```
-pub struct Query<F: QueryFilter>(PhantomData<F>, bool);
+///
+/// Only entities this script spawned are ever rows. Rows are in a stable
+/// order within a stage, but the view itself only lasts that stage: it goes
+/// stale when the stage returns, on [`Commands::flush`](crate::ecs::Commands::flush),
+/// and when the same query is bound again. Each call on a stale view returns
+/// [`QueryError::StaleView`]; call [`query`](Self::query) again.
+///
+/// `get` needs `Read<C>` or `Write<C>` in `F`, `set` needs `Write<C>`.
+pub struct Query<F: QueryFilter> {
+    id: i32,
+    serial: u64,
+    len: usize,
+    direct: bool,
+    _filter: PhantomData<F>,
+}
+
+impl<F: QueryFilter> fmt::Debug for Query<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Query")
+            .field("id", &self.id)
+            .field("len", &self.len)
+            .field("direct", &self.direct)
+            .finish()
+    }
+}
+
+impl<F: QueryFilter + 'static> Query<F> {
+    /// Binds the rows that match `F` now. Registers `F` with the host the
+    /// first time any `Query<F>` is used, so nothing needs to happen in
+    /// `main`.
+    ///
+    /// Only DIRECT mode exists so far, so every query is read in DIRECT mode
+    /// whether or not [`direct`](Self::direct) is called. MIRROR mode will be
+    /// opt-in when it exists.
+    pub fn query() -> Result<Self, QueryError> {
+        let id = query_id::<F>()?;
+        let rows = host::view_bind(id);
+        if rows < 0 {
+            return Err(QueryError::from_code(rows));
+        }
+        Ok(Self {
+            id,
+            serial: record_bind(id),
+            len: rows as usize,
+            direct: false,
+            _filter: PhantomData,
+        })
+    }
+}
 
 impl<F: QueryFilter> Query<F> {
-    /// The terms this query was built from, in the order they were written.
-    pub(crate) const TERMS: &'static [Term] = F::TERMS;
-
-    // TODO: call the host once the ECS ABI exists; for now this only
-    // resolves the filter.
-    pub fn query() -> Self {
-        Self(PhantomData, false)
-    }
-
-    pub(crate) fn terms(&self) -> &'static [Term] {
-        F::TERMS
-    }
-
+    /// Reads this query in DIRECT mode: every `get` and `set` is a host call
+    /// on the live component. This is the only mode so far, so it changes
+    /// nothing yet.
     pub fn direct(mut self) -> Self {
-        self.1 = true;
+        self.direct = true;
         self
+    }
+
+    /// Number of rows.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Every row, in order.
+    pub fn rows(&self) -> impl Iterator<Item = Row<'_, F>> + '_ {
+        (0..self.len).map(move |index| Row { query: self, index })
+    }
+
+    /// One row, if `index < len()`.
+    pub fn row(&self, index: usize) -> Option<Row<'_, F>> {
+        (index < self.len).then_some(Row { query: self, index })
+    }
+
+    /// Fails with [`QueryError::StaleView`] if the query was bound again since.
+    fn fresh(&self) -> Result<(), QueryError> {
+        let newest = BINDS.with_borrow(|binds| binds.get(self.id as usize).copied());
+        match newest == Some(self.serial) {
+            true => Ok(()),
+            false => Err(QueryError::StaleView),
+        }
+    }
+
+    /// The entity in `row`.
+    pub fn entity(&self, row: usize) -> Result<Entity, QueryError> {
+        self.fresh()?;
+        let mut bytes = [0u8; HANDLE_LEN];
+        check(host::row_handle(
+            self.id,
+            as_i32(row)?,
+            bytes.as_mut_ptr() as i32,
+        ))?;
+        Ok(Entity::from_handle(Handle::from_le_bytes(bytes)))
+    }
+
+    /// Reads `C` from `row`.
+    pub fn get<C: Component + bytemuck::Pod>(&self, row: usize) -> Result<C, QueryError> {
+        self.fresh()?;
+        let mut value = C::zeroed();
+        let bytes = bytemuck::bytes_of_mut(&mut value);
+        check(host::get(
+            self.id,
+            as_i32(row)?,
+            C::ID as i32,
+            bytes.as_mut_ptr() as i32,
+            bytes.len() as i32,
+        ))?;
+        Ok(value)
+    }
+
+    /// Writes `value` as `row`'s `C`. The host checks it as it checks a spawn.
+    pub fn set<C: Component + bytemuck::Pod>(
+        &self,
+        row: usize,
+        value: &C,
+    ) -> Result<(), QueryError> {
+        self.fresh()?;
+        let bytes = bytemuck::bytes_of(value);
+        check(host::set(
+            self.id,
+            as_i32(row)?,
+            C::ID as i32,
+            bytes.as_ptr() as i32,
+            bytes.len() as i32,
+        ))
+    }
+
+    /// Reads `C` from rows `first..first + out.len()` into `out`. Split into
+    /// host calls of at most `MAX_RANGE_ROWS` rows each; on an error, chunks
+    /// before the failing one are already read.
+    pub fn get_range<C: Component + bytemuck::Pod>(
+        &self,
+        first: usize,
+        out: &mut [C],
+    ) -> Result<(), QueryError> {
+        self.fresh()?;
+        let mut row = first;
+        for chunk in out.chunks_mut(MAX_RANGE_ROWS) {
+            let count = chunk.len();
+            let bytes: &mut [u8] = bytemuck::cast_slice_mut(chunk);
+            check(host::get_range(
+                self.id,
+                C::ID as i32,
+                as_i32(row)?,
+                count as i32,
+                bytes.as_mut_ptr() as i32,
+                bytes.len() as i32,
+            ))?;
+            row += count;
+        }
+        Ok(())
+    }
+
+    /// Reads `C` from every row.
+    pub fn get_all<C: Component + bytemuck::Pod>(&self) -> Result<Vec<C>, QueryError> {
+        let mut out = vec![C::zeroed(); self.len];
+        self.get_range(0, &mut out)?;
+        Ok(out)
+    }
+
+    /// Writes `values` as `C` of rows `first..first + values.len()`. Split
+    /// into host calls of at most `MAX_RANGE_ROWS` rows each; each call is
+    /// all or nothing, but on an error chunks before the failing one are
+    /// already written.
+    pub fn set_range<C: Component + bytemuck::Pod>(
+        &self,
+        first: usize,
+        values: &[C],
+    ) -> Result<(), QueryError> {
+        self.fresh()?;
+        let mut row = first;
+        for chunk in values.chunks(MAX_RANGE_ROWS) {
+            let bytes: &[u8] = bytemuck::cast_slice(chunk);
+            check(host::set_range(
+                self.id,
+                C::ID as i32,
+                as_i32(row)?,
+                chunk.len() as i32,
+                bytes.as_ptr() as i32,
+                bytes.len() as i32,
+            ))?;
+            row += chunk.len();
+        }
+        Ok(())
+    }
+}
+
+/// One row of a [`Query`], from [`Query::rows`] or [`Query::row`].
+pub struct Row<'q, F: QueryFilter> {
+    query: &'q Query<F>,
+    index: usize,
+}
+
+impl<F: QueryFilter> Row<'_, F> {
+    /// The row's index in its query.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// The entity in this row.
+    pub fn entity(&self) -> Result<Entity, QueryError> {
+        self.query.entity(self.index)
+    }
+
+    /// Reads `C`. See [`Query::get`].
+    pub fn get<C: Component + bytemuck::Pod>(&self) -> Result<C, QueryError> {
+        self.query.get(self.index)
+    }
+
+    /// Writes `C`. See [`Query::set`].
+    pub fn set<C: Component + bytemuck::Pod>(&self, value: &C) -> Result<(), QueryError> {
+        self.query.set(self.index, value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ecs::components::{Mesh, Transform};
+
+    #[test]
+    fn terms_flatten_one_per_component() {
+        let terms = encode_terms(<(With<Mesh>, Write<(Transform, Mesh)>)>::TERMS);
+        assert_eq!(
+            terms,
+            vec![
+                AbiTerm {
+                    access: ACCESS_WITH,
+                    component: Mesh::ID,
+                },
+                AbiTerm {
+                    access: ACCESS_WRITE,
+                    component: Transform::ID,
+                },
+                AbiTerm {
+                    access: ACCESS_WRITE,
+                    component: Mesh::ID,
+                },
+            ]
+        );
+        let bytes: &[u8] = bytemuck::cast_slice(&terms);
+        assert_eq!(&bytes[..8], &[0, 0, 0, 0, 2, 0, 0, 0]);
+    }
+
+    #[test]
+    fn codes_map_to_errors() {
+        assert_eq!(check(0), Ok(()));
+        assert_eq!(check(DIRECT_STALE_VIEW), Err(QueryError::StaleView));
+        assert_eq!(check(DIRECT_NOT_WRITABLE), Err(QueryError::NotWritable));
+        assert_eq!(check(-999), Err(QueryError::Other(-999)));
+        // a positive code from a confused host is still an error
+        assert_eq!(check(7), Err(QueryError::Other(7)));
+    }
+
+    #[test]
+    fn an_older_bind_is_stale() {
+        type Q = Query<Read<Transform>>;
+        let older = Q {
+            id: 3,
+            serial: record_bind(3),
+            len: 1,
+            direct: false,
+            _filter: PhantomData,
+        };
+        assert_eq!(older.fresh(), Ok(()));
+        let newer = Q {
+            serial: record_bind(3),
+            ..older
+        };
+        assert_eq!(newer.fresh(), Ok(()));
+        assert_eq!(older.fresh(), Err(QueryError::StaleView));
+        // and fails before any host call
+        assert_eq!(older.get::<Transform>(0), Err(QueryError::StaleView));
+        assert_eq!(older.entity(0).err(), Some(QueryError::StaleView));
+    }
+
+    #[test]
+    fn rows_iterate_in_order() {
+        let q = Query::<Read<Transform>> {
+            id: 0,
+            serial: 0,
+            len: 3,
+            direct: false,
+            _filter: PhantomData,
+        }
+        .direct();
+        assert!(q.direct);
+        assert_eq!(q.rows().map(|r| r.index()).collect::<Vec<_>>(), [0, 1, 2]);
+        assert!(q.row(3).is_none());
     }
 }

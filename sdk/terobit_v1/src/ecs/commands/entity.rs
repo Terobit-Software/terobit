@@ -54,7 +54,8 @@ impl Despawn {
 impl Command for Despawn {
     const OPCODE: Opcode = DESPAWN;
 
-    /// Payload: the handle (`slot: u32 LE`, `generation: u32 LE`), nothing else.
+    /// Payload: the handle (`slot: u32 LE`, `generation: u32 LE`), nothing
+    /// else.
     fn encode(&self, payload: &mut Vec<u8>) {
         payload.extend_from_slice(&self.handle.to_le_bytes());
     }

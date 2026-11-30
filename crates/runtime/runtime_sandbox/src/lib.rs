@@ -7,6 +7,7 @@ use runtime_consts::sandbox::WASM_EPOCH_TICK;
 pub struct RuntimeSandboxPlugin;
 
 pub mod commands;
+pub mod direct;
 pub mod frame_info;
 pub mod handles;
 mod host;
@@ -46,7 +47,9 @@ impl ScriptInstance {
             );
         }
         self.poisoned = true;
-        self.store.data_mut().handles = handles::HandleTable::default();
+        let state = self.store.data_mut();
+        state.handles = handles::HandleTable::default();
+        state.queries = direct::QueryRegistry::default();
     }
 }
 
@@ -91,6 +94,11 @@ impl Plugin for RuntimeSandboxPlugin {
             Err(e) => tracing::error!("FAILED to link host flush_commands with reason {}", e),
         }
 
+        match host::query::link(&mut linker) {
+            Ok(()) => tracing::info!("Linked host DIRECT query calls"),
+            Err(e) => tracing::error!("FAILED to link host DIRECT query calls with reason {}", e),
+        }
+
         app.insert_resource(RuntimeSandboxResource {
             engine,
             instances: Vec::new(),
@@ -117,7 +125,8 @@ impl Plugin for RuntimeSandboxPlugin {
         app.add_systems(First, update::post_render_update);
         app.add_systems(Update, host::window::apply_pending_title);
         app.init_resource::<render::ScriptRenderCache>();
-        // after every stage's commands are applied, so new meshes draw this frame
+        // after every stage's commands are applied, so new meshes draw this
+        // frame
         app.add_systems(PostUpdate, render::apply_script_render);
     }
 }

@@ -157,6 +157,23 @@ impl HandleTable {
             .map(|slot| slot.state)
     }
 
+    /// Every bound slot and its entity, in ascending slot order.
+    pub fn bound_slots(&self) -> impl Iterator<Item = (Handle, Entity)> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, s)| match s.state {
+                SlotState::Bound(entity) => Some((
+                    Handle {
+                        slot: slot as u32,
+                        generation: s.generation,
+                    },
+                    entity,
+                )),
+                _ => None,
+            })
+    }
+
     /// The entity `handle` is bound to, if the generation matches and the
     /// entity still exists in `world`.
     pub fn resolve(&self, handle: Handle, world: &World) -> Option<Entity> {

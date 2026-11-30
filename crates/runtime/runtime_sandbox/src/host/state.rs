@@ -5,6 +5,7 @@ use runtime_consts::sandbox::WASM_MEMORY_LIMIT;
 use wasmtime::{StoreLimits, StoreLimitsBuilder};
 
 use crate::{
+    direct::QueryRegistry,
     handles::HandleTable,
     owned::{NoticeQueue, ScriptId},
 };
@@ -20,6 +21,8 @@ pub struct HostState {
     /// handles of this script's entities removed by anything but its own
     /// `DESPAWN`, waiting to be written before a stage
     pub(crate) notices: NoticeQueue,
+    /// this script's DIRECT queries and the views bound this stage
+    pub(crate) queries: QueryRegistry,
 }
 
 impl HostState {
@@ -32,6 +35,7 @@ impl HostState {
             id: ScriptId::next(),
             handles: HandleTable::default(),
             notices: NoticeQueue::default(),
+            queries: QueryRegistry::default(),
         }
     }
 }
@@ -47,6 +51,11 @@ impl HostState {
         self.id
     }
 
+    /// this script's DIRECT queries
+    pub fn queries(&self) -> &QueryRegistry {
+        &self.queries
+    }
+
     /// despawn notices not yet written to the guest
     pub fn notices(&self) -> &NoticeQueue {
         &self.notices
@@ -56,13 +65,19 @@ impl HostState {
 unsafe impl Send for HostState {}
 unsafe impl Sync for HostState {}
 
+/// Gives the guest call `f` access to `world`. DIRECT views only live inside
+/// one such call (one stage, or `main`), so they are cleared on both sides.
 pub(crate) fn with_world<R>(
     store: &mut wasmtime::Store<HostState>,
     world: &mut World,
     f: impl FnOnce(&mut wasmtime::Store<HostState>) -> R,
 ) -> R {
-    store.data_mut().world = Some(NonNull::from(world));
+    let state = store.data_mut();
+    state.queries.clear_views();
+    state.world = Some(NonNull::from(world));
     let result = f(store);
-    store.data_mut().world = None;
+    let state = store.data_mut();
+    state.world = None;
+    state.queries.clear_views();
     result
 }
