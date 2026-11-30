@@ -75,4 +75,14 @@ pub const COMMANDS_CLEAR_ENDPOINT: &str = "_terobit_v1_commands_clear";
 /// (nothing) -> (pointer to frame info buffer)
 pub const FRAME_INFO_PTR_ENDPOINT: &str = "_terobit_v1_frame_info_ptr";
 
+// handle pool:
+//   the host reads the pointer once at load, then refills the pool before
+//   main, before each update stage and after each command apply.
+
+/// Pointer to the start of the handle pool in guest memory. See
+/// [`crate::handles::HandlePool`] for the layout.
+///
+/// `fn()` -> `i32`
+///
+/// (nothing) -> (pointer to handle pool)
 pub const HANDLE_POOL_PTR_ENDPOINT: &str = "_terobit_v1_handle_pool_ptr";

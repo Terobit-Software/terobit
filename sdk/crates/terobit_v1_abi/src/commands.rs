@@ -23,5 +23,21 @@ pub const HEADER_LEN: usize = 8;
 /// script it poisoned 50mb
 pub const MAX_COMMAND_BUFFER_SIZE: u32 = 5e7 as u32;
 
-/// Spawn a new entity.
+/// Spawn a new entity bound to a handle the GUEST took from its pool.
+///
+/// | bytes                    | field                                    |
+/// |--------------------------|------------------------------------------|
+/// | [`Handle`] (8 bytes)     | handle to bind, see [`crate::handles`]   |
+/// | rest                     | component records, see below             |
+///
+/// Each component record is `u32` (LE) id, `u32` (LE) length, then `length`
+/// bytes.
+///
+/// The HOST rejects the record, and spawns nothing, if the handle wasn't taken
+/// from the pool, is already bound, or has the wrong generation.
+///
+/// Format change: the handle prefix is new. Earlier payloads were only the
+/// component records.
+///
+/// [`Handle`]: crate::handles::Handle
 pub const SPAWN: Opcode = 0;

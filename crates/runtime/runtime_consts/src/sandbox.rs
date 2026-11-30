@@ -36,4 +36,7 @@ pub const MAIN_WASM_TICKS: u64 = budget_ticks(MAIN_WASM_BUDGET);
 /// max memory in bytes for one script
 pub const WASM_MEMORY_LIMIT: usize = (512 * MIB) as usize;
 
+/// max live entity handles one script may hold. a spawn past this is
+/// rejected. 64Ki is far more than one script should need, and caps the
+/// host's table at about 1 MiB per script
 pub const MAX_SCRIPT_HANDLES: u32 = 65_536;

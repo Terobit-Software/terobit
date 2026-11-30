@@ -120,6 +120,8 @@ pub fn read_and_apply_commands(
 pub(crate) mod spawn;
 pub(crate) mod util;
 
+/// Applies `guest_commands` the same way for a flush and for the end of a
+/// stage: sync the pool, apply, flush the world, refill the pool.
 pub(crate) fn sync_and_apply(
     world: &mut World,
     memory: &mut [u8],

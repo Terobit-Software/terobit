@@ -1,3 +1,9 @@
+//! Host side of per-script entity handles (see `terobit_v1_abi::handles`).
+//!
+//! Each script has its own [`HandleTable`] mapping its slots to Bevy entities.
+//! The host owns slot allocation: it reserves slots into the guest's pool, and
+//! a spawn may only bind a slot the guest has taken from it.
+
 use bevy::ecs::{entity::Entity, world::World};
 use runtime_consts::sandbox::MAX_SCRIPT_HANDLES;
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
@@ -14,12 +20,18 @@ use crate::HostState;
 #[cfg(test)]
 mod tests;
 
+/// Where a slot is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotState {
+    /// Unused, can be reserved again on its current generation.
     Free,
+    /// Written into the guest's pool, not taken yet.
     Pooled,
+    /// Taken by the guest, waiting for a spawn to bind it.
     Reserved,
+    /// Bound to a Bevy entity.
     Bound(Entity),
+    /// Generation hit `u32::MAX`, never reused so handles can't wrap.
     Retired,
 }
 
@@ -41,6 +53,7 @@ struct Slot {
     state: SlotState,
 }
 
+/// A handle that can't be used for the requested operation.
 #[derive(Debug, Snafu)]
 pub enum HandleError {
     #[snafu(display("slot {slot} was never handed out, the table has {len} slots"))]
@@ -65,6 +78,7 @@ pub enum HandleError {
     SlotSpaceExhausted,
 }
 
+/// The guest's handle pool couldn't be read or written.
 #[derive(Debug, Snafu)]
 pub enum PoolError {
     #[snafu(display(
@@ -82,6 +96,7 @@ pub enum PoolError {
     BadCount { count: u32, held: usize },
 }
 
+/// The guest's handle pool couldn't be located at load.
 #[derive(Debug, Snafu)]
 pub enum PoolInitError {
     #[snafu(display(
@@ -91,6 +106,9 @@ pub enum PoolInitError {
     PtrExportFailed { source: wasmtime::Error },
 }
 
+/// One script's slots, free list and host-side copy of its pool.
+///
+/// At most [`MAX_SCRIPT_HANDLES`] slots are live (not free or retired) at once.
 #[derive(Debug)]
 pub struct HandleTable {
     slots: Vec<Slot>,
@@ -108,6 +126,7 @@ impl Default for HandleTable {
 }
 
 impl HandleTable {
+    /// A table with a custom live slot cap, for tests.
     pub(crate) fn with_max_live(max_live: u32) -> Self {
         Self {
             slots: Vec::new(),
@@ -119,14 +138,18 @@ impl HandleTable {
         }
     }
 
+    /// Number of live slots (pooled, reserved or bound).
     pub fn live(&self) -> u32 {
         self.live
     }
 
+    /// Handles the host believes are in the guest's pool, bottom first.
     pub fn pooled(&self) -> &[Handle] {
         &self.pool
     }
 
+    /// State of `handle`'s slot, or `None` if the slot is unknown or on
+    /// another generation.
     pub fn state(&self, handle: Handle) -> Option<SlotState> {
         self.slots
             .get(handle.slot as usize)
@@ -134,6 +157,8 @@ impl HandleTable {
             .map(|slot| slot.state)
     }
 
+    /// The entity `handle` is bound to, if the generation matches and the
+    /// entity still exists in `world`.
     pub fn resolve(&self, handle: Handle, world: &World) -> Option<Entity> {
         match self.state(handle)? {
             SlotState::Bound(entity) if world.get_entity(entity).is_ok() => Some(entity),
@@ -195,6 +220,8 @@ impl HandleTable {
         Ok(slot)
     }
 
+    /// Binds a reserved `handle` to the entity `spawn` creates. `spawn` only
+    /// runs if the handle is valid.
     pub fn bind_with(
         &mut self,
         handle: Handle,
@@ -214,6 +241,8 @@ impl HandleTable {
         Ok(entity)
     }
 
+    /// Frees a reserved or bound slot and bumps its generation, returning the
+    /// entity it was bound to. Doesn't despawn anything.
     pub fn free(&mut self, handle: Handle) -> Result<Option<Entity>, HandleError> {
         let slot = self.slot_mut(handle)?;
         let entity = match slot.state {
@@ -242,10 +271,14 @@ impl HandleTable {
         Ok(entity)
     }
 
+    /// Sets where the guest's pool lives. `None` disables the pool.
     pub(crate) fn set_pool_ptr(&mut self, ptr: Option<u32>) {
         self.pool_ptr = ptr;
     }
 
+    /// Reads the guest's `count` and marks every handle it took as reserved.
+    /// A count larger than what the host gave it is rejected and changes
+    /// nothing.
     pub fn sync_pool(&mut self, memory: &[u8]) -> Result<(), PoolError> {
         let Some(ptr) = self.pool_ptr else {
             return Ok(());
@@ -284,6 +317,8 @@ impl HandleTable {
         Ok(())
     }
 
+    /// Reserves new slots until the pool is full or the cap is hit. Returns
+    /// how many were added.
     pub fn refill_pool(&mut self) -> usize {
         if self.pool_ptr.is_none() {
             return 0;
@@ -301,6 +336,8 @@ impl HandleTable {
         added
     }
 
+    /// Writes the host's copy of the pool over the guest's, so guest edits to
+    /// the entries are discarded.
     pub fn write_pool(&self, memory: &mut [u8]) -> Result<(), PoolError> {
         let Some(ptr) = self.pool_ptr else {
             return Ok(());
@@ -326,6 +363,7 @@ impl HandleTable {
         Ok(())
     }
 
+    /// Syncs, refills and writes the pool, logging any failure.
     pub fn service_pool(&mut self, memory: &mut [u8]) {
         if self.pool_ptr.is_none() {
             return;
@@ -346,6 +384,7 @@ impl HandleTable {
     }
 }
 
+/// Byte range of the pool at `ptr`, if it fits in memory.
 fn pool_bytes(memory_len: usize, ptr: u32) -> Result<std::ops::Range<usize>, PoolError> {
     let start = ptr as usize;
     let end = start.saturating_add(HANDLE_POOL_LEN);
@@ -360,6 +399,8 @@ fn pool_bytes(memory_len: usize, ptr: u32) -> Result<std::ops::Range<usize>, Poo
     Ok(start..end)
 }
 
+/// Finds the guest's pool and fills it for the first time. A guest without
+/// the export simply can't spawn.
 pub(crate) fn init_pool(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
@@ -379,6 +420,7 @@ pub(crate) fn init_pool(
     Ok(())
 }
 
+/// [`HandleTable::service_pool`] on `instance`'s memory.
 pub(crate) fn service_pool(instance: &wasmtime::Instance, store: &mut wasmtime::Store<HostState>) {
     let Some(memory) = instance.get_memory(&mut *store, "memory") else {
         return;

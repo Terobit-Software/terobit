@@ -10,6 +10,7 @@ pub struct HostState {
     pub(crate) world: Option<NonNull<World>>,
     /// caps how far this script's memory can grow, see [`WASM_MEMORY_LIMIT`]
     pub(crate) limits: StoreLimits,
+    /// this script's entity handles, dropped when the script is poisoned
     pub(crate) handles: HandleTable,
 }
 
@@ -26,6 +27,7 @@ impl HostState {
 }
 
 impl HostState {
+    /// this script's entity handles
     pub fn handles(&self) -> &HandleTable {
         &self.handles
     }

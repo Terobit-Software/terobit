@@ -1,11 +1,15 @@
+//! Guest side of the handle pool (see `terobit_v1_abi::handles`).
+
 use core::cell::RefCell;
 
 use terobit_v1_abi::handles::{HANDLE_POOL_CAPACITY, Handle, HandlePool};
 
 thread_local! {
+    /// Drop spot the host fills with reserved handles.
     static POOL: RefCell<HandlePool> = const { RefCell::new(HandlePool::EMPTY) };
 }
 
+/// Takes the top handle from the pool, or `None` if it is empty.
 pub(crate) fn pop() -> Option<Handle> {
     POOL.with_borrow_mut(|pool| {
         let count = (pool.count as usize).min(HANDLE_POOL_CAPACITY);

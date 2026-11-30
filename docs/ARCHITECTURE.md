@@ -48,7 +48,7 @@ client uses (`crates/server` and `crates/editor` will follow the same pattern).
 | `runtime_consts`    | dependency free, `no_std` constants: pack format limits and versions, integrity contexts, wasm fuel, and the runtime tools' log names and paths |
 | `runtime_run_flags` | turns `--flag value value --other` into the `RuntimeFlags` resource         |
 | `runtime_logging`   | terminal and daily log file output, plus a panic hook that logs panics       |
-| `runtime_sandbox`   | empty, will host wasm scripts (F6)                                           |
+| `runtime_sandbox`   | runs wasm scripts: loading, update stages, the command buffer and per-script entity handles. See [Scripts](#scripts) (F6) |
 | `client_consts`     | dependency free, `no_std` client constants: run flag names, the client's log names, binary name and output folder |
 | `client_dev`        | the client's `--dev` and `--pack-file` handling, compiled only with its `dev` feature |
 
@@ -114,6 +114,38 @@ What reading a `.tbpk` should do (from the [tbpk docs](formats/tbpk/v1.md#readin
 4. add the pack to `PackRegistry`, then load assets the same way as from a dev directory.
    Each chunk is hash checked before it is decompressed
 
+## Scripts
+
+`runtime_sandbox` runs each script in its own wasmtime store. Scripts are untrusted:
+every byte read back from guest memory is validated, and a bad record is logged and
+skipped, never a panic. The ABI lives in `terobit_v1_abi`, the Rust SDK in `terobit_v1`.
+
+1. load: instantiate, fill the handle pool, run `main`, apply its commands
+2. every frame: write `FrameInfo`, then call pre-physics, post-physics, pre-render and
+   post-render. Before each stage the pool is topped up; after it the command buffer is
+   applied
+3. a script that traps is poisoned and never called again
+
+### Entity handles
+
+A script refers to its own entities with a `Handle { slot: u32, generation: u32 }`. Slots
+index that script's table only, so a script never sees Bevy `Entity` bits or another
+script's entities.
+
+- the host reserves slots into a pool the script exports (`_terobit_v1_handle_pool_ptr`,
+  a `u32` count plus 256 handles) and refills it before `main`, before every stage, and
+  after every command apply, flushes included
+- `EntityBuilder::spawn()` pops a handle and writes it at the front of the `SPAWN` record,
+  so the script gets its handle back immediately with no host call. If the pool is empty
+  it returns an error; `Commands::flush()` refills it
+- the host binds a slot only if the script took it from the pool, it isn't bound yet, and
+  the generation matches. Freeing a slot bumps its generation, so stale handles never
+  resolve; a slot whose generation hits `u32::MAX` is retired instead of wrapping
+- a script holds at most `MAX_SCRIPT_HANDLES` (65,536) live slots
+- a poisoned script's table is dropped, but its entities stay in the world for now
+
+Despawn, insert and remove commands and queries will use the same handles.
+
 ## Why it's built this way
 
 Short versions. The format docs have the full reasoning.
@@ -138,3 +170,6 @@ Short versions. The format docs have the full reasoning.
   ([conventions](formats/common/CONVENTIONS.md#paths-inside-a-pack))
 - **One implementation of the format.** The writer and reader live in the same crate, so
   the format is only implemented once. ([tbpk REF](formats/tbpk/REF.md#building))
+- **Host-owned script handles.** The host picks every slot, so a script can't name a slot
+  it wasn't given, and `spawn()` still returns a handle without calling the host.
+  Generations make stale handles fail instead of hitting a newer entity.

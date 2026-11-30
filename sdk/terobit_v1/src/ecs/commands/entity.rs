@@ -5,6 +5,7 @@ use terobit_v1_abi::{
 
 use crate::ecs::{Command, components::ComponentId};
 
+/// Spawns a new entity.
 pub struct Spawn {
     handle: Handle,
     // id, raw bytes
@@ -12,6 +13,7 @@ pub struct Spawn {
 }
 
 impl Spawn {
+    /// A spawn bound to `handle`, which must come from the handle pool.
     pub(crate) fn new(handle: Handle, components: Vec<(ComponentId, Vec<u8>)>) -> Self {
         Self { handle, components }
     }
@@ -20,6 +22,8 @@ impl Spawn {
 impl Command for Spawn {
     const OPCODE: Opcode = SPAWN;
 
+    /// Payload: the handle (`slot: u32 LE`, `generation: u32 LE`), then for
+    /// each component `id: u32 LE`, `len: u32 LE`, then `len` bytes.
     fn encode(&self, payload: &mut Vec<u8>) {
         payload.extend_from_slice(&self.handle.to_le_bytes());
         for (id, bytes) in &self.components {

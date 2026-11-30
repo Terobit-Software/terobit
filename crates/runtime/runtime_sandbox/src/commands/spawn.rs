@@ -6,6 +6,7 @@ use bevy::{ecs::entity::Entity, prelude::Commands};
 use snafu::{OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::handles::{HANDLE_LEN, Handle};
 
+/// A spawn record that was rejected. Nothing was spawned.
 #[derive(Debug, Snafu)]
 pub enum SpawnCommandError {
     #[snafu(display("spawn payload is {len} bytes, too short to hold a {HANDLE_LEN} byte handle"))]
@@ -19,6 +20,8 @@ pub enum SpawnCommandError {
     },
 }
 
+/// Spawns the entity in a `SPAWN` record and binds it to the record's handle.
+/// Components that fail to decode are logged and skipped; the entity stays.
 pub fn command(
     commands: &mut Commands,
     handles: &mut HandleTable,
