@@ -4,8 +4,8 @@
 //! script state and guest memory, built identically:
 //!
 //! - the DIRECT side writes components with DIRECT `set` and `set_range`
-//! - the MIRROR side writes the same components into its mirror's columns
-//!   and sets dirty bits, which are applied at writeback
+//! - the MIRROR side writes the same components into its mirror's columns and
+//!   sets dirty bits, which are applied at writeback
 //!
 //! Everything else (command buffers, host changes between stages, garbage in
 //! the handle pool, notice and status pointers) is the same on both. A pure

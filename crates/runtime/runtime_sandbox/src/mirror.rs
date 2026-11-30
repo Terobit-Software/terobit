@@ -563,7 +563,12 @@ fn sync_one(
 
 /// Rows from scratch: every bound handle of the script that matches, in slot
 /// order.
-fn rebuild(world: &mut World, view: &ScriptView, m: &mut Mirror, terms: &[(Access, ComponentKind)]) {
+fn rebuild(
+    world: &mut World,
+    view: &ScriptView,
+    m: &mut Mirror,
+    terms: &[(Access, ComponentKind)],
+) {
     let kinds: Vec<ComponentKind> = terms.iter().map(|(_, k)| *k).collect();
     m.rows = matching_rows(world, view.script, view.table, &kinds);
     m.index.clear();

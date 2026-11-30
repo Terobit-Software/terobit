@@ -388,7 +388,10 @@ pub(crate) fn matching_rows(
             continue;
         }
         if check_projection
-            && !matches!(world.get::<Projection>(entity), Some(Projection::Perspective(_)))
+            && !matches!(
+                world.get::<Projection>(entity),
+                Some(Projection::Perspective(_))
+            )
         {
             continue;
         }
@@ -401,7 +404,9 @@ pub(crate) fn matching_rows(
     let mut rows = Vec::with_capacity(count);
     rows.extend(table.bound_slots().filter(|(handle, _)| {
         let slot = handle.slot as usize;
-        matched.get(slot / 64).is_some_and(|w| w & (1 << (slot % 64)) != 0)
+        matched
+            .get(slot / 64)
+            .is_some_and(|w| w & (1 << (slot % 64)) != 0)
     }));
     rows
 }
