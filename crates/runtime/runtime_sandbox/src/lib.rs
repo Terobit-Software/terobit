@@ -26,29 +26,29 @@ mod update;
 pub use host::state::HostState;
 pub use loader::*;
 
-/// A loaded script and the per-script state the host tracks for it.
-pub struct ScriptInstance {
+/// A loaded module and the per-module state the host tracks for it.
+pub struct ModuleInstance {
     /// The actual instance
     pub instance: wasmtime::Instance,
-    /// This script's store
+    /// This module's store
     pub store: wasmtime::Store<HostState>,
-    /// `Time::elapsed()` when the script was loaded.
+    /// `Time::elapsed()` when the module was loaded.
     pub loaded_at: std::time::Duration,
     /// Frame number the next frame info write will carry, starting at 0.
     pub frame: u64,
-    /// Set once a call into the script traps. A trap doesn't unwind, so the
+    /// Set once a call into the module traps. A trap doesn't unwind, so the
     /// guest may be stuck mid-write (held `RefCell` borrows, a half-encoded
     /// command, a heap left mid-allocation). The host never calls into or reads
     /// from a poisoned instance again.
     pub poisoned: bool,
 }
 
-impl ScriptInstance {
-    /// Marks the script dead after a trap so the host stops touching it.
+impl ModuleInstance {
+    /// Marks the module dead after a trap so the host stops touching it.
     pub fn poison(&mut self, reason: &str) {
         if !self.poisoned {
             tracing::error!(
-                "poisoning script instance, it will no longer run: {}",
+                "poisoning module instance, it will no longer run: {}",
                 reason
             );
         }
@@ -63,7 +63,7 @@ impl ScriptInstance {
 #[derive(Resource)]
 pub struct RuntimeSandboxResource {
     pub engine: wasmtime::Engine,
-    pub instances: Vec<ScriptInstance>,
+    pub instances: Vec<ModuleInstance>,
     pub linker: wasmtime::Linker<HostState>,
 }
 
@@ -118,8 +118,8 @@ impl Plugin for RuntimeSandboxPlugin {
         });
         tracing::info!("Inserted resource");
 
-        app.init_resource::<owned::ScriptDespawnLog>();
-        app.add_observer(owned::on_script_owned_removed);
+        app.init_resource::<owned::ModuleDespawnLog>();
+        app.add_observer(owned::on_module_owned_removed);
         mirror::journal::observe_structure(app.world_mut());
         app.add_observer(observe_load_module_event);
         app.add_observer(observe_pack_read_event);
@@ -137,10 +137,10 @@ impl Plugin for RuntimeSandboxPlugin {
         // the previous frame has been rendered by the time `First` runs
         app.add_systems(First, update::post_render_update);
         app.add_systems(Update, host::window::apply_pending_title);
-        app.init_resource::<render::ScriptRenderCache>();
+        app.init_resource::<render::ModuleRenderCache>();
         // after every stage's commands are applied, so new meshes draw this
         // frame
-        app.add_systems(PostUpdate, render::apply_script_render);
+        app.add_systems(PostUpdate, render::apply_module_render);
     }
 }
 

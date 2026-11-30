@@ -1,11 +1,11 @@
-//! Host side of per-script entity handles (see `terobit_v1_abi::handles`).
+//! Host side of per-module entity handles (see `terobit_v1_abi::handles`).
 //!
-//! Each script has its own [`HandleTable`] mapping its slots to Bevy entities.
+//! Each module has its own [`HandleTable`] mapping its slots to Bevy entities.
 //! The host owns slot allocation: it reserves slots into the guest's pool, and
 //! a spawn may only bind a slot the guest has taken from it.
 
 use bevy::ecs::{entity::Entity, world::World};
-use runtime_consts::sandbox::MAX_SCRIPT_HANDLES;
+use runtime_consts::sandbox::MAX_MODULE_HANDLES;
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use terobit_v1_abi::{
     endpoints,
@@ -71,10 +71,10 @@ pub enum HandleError {
         expected: &'static str,
     },
 
-    #[snafu(display("script already holds the max of {max} live handles"))]
+    #[snafu(display("module already holds the max of {max} live handles"))]
     CapReached { max: u32 },
 
-    #[snafu(display("script has used every slot index"))]
+    #[snafu(display("module has used every slot index"))]
     SlotSpaceExhausted,
 }
 
@@ -106,9 +106,9 @@ pub enum PoolInitError {
     PtrExportFailed { source: wasmtime::Error },
 }
 
-/// One script's slots, free list and host-side copy of its pool.
+/// One module's slots, free list and host-side copy of its pool.
 ///
-/// At most [`MAX_SCRIPT_HANDLES`] slots are live (not free or retired) at once.
+/// At most [`MAX_MODULE_HANDLES`] slots are live (not free or retired) at once.
 #[derive(Debug)]
 pub struct HandleTable {
     slots: Vec<Slot>,
@@ -121,7 +121,7 @@ pub struct HandleTable {
 
 impl Default for HandleTable {
     fn default() -> Self {
-        Self::with_max_live(MAX_SCRIPT_HANDLES)
+        Self::with_max_live(MAX_MODULE_HANDLES)
     }
 }
 
@@ -491,7 +491,7 @@ impl HandleTable {
         self.refill_pool();
         if let Err(e) = self.write_pool(memory) {
             tracing::error!(
-                "Failed to write guest handle pool, the script can't spawn until it is fixed: {}",
+                "Failed to write guest handle pool, the module can't spawn until it is fixed: {}",
                 snafu::Report::from_error(&e)
             );
         }

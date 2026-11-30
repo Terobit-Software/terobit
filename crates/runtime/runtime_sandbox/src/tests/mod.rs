@@ -1,5 +1,5 @@
 //! Command buffer, despawn notice and render tests. Each test drives one
-//! script's [`HostState`] against a bare [`World`] through [`Harness`].
+//! module's [`HostState`] against a bare [`World`] through [`Harness`].
 
 use bevy::{
     ecs::{entity::Entity, world::World},
@@ -15,7 +15,7 @@ use crate::{
     HostState,
     commands::{GuestCommand, ParsedBuffer, apply_buffer, sync_and_apply},
     handles::{HandleTable, SlotState},
-    owned::{ScriptDespawnLog, on_script_owned_removed},
+    owned::{ModuleDespawnLog, on_module_owned_removed},
 };
 
 mod atomic;
@@ -29,7 +29,7 @@ mod wasm;
 
 const POOL_PTR: u32 = 0;
 
-/// One script's host state, its guest memory (just the handle pool) and a
+/// One module's host state, its guest memory (just the handle pool) and a
 /// world with the despawn observer, like the plugin sets up.
 struct Harness {
     world: World,
@@ -40,8 +40,8 @@ struct Harness {
 impl Harness {
     fn new() -> Self {
         let mut world = World::new();
-        world.init_resource::<ScriptDespawnLog>();
-        world.add_observer(on_script_owned_removed);
+        world.init_resource::<ModuleDespawnLog>();
+        world.add_observer(on_module_owned_removed);
         crate::mirror::journal::observe_structure(&mut world);
         let mut state = HostState::new();
         state.handles.set_pool_ptr(Some(POOL_PTR));

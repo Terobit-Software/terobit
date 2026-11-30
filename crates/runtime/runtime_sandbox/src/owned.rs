@@ -1,12 +1,12 @@
-//! Which script owns which entity, and despawn notices (see
+//! Which module owns which entity, and despawn notices (see
 //! `terobit_v1_abi::notices`).
 //!
-//! Every entity a script spawns gets a [`ScriptOwned`] marker. When the marker
-//! is removed, by a despawn or otherwise, [`on_script_owned_removed`] logs it
-//! in [`ScriptDespawnLog`]. Before applying commands and before each stage the
-//! host drains that log for the script ([`drain_despawns`]): a handle still
+//! Every entity a module spawns gets a [`ModuleOwned`] marker. When the marker
+//! is removed, by a despawn or otherwise, [`on_module_owned_removed`] logs it
+//! in [`ModuleDespawnLog`]. Before applying commands and before each stage the
+//! host drains that log for the module ([`drain_despawns`]): a handle still
 //! bound to the logged entity has its slot freed and a notice queued. A
-//! script's own `DESPAWN` frees the slot before despawning, so its log entry
+//! module's own `DESPAWN` frees the slot before despawning, so its log entry
 //! no longer matches and produces no notice.
 
 use std::{
@@ -23,7 +23,7 @@ use bevy::ecs::{
     system::{Query, ResMut},
     world::World,
 };
-use runtime_consts::sandbox::MAX_SCRIPT_HANDLES;
+use runtime_consts::sandbox::MAX_MODULE_HANDLES;
 use snafu::{Snafu, ensure};
 use terobit_v1_abi::{
     handles::Handle,
@@ -32,11 +32,11 @@ use terobit_v1_abi::{
 
 use crate::handles::{HandleTable, SlotState};
 
-/// Identifies one loaded script for the life of the process.
+/// Identifies one loaded module for the life of the process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ScriptId(pub u32);
+pub struct ModuleId(pub u32);
 
-impl ScriptId {
+impl ModuleId {
     /// A fresh id, never handed out before.
     pub(crate) fn next() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -44,36 +44,36 @@ impl ScriptId {
     }
 }
 
-/// Marks an entity a script spawned, and the handle it is bound to.
+/// Marks an entity a module spawned, and the handle it is bound to.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScriptOwned {
-    pub script: ScriptId,
+pub struct ModuleOwned {
+    pub module: ModuleId,
     pub handle: Handle,
 }
 
-/// Entities that lost their [`ScriptOwned`] marker since the host last looked,
-/// per script.
+/// Entities that lost their [`ModuleOwned`] marker since the host last looked,
+/// per module.
 #[derive(Resource, Debug, Default)]
-pub struct ScriptDespawnLog(HashMap<ScriptId, Vec<(Handle, Entity)>>);
+pub struct ModuleDespawnLog(HashMap<ModuleId, Vec<(Handle, Entity)>>);
 
-impl ScriptDespawnLog {
-    /// Takes everything logged for `script`.
-    pub fn take(&mut self, script: ScriptId) -> Vec<(Handle, Entity)> {
-        self.0.remove(&script).unwrap_or_default()
+impl ModuleDespawnLog {
+    /// Takes everything logged for `module`.
+    pub fn take(&mut self, module: ModuleId) -> Vec<(Handle, Entity)> {
+        self.0.remove(&module).unwrap_or_default()
     }
 
-    /// Drops everything logged for scripts `keep` rejects, e.g. poisoned ones.
-    pub fn retain(&mut self, mut keep: impl FnMut(ScriptId) -> bool) {
-        self.0.retain(|script, _| keep(*script));
+    /// Drops everything logged for modules `keep` rejects, e.g. poisoned ones.
+    pub fn retain(&mut self, mut keep: impl FnMut(ModuleId) -> bool) {
+        self.0.retain(|module, _| keep(*module));
     }
 }
 
-/// Logs an entity losing its [`ScriptOwned`] marker. Runs on every removal of
+/// Logs an entity losing its [`ModuleOwned`] marker. Runs on every removal of
 /// the marker, despawns included, so nothing scans the world per frame.
-pub fn on_script_owned_removed(
-    event: On<Remove<ScriptOwned>>,
-    owned: Query<&ScriptOwned>,
-    log: Option<ResMut<ScriptDespawnLog>>,
+pub fn on_module_owned_removed(
+    event: On<Remove<ModuleOwned>>,
+    owned: Query<&ModuleOwned>,
+    log: Option<ResMut<ModuleDespawnLog>>,
 ) {
     let entity = event.entity;
     let Ok(owned) = owned.get(entity) else {
@@ -82,30 +82,30 @@ pub fn on_script_owned_removed(
     match log {
         Some(mut log) => log
             .0
-            .entry(owned.script)
+            .entry(owned.module)
             .or_default()
             .push((owned.handle, entity)),
         None => tracing::warn!(
-            "Script entity {entity} was removed but there is no despawn log, its handle stays bound until the script names it"
+            "Module entity {entity} was removed but there is no despawn log, its handle stays bound until the module names it"
         ),
     }
 }
 
-/// Handles queued for one script's despawn notices, oldest first.
+/// Handles queued for one module's despawn notices, oldest first.
 ///
-/// Holds at most [`MAX_SCRIPT_HANDLES`]; past that the oldest are dropped
+/// Holds at most [`MAX_MODULE_HANDLES`]; past that the oldest are dropped
 /// with a warning. Each notice is for a freed slot, so this only fills if the
-/// script never runs a stage to read them.
+/// module never runs a stage to read them.
 #[derive(Debug, Default)]
 pub struct NoticeQueue(VecDeque<Handle>);
 
 impl NoticeQueue {
     pub fn push(&mut self, handle: Handle) {
-        if self.0.len() >= MAX_SCRIPT_HANDLES as usize {
+        if self.0.len() >= MAX_MODULE_HANDLES as usize {
             self.0.pop_front();
             tracing::warn!(
-                "Script has {} despawn notices it hasn't read, dropping the oldest. It never runs a stage that would receive them",
-                MAX_SCRIPT_HANDLES
+                "Module has {} despawn notices it hasn't read, dropping the oldest. It never runs a stage that would receive them",
+                MAX_MODULE_HANDLES
             );
         }
         self.0.push_back(handle);
@@ -148,7 +148,7 @@ impl NoticeQueue {
 }
 
 /// Frees `handle`'s slot and queues a notice, if it is still bound to
-/// `entity`. Anything else (already freed by the script's own despawn, stale,
+/// `entity`. Anything else (already freed by the module's own despawn, stale,
 /// rebound) is ignored.
 pub fn notice_gone(
     table: &mut HandleTable,
@@ -162,24 +162,24 @@ pub fn notice_gone(
     match table.free_bound(handle) {
         Ok(_) => notices.push(handle),
         Err(e) => tracing::error!(
-            "Failed to free the slot of a despawned script entity: {}",
+            "Failed to free the slot of a despawned module entity: {}",
             snafu::Report::from_error(&e)
         ),
     }
 }
 
-/// Drains `script`'s entries from the world's [`ScriptDespawnLog`] into its
+/// Drains `module`'s entries from the world's [`ModuleDespawnLog`] into its
 /// table and notice queue.
 pub fn drain_despawns(
     world: &mut World,
-    script: ScriptId,
+    module: ModuleId,
     table: &mut HandleTable,
     notices: &mut NoticeQueue,
 ) {
-    let Some(mut log) = world.get_resource_mut::<ScriptDespawnLog>() else {
+    let Some(mut log) = world.get_resource_mut::<ModuleDespawnLog>() else {
         return;
     };
-    for (handle, entity) in log.take(script) {
+    for (handle, entity) in log.take(module) {
         notice_gone(table, notices, handle, entity);
     }
 }

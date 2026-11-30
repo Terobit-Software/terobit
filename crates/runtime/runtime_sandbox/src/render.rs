@@ -1,8 +1,8 @@
-//! Turns the mesh and color components scripts insert into Bevy render
+//! Turns the mesh and color components modules insert into Bevy render
 //! assets (see `terobit_v1_abi::ecs::components::{mesh, color}`).
 //!
-//! Decoding only inserts [`ScriptMesh`] and [`ScriptColor`], which need no
-//! assets. [`apply_script_render`] then builds or reuses the `Mesh` and
+//! Decoding only inserts [`ModuleMesh`] and [`ModuleColor`], which need no
+//! assets. [`apply_module_render`] then builds or reuses the `Mesh` and
 //! `StandardMaterial` for them, so decoding works on a bare `World`.
 
 use std::collections::HashMap;
@@ -26,9 +26,9 @@ use bevy::{
     prelude::AlphaMode,
     shape::{Cuboid, Plane3d, Sphere},
 };
-use runtime_consts::sandbox::MAX_CACHED_SCRIPT_RENDER_ASSETS;
+use runtime_consts::sandbox::MAX_CACHED_MODULE_RENDER_ASSETS;
 
-/// A validated primitive shape from a script's mesh component.
+/// A validated primitive shape from a module's mesh component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MeshShape {
     Cuboid(Vec3),
@@ -57,31 +57,31 @@ impl MeshShape {
     }
 }
 
-/// The mesh a script gave its entity. Becomes a [`Mesh3d`].
+/// The mesh a module gave its entity. Becomes a [`Mesh3d`].
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-pub struct ScriptMesh(pub MeshShape);
+pub struct ModuleMesh(pub MeshShape);
 
-/// The color a script gave its entity, in sRGB. Becomes the entity's material
-/// once it also has a [`ScriptMesh`].
+/// The color a module gave its entity, in sRGB. Becomes the entity's material
+/// once it also has a [`ModuleMesh`].
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
-pub struct ScriptColor(pub [f32; 4]);
+pub struct ModuleColor(pub [f32; 4]);
 
-/// Shared assets for shapes and colors scripts have used, up to
-/// [`MAX_CACHED_SCRIPT_RENDER_ASSETS`] of each.
+/// Shared assets for shapes and colors modules have used, up to
+/// [`MAX_CACHED_MODULE_RENDER_ASSETS`] of each.
 #[derive(Resource, Default)]
-pub struct ScriptRenderCache {
+pub struct ModuleRenderCache {
     meshes: HashMap<(u8, [u32; 3]), Handle<Mesh>>,
     materials: HashMap<[u32; 4], Handle<StandardMaterial>>,
 }
 
-impl ScriptRenderCache {
+impl ModuleRenderCache {
     fn mesh(&mut self, assets: &mut Assets<Mesh>, shape: MeshShape) -> Handle<Mesh> {
         let key = shape.key();
         if let Some(handle) = self.meshes.get(&key) {
             return handle.clone();
         }
         let handle = assets.add(shape.build());
-        if self.meshes.len() < MAX_CACHED_SCRIPT_RENDER_ASSETS {
+        if self.meshes.len() < MAX_CACHED_MODULE_RENDER_ASSETS {
             self.meshes.insert(key, handle.clone());
         }
         handle
@@ -106,31 +106,31 @@ impl ScriptRenderCache {
             },
             ..StandardMaterial::default()
         });
-        if self.materials.len() < MAX_CACHED_SCRIPT_RENDER_ASSETS {
+        if self.materials.len() < MAX_CACHED_MODULE_RENDER_ASSETS {
             self.materials.insert(key, handle.clone());
         }
         handle
     }
 }
 
-/// Color of a script mesh with no [`ScriptColor`].
+/// Color of a module mesh with no [`ModuleColor`].
 const DEFAULT_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
-/// Gives every new or changed [`ScriptMesh`] its `Mesh3d`, and every script
+/// Gives every new or changed [`ModuleMesh`] its `Mesh3d`, and every module
 /// mesh whose color changed or was removed its material. Does nothing without
 /// the mesh and material asset stores (no render plugins).
 #[allow(clippy::type_complexity)]
-pub fn apply_script_render(
+pub fn apply_module_render(
     mut commands: Commands,
-    mut cache: ResMut<ScriptRenderCache>,
+    mut cache: ResMut<ModuleRenderCache>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     changed: Query<
-        (Entity, Ref<ScriptMesh>, Option<&ScriptColor>),
-        Or<(Changed<ScriptMesh>, Changed<ScriptColor>)>,
+        (Entity, Ref<ModuleMesh>, Option<&ModuleColor>),
+        Or<(Changed<ModuleMesh>, Changed<ModuleColor>)>,
     >,
-    uncolored: Query<(), (With<ScriptMesh>, Without<ScriptColor>)>,
-    mut removed_colors: RemovedComponents<ScriptColor>,
+    uncolored: Query<(), (With<ModuleMesh>, Without<ModuleColor>)>,
+    mut removed_colors: RemovedComponents<ModuleColor>,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
         removed_colors.clear();

@@ -5,11 +5,11 @@ from the workspace: it builds on nightly with fuzzer instrumentation.
 
 ## `sandbox_paths`
 
-A differential fuzzer for the script command, DIRECT and MIRROR paths. The
+A differential fuzzer for the module command, DIRECT and MIRROR paths. The
 harness lives in `runtime_sandbox::fuzz` (behind the `fuzzing` feature), so
 the same inputs also run on stable in nextest. Each input, built with
-`arbitrary`, is a world of entities (the script's, the host's and another
-script's), a query, and up to 6 stages of script operations: command buffers
+`arbitrary`, is a world of entities (the module's, the host's and another
+module's), a query, and up to 6 stages of module operations: command buffers
 (valid, raw and torn), flushes, DIRECT `set`, `set_range` and reads, MIRROR
 writes with dirty bits, raw DIRECT calls, host changes between stages, and
 garbage written into the handle pool, the mirror and the notice and status
@@ -19,7 +19,7 @@ It runs every input on two sides at once, one writing through DIRECT and one
 through MIRROR, next to a small model of what every entity should hold, and
 after every flush and stage checks that the sides and the model agree on
 components, handle tables, statuses and write outcomes, that no entity the
-script doesn't own changed, and that nothing is left bound after a stage.
+module doesn't own changed, and that nothing is left bound after a stage.
 
 ## Running
 
@@ -51,5 +51,5 @@ cargo +nightly fuzz coverage -s none sandbox_paths
 | file | what it found |
 |------|---------------|
 | `light_requires_transform` | adding a `DirectionalLight` (or `Camera`) gives the entity an identity `Transform`, a Bevy required component. Expected, but undocumented; now documented in the ABI, and in the model |
-| `scribbled_mirror_len_overflow` | harness bug: the test guest's helpers trusted the `len` and pointers in a mirror header the script had scribbled on, and overflowed. The host was never at fault; the helpers now clamp and saturate |
+| `scribbled_mirror_len_overflow` | harness bug: the test guest's helpers trusted the `len` and pointers in a mirror header the module had scribbled on, and overflowed. The host was never at fault; the helpers now clamp and saturate |
 | `scribbled_mirror_len_oom` | the same harness bug, reached as an out-of-memory: a scribbled `len` of billions of rows made the helper allocate before it overflowed |

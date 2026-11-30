@@ -1,4 +1,4 @@
-//! Queries over this script's own entities, read and written in DIRECT mode
+//! Queries over this module's own entities, read and written in DIRECT mode
 //! (see `terobit_v1_abi::ecs::direct`).
 
 use core::{
@@ -125,7 +125,7 @@ pub enum QueryError {
     BadHeader,
     /// A mirror would need more rows than the host allows.
     TooManyRows,
-    /// This script's mirrors would need more memory than the host allows.
+    /// This module's mirrors would need more memory than the host allows.
     TooManyBytes,
     /// A mirror couldn't grow its columns.
     ReserveFailed,
@@ -244,7 +244,7 @@ fn record_bind(id: i32) -> u64 {
     serial
 }
 
-/// The entities of this script that match `F`, bound for this stage.
+/// The entities of this module that match `F`, bound for this stage.
 ///
 /// ```rust,ignore
 /// let cubes = Query::<(Read<Mesh>, Write<Transform>)>::query()?;
@@ -255,7 +255,7 @@ fn record_bind(id: i32) -> u64 {
 /// }
 /// ```
 ///
-/// Only entities this script spawned are ever rows. Rows are in a stable
+/// Only entities this module spawned are ever rows. Rows are in a stable
 /// order within a stage, but the view itself only lasts that stage: it goes
 /// stale when the stage returns, on [`Commands::flush`](crate::ecs::Commands::flush),
 /// and when the same query is bound again. Each call on a stale view returns

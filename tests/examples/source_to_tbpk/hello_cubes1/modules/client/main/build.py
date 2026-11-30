@@ -1,6 +1,6 @@
-# Builds this script to script.wasm in this folder. `cargo x pkgen` and `cargo x rb cl` run
+# Builds this module to module.wasm in this folder. `cargo x pkgen` and `cargo x rb cl` run
 # it from this folder as `python build.py`, or `python build.py --final` for a final build,
-# then copy script.wasm to ../main.wasm, the path the manifest points to
+# then copy module.wasm to ../main.wasm, the path the manifest points to
 import json
 import shutil
 import subprocess
@@ -23,5 +23,5 @@ metadata = subprocess.run(
 ).stdout
 target_dir = Path(json.loads(metadata)["target_directory"])
 shutil.copyfile(
-    target_dir / "wasm32-unknown-unknown" / profile / "hello_cubes1.wasm", "script.wasm"
+    target_dir / "wasm32-unknown-unknown" / profile / "hello_cubes1.wasm", "module.wasm"
 )

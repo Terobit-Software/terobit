@@ -19,7 +19,7 @@ use terobit_v1_abi::{
 };
 
 use super::*;
-use crate::render::{MeshShape, ScriptColor, ScriptMesh, ScriptRenderCache, apply_script_render};
+use crate::render::{MeshShape, ModuleColor, ModuleMesh, ModuleRenderCache, apply_module_render};
 
 fn mesh_component(shape: u32, size: [f32; 3]) -> Vec<u8> {
     component(MESH_COMPONENT_ID, mesh::Mesh { shape, size })
@@ -57,21 +57,21 @@ fn render_components_decode_onto_entities() {
     let (_, light) = h.spawn(&light_component([1.0, 0.5, 0.0], 2_000.0, 1));
 
     assert_eq!(
-        h.world.get::<ScriptMesh>(cube),
-        Some(&ScriptMesh(MeshShape::Cuboid(Vec3::new(1.0, 2.0, 3.0))))
+        h.world.get::<ModuleMesh>(cube),
+        Some(&ModuleMesh(MeshShape::Cuboid(Vec3::new(1.0, 2.0, 3.0))))
     );
     assert_eq!(
-        h.world.get::<ScriptColor>(cube),
-        Some(&ScriptColor([0.5, 0.25, 1.0, 1.0]))
+        h.world.get::<ModuleColor>(cube),
+        Some(&ModuleColor([0.5, 0.25, 1.0, 1.0]))
     );
     // only the sizes a shape uses are checked
     assert_eq!(
-        h.world.get::<ScriptMesh>(sphere),
-        Some(&ScriptMesh(MeshShape::Sphere { radius: 2.0 }))
+        h.world.get::<ModuleMesh>(sphere),
+        Some(&ModuleMesh(MeshShape::Sphere { radius: 2.0 }))
     );
     assert_eq!(
-        h.world.get::<ScriptMesh>(plane),
-        Some(&ScriptMesh(MeshShape::Plane {
+        h.world.get::<ModuleMesh>(plane),
+        Some(&ModuleMesh(MeshShape::Plane {
             width: 4.0,
             depth: 6.0
         }))
@@ -160,8 +160,8 @@ fn render_components_can_be_removed() {
     )]);
 
     assert_eq!(status, CommandStatus::OK);
-    assert!(h.world.get::<ScriptMesh>(entity).is_none());
-    assert!(h.world.get::<ScriptColor>(entity).is_none());
+    assert!(h.world.get::<ModuleMesh>(entity).is_none());
+    assert!(h.world.get::<ModuleColor>(entity).is_none());
     assert!(h.world.get::<Camera3d>(entity).is_none());
     assert!(h.world.get::<Projection>(entity).is_none());
     assert!(h.world.get::<DirectionalLight>(entity).is_none());
@@ -190,8 +190,8 @@ fn render_system_builds_shares_and_updates_assets() {
     let mut h = Harness::new();
     h.world.init_resource::<Assets<Mesh>>();
     h.world.init_resource::<Assets<StandardMaterial>>();
-    h.world.init_resource::<ScriptRenderCache>();
-    let system = h.world.register_system(apply_script_render);
+    h.world.init_resource::<ModuleRenderCache>();
+    let system = h.world.register_system(apply_module_render);
     let run = |world: &mut World| {
         if let Err(e) = world.run_system(system) {
             panic!("render system failed: {e}");
@@ -245,12 +245,12 @@ fn render_system_builds_shares_and_updates_assets() {
 #[test]
 fn render_system_without_asset_stores_does_nothing() {
     let mut h = Harness::new();
-    h.world.init_resource::<ScriptRenderCache>();
+    h.world.init_resource::<ModuleRenderCache>();
     let (_, entity) = h.spawn(&mesh_component(MESH_SHAPE_CUBOID, [1.0; 3]));
-    let system = h.world.register_system(apply_script_render);
+    let system = h.world.register_system(apply_module_render);
     if let Err(e) = h.world.run_system(system) {
         panic!("render system failed: {e}");
     }
-    assert!(h.world.get::<ScriptMesh>(entity).is_some());
+    assert!(h.world.get::<ModuleMesh>(entity).is_some());
     assert!(h.world.get::<Mesh3d>(entity).is_none());
 }

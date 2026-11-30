@@ -1,7 +1,7 @@
 //! Functions the HOST provides for the GUEST to call (wasm imports).
 //!
 //! Every import comes from the [`HOST_MODULE`] module; the host refuses a
-//! script that imports from any module it doesn't provide. The extern blocks
+//! module that imports from any import module it doesn't provide. The extern blocks
 //! only exist on wasm32, since they name host functions that don't exist
 //! anywhere else.
 

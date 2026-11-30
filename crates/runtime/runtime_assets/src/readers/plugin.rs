@@ -18,7 +18,7 @@ pub struct LoadPackFileEvent {
     pub target: Target,
 }
 
-/// a pack was read into the `PackRegistry`, its assets and scripts can be
+/// a pack was read into the `PackRegistry`, its assets and modules can be
 /// loaded now
 #[derive(Event)]
 pub struct PackReadEvent {

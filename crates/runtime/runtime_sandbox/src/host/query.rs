@@ -1,6 +1,6 @@
 //! Links the DIRECT query crosspoints (see
 //! `terobit_v1_abi::crosspoints::query`). Each one only pulls guest memory,
-//! the world and the script's state out of the caller and hands them to
+//! the world and the module's state out of the caller and hands them to
 //! [`crate::direct`], which checks every argument. Errors come back as
 //! negative codes; the only trap is a guest without an exported `memory`.
 
@@ -33,7 +33,7 @@ fn memory(caller: &mut Caller<'_, HostState>) -> Result<Memory> {
     }
 }
 
-/// The world the current script call was given, if any.
+/// The world the current module call was given, if any.
 fn world(caller: &Caller<'_, HostState>) -> Result<NonNull<World>, DirectError> {
     caller.data().world.ok_or(DirectError::Unavailable)
 }

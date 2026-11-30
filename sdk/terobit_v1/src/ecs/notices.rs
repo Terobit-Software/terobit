@@ -11,7 +11,7 @@ thread_local! {
     static NOTICES: RefCell<DespawnNotices> = const { RefCell::new(DespawnNotices::EMPTY) };
 }
 
-/// This script's entities that something other than its own
+/// This module's entities that something other than its own
 /// [`Entity::despawn`] removed: host code, a parent's despawn, a scene
 /// unload. See [`despawned`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -33,9 +33,9 @@ impl Despawned {
     }
 }
 
-/// Entities removed since the previous stage by anything but this script.
+/// Entities removed since the previous stage by anything but this module.
 /// The host rewrites the list before every stage, so each one is reported
-/// once. A script's own `despawn` is never reported.
+/// once. A module's own `despawn` is never reported.
 pub fn despawned() -> Despawned {
     NOTICES.with_borrow(|notices| {
         let count = (notices.count as usize).min(DESPAWN_NOTICE_CAPACITY);

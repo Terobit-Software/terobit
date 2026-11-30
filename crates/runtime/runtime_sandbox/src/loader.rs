@@ -6,7 +6,7 @@ use bevy::ecs::{
     world::{Mut, World},
 };
 use bevy::time::Time;
-use runtime_assets::script_imports::{ScriptImportError, check_script_imports};
+use runtime_assets::module_imports::{ModuleImportError, check_module_imports};
 use runtime_assets::{PackReadEvent, pack::AssetHandle, registry::PackRegistry};
 use runtime_consts::sandbox::WASM_CYCLE_TICKS;
 
@@ -38,7 +38,7 @@ pub enum ModuleLoadError {
     #[snafu(display("refusing to load module `{handle}`"))]
     Imports {
         handle: AssetHandle,
-        source: ScriptImportError,
+        source: ModuleImportError,
     },
 }
 
@@ -47,7 +47,7 @@ fn get_module_bytes(
     registry: &PackRegistry,
 ) -> Result<Vec<u8>, ModuleLoadError> {
     let path = registry
-        .resolve_script(handle)
+        .resolve_module(handle)
         .context(UnknownHandleSnafu {
             handle: handle.clone(),
         })?;
@@ -64,22 +64,22 @@ fn get_module_bytes(
     })?;
 
     // packs are checked when they're written, but a pack can come from anywhere
-    check_script_imports(&bytes).context(ImportsSnafu {
+    check_module_imports(&bytes).context(ImportsSnafu {
         handle: handle.clone(),
     })?;
 
     Ok(bytes)
 }
 
-/// loads every script of a freshly read pack
+/// loads every module of a freshly read pack
 pub fn observe_pack_read_event(
     event: On<PackReadEvent>,
     registry: Res<PackRegistry>,
     mut commands: Commands,
 ) {
-    let handles = registry.script_handles();
+    let handles = registry.module_handles();
     tracing::info!(
-        "Pack read for {:?}, loading {} scripts",
+        "Pack read for {:?}, loading {} modules",
         event.target,
         handles.len()
     );
@@ -121,7 +121,7 @@ fn load_module(world: &mut World, handle: AssetHandle, bytes: Vec<u8>) {
             }
         };
 
-        // every script gets its own store, so scripts can't see or corrupt each
+        // every module gets its own store, so modules can't see or corrupt each
         // other's state
         let mut store = wasmtime::Store::new(engine, HostState::new());
         store.limiter(|state| &mut state.limits);
@@ -141,7 +141,7 @@ fn load_module(world: &mut World, handle: AssetHandle, bytes: Vec<u8>) {
         };
 
         tracing::info!("Loaded module `{}`", handle);
-        let mut script = crate::ScriptInstance {
+        let mut module = crate::ModuleInstance {
             instance: v,
             store,
             loaded_at,
@@ -149,25 +149,25 @@ fn load_module(world: &mut World, handle: AssetHandle, bytes: Vec<u8>) {
             poisoned: false,
         };
 
-        if let Err(e) = crate::handles::init_pool(&v, &mut script.store) {
+        if let Err(e) = crate::handles::init_pool(&v, &mut module.store) {
             tracing::error!(
                 "Failed to set up the handle pool of `{}`: {}",
                 handle,
                 snafu::Report::from_error(&e)
             );
-            script.poison(&format!("handle pool export of `{}` trapped", handle));
-            instances.push(script);
+            module.poison(&format!("handle pool export of `{}` trapped", handle));
+            instances.push(module);
             return;
         }
 
-        match with_world(&mut script.store, world, |store| prep_instance(&v, store)) {
+        match with_world(&mut module.store, world, |store| prep_instance(&v, store)) {
             Ok(()) => {
-                crate::host::mirror::writeback_instance(&v, &mut script.store, world);
+                crate::host::mirror::writeback_instance(&v, &mut module.store, world);
                 if let Err(e) =
-                    crate::commands::read_and_apply_commands(&v, &mut script.store, world)
+                    crate::commands::read_and_apply_commands(&v, &mut module.store, world)
                 {
                     tracing::error!("load module failed: {:?}", e);
-                    script.poison(&format!("error while loading buffer: {:?}", e));
+                    module.poison(&format!("error while loading buffer: {:?}", e));
                 };
             }
             // main never ran, so the guest is clean; nothing was queued
@@ -185,10 +185,10 @@ fn load_module(world: &mut World, handle: AssetHandle, bytes: Vec<u8>) {
                     handle,
                     snafu::Report::from_error(&e)
                 );
-                script.poison(&format!("main of `{}` trapped", handle));
+                module.poison(&format!("main of `{}` trapped", handle));
             }
         }
 
-        instances.push(script);
+        instances.push(module);
     });
 }

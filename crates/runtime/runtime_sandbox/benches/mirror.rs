@@ -6,7 +6,7 @@
 //!
 //! - read: nothing changed; MIRROR syncs and writes back with nothing to do,
 //!   DIRECT binds and reads every row with `get_range`
-//! - all: the host changed every row and the script writes every row; MIRROR
+//! - all: the host changed every row and the module writes every row; MIRROR
 //!   syncs and writes back, DIRECT binds, reads and writes every row
 //! - 1%: the same for every 100th row; DIRECT binds and does `get` and `set` on
 //!   those rows only
@@ -22,7 +22,7 @@ use bevy::{
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use runtime_sandbox::{
     HostState, bench_support, direct,
-    mirror::{ScriptView, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
+    mirror::{ModuleView, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
 };
 use terobit_v1_abi::ecs::{
     components::transform::{self, TRANSFORM_COMPONENT_ID},
@@ -101,9 +101,9 @@ fn host_changes(s: &mut Setup, scenario: Scenario, round: f32) {
 }
 
 fn sync(s: &mut Setup, guest: &mut VecGuest) {
-    let (script, table, queries, mirrors) = s.state.parts_mut();
-    let view = ScriptView {
-        script,
+    let (module, table, queries, mirrors) = s.state.parts_mut();
+    let view = ModuleView {
+        module,
         table,
         queries,
     };
@@ -113,9 +113,9 @@ fn sync(s: &mut Setup, guest: &mut VecGuest) {
 }
 
 fn writeback(s: &mut Setup, guest: &mut VecGuest) {
-    let (script, table, queries, mirrors) = s.state.parts_mut();
-    let view = ScriptView {
-        script,
+    let (module, table, queries, mirrors) = s.state.parts_mut();
+    let view = ModuleView {
+        module,
         table,
         queries,
     };
@@ -218,8 +218,8 @@ fn direct(c: &mut Criterion) {
                         round += 1.0;
                         host_changes(&mut s, scenario, round);
                         let start = Instant::now();
-                        let (script, table, queries, _) = s.state.parts_mut();
-                        let rows = match direct::bind(queries, &mut s.world, script, table, q) {
+                        let (module, table, queries, _) = s.state.parts_mut();
+                        let rows = match direct::bind(queries, &mut s.world, module, table, q) {
                             Ok(rows) => rows,
                             Err(e) => panic!("bind: {e}"),
                         };
@@ -310,7 +310,7 @@ criterion_main!(benches);
 
 /// A guest that drives DIRECT through real host calls. `setup` registers
 /// `Write<Transform>`; `read`, `all` and `pct` bind it and copy rows through
-/// a 1,024 row buffer at 65536, as a script would.
+/// a 1,024 row buffer at 65536, as a module would.
 const DIRECT_GUEST: &str = r#"
 (module
   (import "terobit_v1" "query_register" (func $register (param i32 i32) (result i32)))

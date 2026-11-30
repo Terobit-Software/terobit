@@ -25,9 +25,9 @@ fn spawned_entities_are_marked_with_their_owner() {
     let mut h = Harness::new();
     let (handle, entity) = h.spawn(&[]);
     assert_eq!(
-        h.world.get::<crate::owned::ScriptOwned>(entity),
-        Some(&crate::owned::ScriptOwned {
-            script: h.state.id(),
+        h.world.get::<crate::owned::ModuleOwned>(entity),
+        Some(&crate::owned::ModuleOwned {
+            module: h.state.id(),
             handle,
         })
     );
@@ -97,7 +97,7 @@ fn spawn_then_despawn_in_one_buffer() {
     assert_eq!(status, CommandStatus::OK);
     assert_eq!(h.entity_count(), baseline);
     assert_eq!(h.table().state(handle), None);
-    // the script's own despawn is never noticed
+    // the module's own despawn is never noticed
     assert!(h.queued_notices().is_empty());
     assert_no_reserved(&h, 0);
 }

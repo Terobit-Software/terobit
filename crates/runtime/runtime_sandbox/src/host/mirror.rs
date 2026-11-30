@@ -15,7 +15,7 @@ use wasmtime::{AsContextMut, Caller, Linker, Memory, Result, TypedFunc, bail};
 use crate::{
     HostState,
     mirror::{
-        MirrorGuest, MirrorRegistry, ReserveError, ReserveTrapped, ScriptView, sync_mirror,
+        MirrorGuest, MirrorRegistry, ModuleView, ReserveError, ReserveTrapped, sync_mirror,
         sync_mirrors, writeback_mirrors,
     },
 };
@@ -61,15 +61,15 @@ impl<C: AsContextMut<Data = HostState>> MirrorGuest for WasmGuest<C> {
     }
 }
 
-/// Runs `f` with the script's mirrors, handle table and queries taken out of
+/// Runs `f` with the module's mirrors, handle table and queries taken out of
 /// its state, so the guest can be called in the middle.
 fn with_mirrors<C: AsContextMut<Data = HostState>, R>(
     mut ctx: C,
     memory: Memory,
     reserve: Option<Reserve>,
-    f: impl FnOnce(&ScriptView, &mut MirrorRegistry, &mut WasmGuest<C>) -> R,
+    f: impl FnOnce(&ModuleView, &mut MirrorRegistry, &mut WasmGuest<C>) -> R,
 ) -> R {
-    let (script, table, queries, mut mirrors) = {
+    let (module, table, queries, mut mirrors) = {
         let mut ctx = ctx.as_context_mut();
         let state = ctx.data_mut();
         (
@@ -80,8 +80,8 @@ fn with_mirrors<C: AsContextMut<Data = HostState>, R>(
         )
     };
 
-    let view = ScriptView {
-        script,
+    let view = ModuleView {
+        module,
         table: &table,
         queries: &queries,
     };
@@ -100,8 +100,8 @@ fn with_mirrors<C: AsContextMut<Data = HostState>, R>(
     result
 }
 
-/// Syncs every mirror of the script behind `store`. A trap in the reserve
-/// export comes back as an error, so the caller can poison the script.
+/// Syncs every mirror of the module behind `store`. A trap in the reserve
+/// export comes back as an error, so the caller can poison the module.
 pub(crate) fn sync_instance(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
@@ -110,7 +110,7 @@ pub(crate) fn sync_instance(
     if store.data().mirrors.is_empty() {
         // nothing will read the journal
         if let Some(mut log) =
-            world.get_resource_mut::<crate::mirror::journal::ScriptStructureLog>()
+            world.get_resource_mut::<crate::mirror::journal::ModuleStructureLog>()
         {
             log.take(store.data().id);
         }
@@ -127,7 +127,7 @@ pub(crate) fn sync_instance(
     })
 }
 
-/// Writes back every mirror of the script behind `store`.
+/// Writes back every mirror of the module behind `store`.
 pub(crate) fn writeback_instance(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
@@ -145,8 +145,8 @@ pub(crate) fn writeback_instance(
 
 /// Writes back `state`'s mirrors from `data`.
 pub(crate) fn writeback(world: &mut World, data: &mut [u8], state: &mut HostState, flush: bool) {
-    let view = ScriptView {
-        script: state.id,
+    let view = ModuleView {
+        module: state.id,
         table: &state.handles,
         queries: &state.queries,
     };

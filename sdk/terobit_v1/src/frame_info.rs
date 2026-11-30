@@ -10,9 +10,9 @@ use std::time::Duration;
 pub struct FrameInfo {
     /// Seconds since the previous frame.
     delta_secs: f64,
-    /// Seconds since the script was loaded.
+    /// Seconds since the module was loaded.
     elapsed_secs: f64,
-    /// Number of frames since the script was loaded, starting at 0.
+    /// Number of frames since the module was loaded, starting at 0.
     frame: u64,
 }
 
@@ -33,17 +33,17 @@ impl FrameInfo {
         self.delta_secs
     }
 
-    /// Time since the script was loaded.
+    /// Time since the module was loaded.
     pub fn elapsed(&self) -> Duration {
         Duration::from_secs_f64(self.elapsed_secs)
     }
 
-    /// Time since the script was loaded, in seconds.
+    /// Time since the module was loaded, in seconds.
     pub fn elapsed_secs(&self) -> f64 {
         self.elapsed_secs
     }
 
-    /// Number of frames since the script was loaded, starting at 0.
+    /// Number of frames since the module was loaded, starting at 0.
     pub fn frame(&self) -> u64 {
         self.frame
     }

@@ -37,7 +37,7 @@ use terobit_v1_abi::ecs::components::{
     transform::{self, TRANSFORM_COMPONENT_ID},
 };
 
-use crate::render::{MeshShape, ScriptColor, ScriptMesh};
+use crate::render::{MeshShape, ModuleColor, ModuleMesh};
 
 /// Size of a component record header (id + data length).
 const RECORD_HEADER_LEN: usize = 8;
@@ -100,11 +100,11 @@ impl Decoded {
                 Some(mut current) => *current = t,
                 None => return false,
             },
-            Decoded::Mesh(shape) => match entity.get_mut::<ScriptMesh>() {
+            Decoded::Mesh(shape) => match entity.get_mut::<ModuleMesh>() {
                 Some(mut current) => current.0 = shape,
                 None => return false,
             },
-            Decoded::Color(rgba) => match entity.get_mut::<ScriptColor>() {
+            Decoded::Color(rgba) => match entity.get_mut::<ModuleColor>() {
                 Some(mut current) => current.0 = rgba,
                 None => return false,
             },
@@ -145,10 +145,10 @@ impl Decoded {
                 entity.insert(t);
             }
             Decoded::Mesh(shape) => {
-                entity.insert(ScriptMesh(shape));
+                entity.insert(ModuleMesh(shape));
             }
             Decoded::Color(rgba) => {
-                entity.insert(ScriptColor(rgba));
+                entity.insert(ModuleColor(rgba));
             }
             Decoded::Camera { fov_y, near, far } => {
                 entity.insert((
@@ -207,10 +207,10 @@ impl ComponentKind {
                 entity.remove::<Transform>();
             }
             ComponentKind::Mesh => {
-                entity.remove::<(ScriptMesh, Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+                entity.remove::<(ModuleMesh, Mesh3d, MeshMaterial3d<StandardMaterial>)>();
             }
             ComponentKind::Color => {
-                entity.remove::<ScriptColor>();
+                entity.remove::<ModuleColor>();
             }
             ComponentKind::Camera => {
                 entity.remove::<(Camera3d, Camera, Projection)>();
@@ -250,8 +250,8 @@ impl ComponentKind {
     pub fn bevy_components(self, world: &World) -> Vec<Option<ComponentId>> {
         match self {
             ComponentKind::Transform => vec![world.component_id::<Transform>()],
-            ComponentKind::Mesh => vec![world.component_id::<ScriptMesh>()],
-            ComponentKind::Color => vec![world.component_id::<ScriptColor>()],
+            ComponentKind::Mesh => vec![world.component_id::<ModuleMesh>()],
+            ComponentKind::Color => vec![world.component_id::<ModuleColor>()],
             ComponentKind::Camera => vec![
                 world.component_id::<Camera3d>(),
                 world.component_id::<Projection>(),
@@ -264,8 +264,8 @@ impl ComponentKind {
     pub fn is_on(self, entity: EntityRef) -> bool {
         match self {
             ComponentKind::Transform => entity.contains::<Transform>(),
-            ComponentKind::Mesh => entity.contains::<ScriptMesh>(),
-            ComponentKind::Color => entity.contains::<ScriptColor>(),
+            ComponentKind::Mesh => entity.contains::<ModuleMesh>(),
+            ComponentKind::Color => entity.contains::<ModuleColor>(),
             ComponentKind::Camera => {
                 entity.contains::<Camera3d>()
                     && matches!(entity.get::<Projection>(), Some(Projection::Perspective(_)))
@@ -282,11 +282,11 @@ impl ComponentKind {
                 Some(t) => push(out, encode_transform(t)),
                 None => return false,
             },
-            ComponentKind::Mesh => match entity.get::<ScriptMesh>() {
+            ComponentKind::Mesh => match entity.get::<ModuleMesh>() {
                 Some(m) => push(out, encode_mesh(m)),
                 None => return false,
             },
-            ComponentKind::Color => match entity.get::<ScriptColor>() {
+            ComponentKind::Color => match entity.get::<ModuleColor>() {
                 Some(c) => push(out, encode_color(c)),
                 None => return false,
             },
@@ -319,7 +319,7 @@ pub fn encode_transform(t: &Transform) -> transform::Transform {
 }
 
 /// A mesh in the ABI layout; sizes the shape doesn't use are 0.
-pub fn encode_mesh(m: &ScriptMesh) -> mesh::Mesh {
+pub fn encode_mesh(m: &ModuleMesh) -> mesh::Mesh {
     let (shape, size) = match m.0 {
         MeshShape::Cuboid(size) => (MESH_SHAPE_CUBOID, size.to_array()),
         MeshShape::Sphere { radius } => (MESH_SHAPE_SPHERE, [radius, 0.0, 0.0]),
@@ -329,7 +329,7 @@ pub fn encode_mesh(m: &ScriptMesh) -> mesh::Mesh {
 }
 
 /// A color in the ABI layout.
-pub fn encode_color(c: &ScriptColor) -> color::Color {
+pub fn encode_color(c: &ModuleColor) -> color::Color {
     color::Color { rgba: c.0 }
 }
 

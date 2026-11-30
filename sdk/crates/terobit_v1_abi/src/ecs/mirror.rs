@@ -4,7 +4,7 @@
 //!
 //! A MIRROR query is a DIRECT query (see [`crate::ecs::direct`]) registered
 //! with `query_register` first: same terms, same ids, same visibility (only
-//! the script's own entities). One query can be used in both modes.
+//! the module's own entities). One query can be used in both modes.
 //!
 //! # Flow
 //!
@@ -95,7 +95,7 @@
 //!
 //! # Limits
 //!
-//! The HOST caps rows per mirror and mirror bytes per script. A sync that
+//! The HOST caps rows per mirror and mirror bytes per module. A sync that
 //! would pass either fails with [`MIRROR_TOO_MANY_ROWS`] or
 //! [`MIRROR_TOO_MANY_BYTES`] and leaves `len` at 0 until a later sync fits;
 //! the GUEST's reserve export is not called. Neither is ever a trap.
@@ -166,7 +166,7 @@ pub const MIRROR_NO_ROW: u32 = u32::MAX;
 pub const MIRROR_BAD_HEADER: i32 = -17;
 /// The mirror would need more rows than the HOST allows per mirror.
 pub const MIRROR_TOO_MANY_ROWS: i32 = -18;
-/// The script's mirrors would need more bytes than the HOST allows.
+/// The module's mirrors would need more bytes than the HOST allows.
 pub const MIRROR_TOO_MANY_BYTES: i32 = -19;
 /// The reserve export is missing, returned an error, or left `capacity` too
 /// small.

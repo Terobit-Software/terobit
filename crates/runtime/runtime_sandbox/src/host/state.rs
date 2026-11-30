@@ -8,23 +8,23 @@ use crate::{
     direct::QueryRegistry,
     handles::HandleTable,
     mirror::MirrorRegistry,
-    owned::{NoticeQueue, ScriptId},
+    owned::{ModuleId, NoticeQueue},
 };
 
 pub struct HostState {
     pub(crate) world: Option<NonNull<World>>,
-    /// caps how far this script's memory can grow, see [`WASM_MEMORY_LIMIT`]
+    /// caps how far this module's memory can grow, see [`WASM_MEMORY_LIMIT`]
     pub(crate) limits: StoreLimits,
-    /// identifies this script in [`crate::owned::ScriptOwned`] markers
-    pub(crate) id: ScriptId,
-    /// this script's entity handles, dropped when the script is poisoned
+    /// identifies this module in [`crate::owned::ModuleOwned`] markers
+    pub(crate) id: ModuleId,
+    /// this module's entity handles, dropped when the module is poisoned
     pub(crate) handles: HandleTable,
-    /// handles of this script's entities removed by anything but its own
+    /// handles of this module's entities removed by anything but its own
     /// `DESPAWN`, waiting to be written before a stage
     pub(crate) notices: NoticeQueue,
-    /// this script's DIRECT queries and the views bound this stage
+    /// this module's DIRECT queries and the views bound this stage
     pub(crate) queries: QueryRegistry,
-    /// this script's MIRROR queries
+    /// this module's MIRROR queries
     pub(crate) mirrors: MirrorRegistry,
     /// set while the host is inside the guest's mirror reserve export, where
     /// query and mirror calls are refused
@@ -38,7 +38,7 @@ impl HostState {
             limits: StoreLimitsBuilder::new()
                 .memory_size(WASM_MEMORY_LIMIT)
                 .build(),
-            id: ScriptId::next(),
+            id: ModuleId::next(),
             handles: HandleTable::default(),
             notices: NoticeQueue::default(),
             queries: QueryRegistry::default(),
@@ -49,22 +49,22 @@ impl HostState {
 }
 
 impl HostState {
-    /// this script's entity handles
+    /// this module's entity handles
     pub fn handles(&self) -> &HandleTable {
         &self.handles
     }
 
-    /// identifies this script's entities
-    pub fn id(&self) -> ScriptId {
+    /// identifies this module's entities
+    pub fn id(&self) -> ModuleId {
         self.id
     }
 
-    /// this script's DIRECT queries
+    /// this module's DIRECT queries
     pub fn queries(&self) -> &QueryRegistry {
         &self.queries
     }
 
-    /// this script's MIRROR queries
+    /// this module's MIRROR queries
     pub fn mirrors(&self) -> &MirrorRegistry {
         &self.mirrors
     }
@@ -74,7 +74,7 @@ impl HostState {
     pub fn parts_mut(
         &mut self,
     ) -> (
-        ScriptId,
+        ModuleId,
         &mut HandleTable,
         &mut QueryRegistry,
         &mut MirrorRegistry,
@@ -87,7 +87,7 @@ impl HostState {
         )
     }
 
-    /// state for benches: a script whose handle and mirror caps are raised
+    /// state for benches: a module whose handle and mirror caps are raised
     /// past what the runtime allows, so large mirrors can be measured
     #[doc(hidden)]
     pub fn with_limits(max_handles: u32, max_mirror_rows: u32, max_mirror_bytes: u64) -> Self {

@@ -1,9 +1,9 @@
 //! Host side of DIRECT queries (see `terobit_v1_abi::ecs::direct`).
 //!
-//! Each script has a [`QueryRegistry`]: the term lists it registered, and at
+//! Each module has a [`QueryRegistry`]: the term lists it registered, and at
 //! most one view per query. A view is the list of `(handle, entity)` rows that
-//! matched when it was bound, taken from the script's own [`HandleTable`], so
-//! a query never sees an entity the script doesn't own. Views are cleared when
+//! matched when it was bound, taken from the module's own [`HandleTable`], so
+//! a query never sees an entity the module doesn't own. Views are cleared when
 //! a stage returns and when a command buffer is applied (see
 //! [`QueryRegistry::clear_views`]).
 //!
@@ -29,8 +29,8 @@ use terobit_v1_abi::{
         DIRECT_BAD_TERM, DIRECT_CONFLICTING_ACCESS, DIRECT_DUPLICATE_COMPONENT,
         DIRECT_NOT_IN_QUERY, DIRECT_NOT_WRITABLE, DIRECT_OUT_OF_BOUNDS, DIRECT_RANGE_TOO_LARGE,
         DIRECT_ROW_GONE, DIRECT_ROW_OUT_OF_RANGE, DIRECT_STALE_VIEW, DIRECT_TOO_MANY_QUERIES,
-        DIRECT_UNAVAILABLE, DIRECT_UNKNOWN_COMPONENT, DIRECT_UNKNOWN_QUERY, MAX_QUERY_TERMS,
-        MAX_RANGE_ROWS, MAX_SCRIPT_QUERIES, QUERY_TERM_LEN, QueryTerm,
+        DIRECT_UNAVAILABLE, DIRECT_UNKNOWN_COMPONENT, DIRECT_UNKNOWN_QUERY, MAX_MODULE_QUERIES,
+        MAX_QUERY_TERMS, MAX_RANGE_ROWS, QUERY_TERM_LEN, QueryTerm,
     },
     handles::Handle,
 };
@@ -38,7 +38,7 @@ use terobit_v1_abi::{
 use crate::{
     commands::util::decode_components::{ComponentKind, DecodeComponentsError, decode_component},
     handles::{HandleTable, SlotState},
-    owned::{ScriptId, ScriptOwned},
+    owned::{ModuleId, ModuleOwned},
 };
 
 /// A DIRECT call that can't be done. Each maps to one `DIRECT_*` code.
@@ -77,7 +77,7 @@ pub enum DirectError {
     #[snafu(display("query asks for Read and Write of component {id}"))]
     ConflictingAccess { id: u32 },
 
-    #[snafu(display("script already registered the max of {MAX_SCRIPT_QUERIES} queries"))]
+    #[snafu(display("module already registered the max of {MAX_MODULE_QUERIES} queries"))]
     TooManyQueries,
 
     #[snafu(display("no query has id {query}"))]
@@ -107,7 +107,7 @@ pub enum DirectError {
     #[snafu(display("range of {count} rows is past the max of {MAX_RANGE_ROWS}"))]
     RangeTooLarge { count: i32 },
 
-    #[snafu(display("the world isn't reachable outside a script call"))]
+    #[snafu(display("the world isn't reachable outside a module call"))]
     Unavailable,
 }
 
@@ -139,7 +139,7 @@ impl DirectError {
 }
 
 /// Turns a call's result into the `i32` the guest sees. Errors are logged at
-/// debug: a script can make them every frame, and it gets the code anyway.
+/// debug: a module can make them every frame, and it gets the code anyway.
 pub fn code(call: &'static str, result: Result<i32, DirectError>) -> i32 {
     match result {
         Ok(v) => v,
@@ -228,7 +228,7 @@ impl View {
     }
 }
 
-/// One script's registered queries and the views bound this stage. A view's
+/// One module's registered queries and the views bound this stage. A view's
 /// id is its query's id.
 #[derive(Debug, Default)]
 pub struct QueryRegistry {
@@ -322,13 +322,13 @@ impl QueryRegistry {
             terms.push((access, kind));
         }
 
-        ensure!(self.queries.len() < MAX_SCRIPT_QUERIES, TooManyQueriesSnafu);
+        ensure!(self.queries.len() < MAX_MODULE_QUERIES, TooManyQueriesSnafu);
         self.queries.push(Query { raw, terms });
         self.views.push(None);
         Ok((self.queries.len() - 1) as u32)
     }
 
-    /// Binds `query`'s view to the script's entities that match it now,
+    /// Binds `query`'s view to the module's entities that match it now,
     /// replacing an earlier view of it. Returns the row count.
     ///
     /// One pass over the archetypes that have the marker and every term's
@@ -337,12 +337,12 @@ impl QueryRegistry {
     pub fn bind(
         &mut self,
         world: &mut World,
-        script: ScriptId,
+        module: ModuleId,
         table: &HandleTable,
         query: i32,
     ) -> Result<u32, DirectError> {
         let terms: Vec<ComponentKind> = self.query(query)?.terms.iter().map(|(_, k)| *k).collect();
-        let rows = matching_rows(world, script, table, &terms);
+        let rows = matching_rows(world, module, table, &terms);
         let count = rows.len() as u32;
         if let Some(view) = usize::try_from(query)
             .ok()
@@ -354,11 +354,11 @@ impl QueryRegistry {
     }
 }
 
-/// The script's bound entities that have every kind in `terms`, in slot
+/// The module's bound entities that have every kind in `terms`, in slot
 /// order.
 pub(crate) fn matching_rows(
     world: &mut World,
-    script: ScriptId,
+    module: ModuleId,
     table: &HandleTable,
     terms: &[ComponentKind],
 ) -> Vec<(Handle, Entity)> {
@@ -374,7 +374,7 @@ pub(crate) fn matching_rows(
     }
     let check_projection = terms.contains(&ComponentKind::Camera);
 
-    let mut builder = QueryBuilder::<(Entity, &ScriptOwned)>::new(world);
+    let mut builder = QueryBuilder::<(Entity, &ModuleOwned)>::new(world);
     for id in ids {
         builder.with_id(id);
     }
@@ -384,7 +384,7 @@ pub(crate) fn matching_rows(
     let mut matched = vec![0u64; table.slot_count().div_ceil(64)];
     let mut count = 0;
     for (entity, owned) in state.iter(world) {
-        if owned.script != script || table.state(owned.handle) != Some(SlotState::Bound(entity)) {
+        if owned.module != module || table.state(owned.handle) != Some(SlotState::Bound(entity)) {
             continue;
         }
         if check_projection
@@ -479,12 +479,12 @@ pub fn register(
 pub fn bind(
     registry: &mut QueryRegistry,
     world: &mut World,
-    script: ScriptId,
+    module: ModuleId,
     table: &HandleTable,
     query: i32,
 ) -> Result<i32, DirectError> {
     registry
-        .bind(world, script, table, query)
+        .bind(world, module, table, query)
         .map(|rows| rows as i32)
 }
 

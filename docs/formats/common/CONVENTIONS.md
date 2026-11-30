@@ -67,10 +67,10 @@ the same rule, so mistakes show up during development and not at publish.
 the rule starts strict on purpose: allowing more characters later doesn't break existing
 packs, but tightening it would.
 
-## asset and script ids
+## asset and module ids
 
 `namespace:name`. both parts use `a-z`, `0-9`, `_`, `-`, and the name may also use `/`.
 
 `self` is the only namespace in v1 and means "this pack". other namespaces are reserved
-for later, such as depending on assets from another realm. scripts refer to assets by id,
+for later, such as depending on assets from another realm. modules refer to assets by id,
 never by file path.

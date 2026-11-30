@@ -1,4 +1,4 @@
-//! Despawn notices: entities removed by anything but the script's own
+//! Despawn notices: entities removed by anything but the module's own
 //! `DESPAWN`, and lazily cleaned up handles.
 
 use bevy::ecs::hierarchy::ChildOf;
@@ -10,7 +10,7 @@ use terobit_v1_abi::{
 use super::*;
 use crate::{
     commands::write_status,
-    owned::{NoticeQueue, ScriptDespawnLog, ScriptOwned, drain_despawns, write_notices},
+    owned::{ModuleDespawnLog, ModuleOwned, NoticeQueue, drain_despawns, write_notices},
 };
 
 /// Runs what happens before a stage: the log is drained into the table.
@@ -43,7 +43,7 @@ fn host_despawn_frees_the_slot_and_queues_a_notice() {
 }
 
 #[test]
-fn despawning_a_parent_notices_its_script_children() {
+fn despawning_a_parent_notices_its_module_children() {
     let mut h = Harness::new();
     let (child, child_entity) = h.spawn(&[]);
     let (grandchild, grandchild_entity) = h.spawn(&[]);
@@ -68,7 +68,7 @@ fn despawning_a_parent_notices_its_script_children() {
 }
 
 #[test]
-fn the_scripts_own_despawn_produces_no_notice() {
+fn the_modules_own_despawn_produces_no_notice() {
     let mut h = Harness::new();
     let (handle, _) = h.spawn(&[]);
 
@@ -89,7 +89,7 @@ fn own_despawn_of_a_parent_notices_only_the_children() {
 
     assert_eq!(h.apply(&[despawn_record(parent)]), CommandStatus::OK);
 
-    // the child went with it, which the script didn't ask for
+    // the child went with it, which the module didn't ask for
     assert_eq!(h.queued_notices(), vec![child]);
     assert_eq!(h.table().state(parent), None);
     assert_eq!(h.table().state(child), None);
@@ -100,10 +100,10 @@ fn removing_the_marker_without_despawning_also_notices() {
     let mut h = Harness::new();
     let (handle, entity) = h.spawn(&[]);
 
-    h.world.entity_mut(entity).remove::<ScriptOwned>();
+    h.world.entity_mut(entity).remove::<ModuleOwned>();
     drain(&mut h);
 
-    // the entity lives on, but it's no longer the script's
+    // the entity lives on, but it's no longer the module's
     assert!(h.world.get_entity(entity).is_ok());
     assert_eq!(h.table().state(handle), None);
     assert_eq!(h.queued_notices(), vec![handle]);
@@ -126,30 +126,30 @@ fn a_gone_entity_the_observer_missed_is_cleaned_up_lazily() {
     let mut h = Harness::new();
     let (named, named_entity) = h.spawn(&[]);
     let (despawned, despawned_entity) = h.spawn(&[]);
-    h.world.remove_resource::<ScriptDespawnLog>();
+    h.world.remove_resource::<ModuleDespawnLog>();
     h.world.despawn(named_entity);
     h.world.despawn(despawned_entity);
-    h.world.init_resource::<ScriptDespawnLog>();
+    h.world.init_resource::<ModuleDespawnLog>();
 
     let status = h.apply(&[insert_record(named, &transform_component())]);
     assert_eq!(status.code, STATUS_ENTITY_GONE);
     assert_eq!(h.table().state(named), None);
     assert_eq!(h.queued_notices(), vec![named]);
 
-    // the script's own despawn of a gone entity frees it without a notice
+    // the module's own despawn of a gone entity frees it without a notice
     assert_eq!(h.apply(&[despawn_record(despawned)]), CommandStatus::OK);
     assert_eq!(h.table().state(despawned), None);
     assert_eq!(h.queued_notices(), vec![named]);
 }
 
 #[test]
-fn log_entries_for_other_scripts_are_left_alone() {
+fn log_entries_for_other_modules_are_left_alone() {
     let mut a = Harness::new();
     let mut b = Harness::new();
     let (handle, _) = b.spawn(&[]);
-    // move b's entity into a's world, as if both scripts shared it
-    let entity = a.world.spawn(ScriptOwned {
-        script: b.state.id(),
+    // move b's entity into a's world, as if both modules shared it
+    let entity = a.world.spawn(ModuleOwned {
+        module: b.state.id(),
         handle,
     });
     let entity = entity.id();
@@ -159,7 +159,7 @@ fn log_entries_for_other_scripts_are_left_alone() {
     assert!(a.queued_notices().is_empty());
     let left = a
         .world
-        .resource_mut::<ScriptDespawnLog>()
+        .resource_mut::<ModuleDespawnLog>()
         .take(b.state.id());
     assert_eq!(left, vec![(handle, entity)]);
 }

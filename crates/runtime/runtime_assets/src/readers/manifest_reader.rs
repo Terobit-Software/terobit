@@ -1,4 +1,4 @@
-use runtime_consts::pack::SCRIPT_EXTENSION;
+use runtime_consts::pack::MODULE_EXTENSION;
 use serde::Deserialize;
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use std::collections::{BTreeMap, BTreeSet};
@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
 use crate::pack::{
-    Access, AssetEntry, AssetHandle, FileEntry, HandleError, IndexRef, ManifestV1, PathError,
-    ScriptEntry, Target, validate_path,
+    Access, AssetEntry, AssetHandle, FileEntry, HandleError, IndexRef, ManifestV1, ModuleEntry,
+    PathError, Target, validate_path,
 };
 
 #[derive(Deserialize)]
@@ -35,7 +35,7 @@ pub(crate) struct SideAssets {
     // btree instead of hashmap for determinism in builds
     assets: BTreeMap<String, String>,
     #[serde(default)]
-    scripts: BTreeMap<String, String>,
+    modules: BTreeMap<String, String>,
 }
 
 /// a manifest.toml that couldn't be loaded
@@ -99,10 +99,10 @@ pub enum ManifestValidateError {
     SharedAndSide { id: String, target: Target },
 
     #[snafu(display(
-        "{target:?} script `{id}` points to `{path}`, but scripts must be `{}` files",
-        SCRIPT_EXTENSION
+        "{target:?} module `{id}` points to `{path}`, but modules must be `{}` files",
+        MODULE_EXTENSION
     ))]
-    ScriptNotWasm {
+    ModuleNotWasm {
         id: String,
         path: String,
         target: Target,
@@ -125,7 +125,7 @@ pub enum ManifestSideError {
     },
 
     #[snafu(display(
-        "{target:?} file `{path}` is referenced by an asset or script but missing from the sorted file list, this is a bug in the pack writer"
+        "{target:?} file `{path}` is referenced by an asset or module but missing from the sorted file list, this is a bug in the pack writer"
     ))]
     MissingFromFileList { target: Target, path: String },
 
@@ -136,7 +136,7 @@ pub enum ManifestSideError {
     TooManyFiles { target: Target, count: usize },
 }
 
-/// the manifest table a side's assets and scripts live under
+/// the manifest table a side's assets and modules live under
 fn side_table(target: Target) -> &'static str {
     match target {
         Target::Client => "client",
@@ -169,12 +169,12 @@ impl ManifestSource {
             manifest.realm_id, manifest.owner_id, manifest.pack_version, manifest.access
         );
         info!(
-            "Manifest has {} shared assets, {} client assets, {} client scripts, {} server assets, {} server scripts",
+            "Manifest has {} shared assets, {} client assets, {} client modules, {} server assets, {} server modules",
             manifest.assets.len(),
             manifest.client.assets.len(),
-            manifest.client.scripts.len(),
+            manifest.client.modules.len(),
             manifest.server.assets.len(),
-            manifest.server.scripts.len()
+            manifest.server.modules.len()
         );
         Ok(manifest)
     }
@@ -188,9 +188,9 @@ impl ManifestSource {
         for (table, entries) in [
             ("assets", &self.assets),
             ("client.assets", &self.client.assets),
-            ("client.scripts", &self.client.scripts),
+            ("client.modules", &self.client.modules),
             ("server.assets", &self.server.assets),
-            ("server.scripts", &self.server.scripts),
+            ("server.modules", &self.server.modules),
         ] {
             for (id, path) in entries {
                 id.parse::<AssetHandle>()
@@ -207,10 +207,10 @@ impl ManifestSource {
                     SharedAndSideSnafu { id, target }
                 );
             }
-            for (id, path) in &side.scripts {
+            for (id, path) in &side.modules {
                 ensure!(
-                    path.ends_with(SCRIPT_EXTENSION),
-                    ScriptNotWasmSnafu { id, path, target }
+                    path.ends_with(MODULE_EXTENSION),
+                    ModuleNotWasmSnafu { id, path, target }
                 );
             }
         }
@@ -264,21 +264,21 @@ impl ManifestSource {
         self.assets.iter().chain(&self.side(target).assets)
     }
 
-    /// `(id, path)` of every script one side runs. scripts are never shared
-    pub fn scripts_for(&self, target: Target) -> impl Iterator<Item = (&String, &String)> {
-        self.side(target).scripts.iter()
+    /// `(id, path)` of every module one side runs. modules are never shared
+    pub fn modules_for(&self, target: Target) -> impl Iterator<Item = (&String, &String)> {
+        self.side(target).modules.iter()
     }
 
     /// every path one side references, deduplicated and sorted in byte order
     pub(crate) fn paths_for(&self, target: Target) -> BTreeSet<&str> {
         self.assets_for(target)
-            .chain(&self.side(target).scripts)
+            .chain(&self.side(target).modules)
             .map(|(_, path)| path.as_str())
             .collect()
     }
 
     #[cfg(feature = "writer")]
-    /// one side's files: the shared assets plus that side's assets and scripts,
+    /// one side's files: the shared assets plus that side's assets and modules,
     /// sorted by path in byte order, with sizes read from disk
     pub(crate) fn get_side_files(
         &self,
@@ -347,12 +347,12 @@ impl ManifestSource {
             .collect::<Result<Vec<_>, ManifestSideError>>()?;
         assets.sort_by(|a, b| a.id.cmp(&b.id));
 
-        let scripts = self
+        let modules = self
             .side(target)
-            .scripts
+            .modules
             .iter()
             .map(|(id, path)| {
-                Ok(ScriptEntry {
+                Ok(ModuleEntry {
                     id: id.clone(),
                     file: file_index(path)?,
                 })
@@ -367,7 +367,7 @@ impl ManifestSource {
             pack_version: self.pack_version,
             files,
             assets,
-            scripts,
+            modules,
             index,
         })
     }
@@ -378,8 +378,8 @@ impl SideAssets {
         &self.assets
     }
 
-    pub fn get_scripts(&self) -> &BTreeMap<String, String> {
-        &self.scripts
+    pub fn get_modules(&self) -> &BTreeMap<String, String> {
+        &self.modules
     }
 }
 
@@ -547,22 +547,22 @@ mod struct_tests {
     }
 
     #[test]
-    fn reads_scripts() {
+    fn reads_modules() {
         let manifest = parse(
-            "scripts",
+            "modules",
             "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n\
-             [client.scripts]\n\"self:main\" = \"scripts/client.wasm\"\n\
-             [server.scripts]\n\"self:main\" = \"scripts/server.wasm\"\n",
+             [client.modules]\n\"self:main\" = \"modules/client.wasm\"\n\
+             [server.modules]\n\"self:main\" = \"modules/server.wasm\"\n",
         )
         .unwrap();
 
         assert_eq!(
-            manifest.client.scripts.get("self:main").map(String::as_str),
-            Some("scripts/client.wasm")
+            manifest.client.modules.get("self:main").map(String::as_str),
+            Some("modules/client.wasm")
         );
         assert_eq!(
-            manifest.server.scripts.get("self:main").map(String::as_str),
-            Some("scripts/server.wasm")
+            manifest.server.modules.get("self:main").map(String::as_str),
+            Some("modules/server.wasm")
         );
     }
 
@@ -600,7 +600,7 @@ mod struct_tests {
         for (name, table) in [
             ("bad_shared_path", "[assets]"),
             ("bad_client_path", "[client.assets]"),
-            ("bad_server_script_path", "[server.scripts]"),
+            ("bad_server_module_path", "[server.modules]"),
         ] {
             let err = parse(
                 name,
@@ -665,15 +665,15 @@ mod struct_tests {
     }
 
     #[test]
-    fn rejects_script_that_isnt_wasm() {
+    fn rejects_module_that_isnt_wasm() {
         let err = validate_error(
-            "script_not_wasm",
-            "[server.scripts]\n\"self:main\" = \"scripts/main.lua\"\n",
+            "module_not_wasm",
+            "[server.modules]\n\"self:main\" = \"modules/main.lua\"\n",
         );
         assert!(
             matches!(
                 err,
-                ManifestValidateError::ScriptNotWasm {
+                ManifestValidateError::ModuleNotWasm {
                     target: Target::Server,
                     ..
                 }

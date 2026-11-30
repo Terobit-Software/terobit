@@ -4,8 +4,8 @@
 //! # Flow
 //!
 //! 1. register: `query_register` takes a list of [`QueryTerm`]s and returns a
-//!    query id. Registering the same list again returns the same id. A script
-//!    may register at most [`MAX_SCRIPT_QUERIES`] distinct queries.
+//!    query id. Registering the same list again returns the same id. A module
+//!    may register at most [`MAX_MODULE_QUERIES`] distinct queries.
 //! 2. bind: `view_bind(query)` resolves the rows that match the query right now
 //!    and returns how many there are. The view's id is the query id.
 //! 3. access: `row_handle`, `get`, `set`, `get_range` and `set_range` read or
@@ -13,8 +13,8 @@
 //!
 //! # Visibility
 //!
-//! A query only matches entities this script spawned that are still bound to
-//! one of its handles. Host entities and other scripts' entities are never
+//! A query only matches entities this module spawned that are still bound to
+//! one of its handles. Host entities and other modules' entities are never
 //! rows. Rows are in ascending [`Handle::slot`](crate::handles::Handle::slot)
 //! order.
 //!
@@ -60,7 +60,7 @@
 //! | -4   | [`DIRECT_UNKNOWN_COMPONENT`] | a component id isn't one this HOST knows                   |
 //! | -5   | [`DIRECT_DUPLICATE_COMPONENT`] | a term list names a component twice                      |
 //! | -6   | [`DIRECT_CONFLICTING_ACCESS`] | a term list asks for Read and Write of one component      |
-//! | -7   | [`DIRECT_TOO_MANY_QUERIES`] | the script already registered [`MAX_SCRIPT_QUERIES`]        |
+//! | -7   | [`DIRECT_TOO_MANY_QUERIES`] | the module already registered [`MAX_MODULE_QUERIES`]        |
 //! | -8   | [`DIRECT_UNKNOWN_QUERY`]   | no query has this id                                         |
 //! | -9   | [`DIRECT_STALE_VIEW`]      | the view isn't bound in this stage, or was cleared by a flush |
 //! | -10  | [`DIRECT_ROW_OUT_OF_RANGE`] | a row, or a range of rows, runs past the view               |
@@ -88,7 +88,7 @@
 /// | `u32` (LE) | `component`, a component id            |
 ///
 /// A term list is a run of these, [`QUERY_TERM_LEN`] bytes each, at most
-/// [`MAX_QUERY_TERMS`]. It may be empty, which matches every entity the script
+/// [`MAX_QUERY_TERMS`]. It may be empty, which matches every entity the module
 /// owns. A tuple like `Write<(Transform, Mesh)>` is one term per component.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bytemuck::Pod, bytemuck::Zeroable)]
@@ -111,8 +111,8 @@ pub const ACCESS_WRITE: u32 = 2;
 
 /// Max terms in one query.
 pub const MAX_QUERY_TERMS: usize = 32;
-/// Max distinct queries one script may register.
-pub const MAX_SCRIPT_QUERIES: usize = 256;
+/// Max distinct queries one module may register.
+pub const MAX_MODULE_QUERIES: usize = 256;
 /// Max rows one `get_range` or `set_range` call may copy.
 pub const MAX_RANGE_ROWS: usize = 1_024;
 

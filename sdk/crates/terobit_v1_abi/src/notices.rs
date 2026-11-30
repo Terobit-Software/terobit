@@ -2,8 +2,8 @@
 //! its own [`DESPAWN`](crate::commands::DESPAWN) removed.
 //!
 //! When host code, a parent's despawn or a scene unload removes an entity a
-//! script spawned, the HOST frees the slot, bumps its generation and queues
-//! the handle for that script. Before every update stage it writes up to
+//! module spawned, the HOST frees the slot, bumps its generation and queues
+//! the handle for that module. Before every update stage it writes up to
 //! [`DESPAWN_NOTICE_CAPACITY`] of them into the [`DespawnNotices`] the GUEST
 //! exports (see
 //! [`DESPAWN_NOTICES_PTR_ENDPOINT`](crate::endpoints::DESPAWN_NOTICES_PTR_ENDPOINT)),
@@ -11,7 +11,7 @@
 //! the rest come in the next stages.
 //!
 //! The handles are already stale when the GUEST reads them: they only say
-//! which entity is gone. A script's own `DESPAWN` never produces a notice.
+//! which entity is gone. A module's own `DESPAWN` never produces a notice.
 //!
 //! The HOST never reads this buffer back.
 

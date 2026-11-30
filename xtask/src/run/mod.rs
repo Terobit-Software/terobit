@@ -14,7 +14,7 @@ pub enum RunCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum RunBuildCommand {
-    /// Build the client scripts of a pack, optionally package it, then run the
+    /// Build the client modules of a pack, optionally package it, then run the
     /// client on it
     #[command(visible_alias = "cl")]
     Client(client::RunBuildClientArgs),

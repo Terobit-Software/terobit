@@ -1,10 +1,10 @@
 //! Workspace tasks, run with `cargo xtask <command>` (or `cargo x`) from the
 //! workspace root
 
+mod modules;
 mod pkgen;
 mod regen;
 mod run;
-mod scripts;
 
 use std::process::ExitCode;
 
@@ -28,7 +28,7 @@ enum Command {
     #[command(subcommand, visible_alias = "r")]
     Run(run::RunCommand),
 
-    /// Build a pack's scripts, optionally package it, then run a binary on it
+    /// Build a pack's modules, optionally package it, then run a binary on it
     #[command(subcommand, name = "runbuild", visible_aliases = ["rb", "br"])]
     RunBuild(run::RunBuildCommand),
 

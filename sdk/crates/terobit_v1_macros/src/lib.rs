@@ -28,7 +28,7 @@ macro_rules! entrypoint {
 }
 
 entrypoint!(
-    /// Called after the script is loaded and host resources are initialized.
+    /// Called after the module is loaded and host resources are initialized.
     ///
     /// `fn()` -> `()`
     ///
@@ -39,7 +39,7 @@ entrypoint!(
     ///
     /// #[main]
     /// fn main () {
-    ///     println!("This code is run when the script is loaded.");
+    ///     println!("This code is run when the module is loaded.");
     /// }
     /// ```
     main(MAIN_ENTRYPOINT)

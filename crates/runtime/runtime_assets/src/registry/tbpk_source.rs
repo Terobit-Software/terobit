@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::ManifestSource;
 use crate::pack::{AssetHandle, Target};
 
-/// one side of a loaded pack: the assets and scripts it declares and the files
+/// one side of a loaded pack: the assets and modules it declares and the files
 /// it can read
 #[derive(Default)]
 pub struct TbpkSource {
@@ -12,8 +12,8 @@ pub struct TbpkSource {
     root: PathBuf,
     /// asset id to pack path
     assets: HashMap<String, String>,
-    /// script id to pack path
-    scripts: HashMap<String, String>,
+    /// module id to pack path
+    modules: HashMap<String, String>,
     files: HashSet<PathBuf>,
 }
 
@@ -27,8 +27,8 @@ impl TbpkSource {
                 .assets_for(target)
                 .map(|(id, path)| (id.clone(), path.clone()))
                 .collect(),
-            scripts: manifest
-                .scripts_for(target)
+            modules: manifest
+                .modules_for(target)
                 .map(|(id, path)| (id.clone(), path.clone()))
                 .collect(),
             files: manifest
@@ -44,18 +44,18 @@ impl TbpkSource {
         self.assets.get(&handle.to_string()).map(String::as_str)
     }
 
-    /// every script this side runs, sorted so they load in the same order every
+    /// every module this side runs, sorted so they load in the same order every
     /// run
-    pub fn script_handles(&self) -> Vec<AssetHandle> {
+    pub fn module_handles(&self) -> Vec<AssetHandle> {
         let mut handles: Vec<AssetHandle> = self
-            .scripts
+            .modules
             .keys()
             // the manifest checked every id when it was read
             .filter_map(|id| match id.parse() {
                 Ok(handle) => Some(handle),
                 Err(e) => {
                     tracing::error!(
-                        "Script id `{id}` isn't a valid handle, this is a bug in the manifest validation: {}",
+                        "Module id `{id}` isn't a valid handle, this is a bug in the manifest validation: {}",
                         snafu::Report::from_error(&e)
                     );
                     None
@@ -66,9 +66,9 @@ impl TbpkSource {
         handles
     }
 
-    /// the pack path of a script
-    pub fn resolve_script(&self, handle: &AssetHandle) -> Option<&str> {
-        self.scripts.get(&handle.to_string()).map(String::as_str)
+    /// the pack path of a module
+    pub fn resolve_module(&self, handle: &AssetHandle) -> Option<&str> {
+        self.modules.get(&handle.to_string()).map(String::as_str)
     }
 
     /// where a pack path is on disk, `None` if it isn't one of this side's

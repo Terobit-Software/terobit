@@ -1,7 +1,7 @@
 //! `cargo xtask run client`: builds the client and runs it from a clean
 //! `out/client`, so runtime output never mixes with `target/` and the working
 //! directory looks like an install. `cargo xtask runbuild client` builds a
-//! pack's client scripts (and packs it with `--package`) first, then does the
+//! pack's client modules (and packs it with `--package`) first, then does the
 //! same
 
 use std::fs;
@@ -19,8 +19,8 @@ use runtime_consts::paths::TBPK_GENERATOR_OUT;
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use tracing::{info, warn};
 
+use crate::modules::{self, ModuleError};
 use crate::pkgen::{self, PkgenArgs, PkgenError, TargetArg, ZstdLevel};
-use crate::scripts::{self, ScriptError};
 use runtime_assets::ManifestLoadError;
 
 /// pack loaded when `--pack-file` isn't given, relative to the workspace root
@@ -59,7 +59,7 @@ pub struct RunBuildClientArgs {
     package: bool,
 
     /// Build with the `release` profile and without the `dev` feature, run
-    /// without the dev flags, and pass `--final` to each script's build.py
+    /// without the dev flags, and pass `--final` to each module's build.py
     #[arg(long = "final")]
     r#final: bool,
 
@@ -136,8 +136,8 @@ pub enum ClientError {
         source: Box<ManifestLoadError>,
     },
 
-    #[snafu(display("failed to build the client scripts"))]
-    BuildScripts { source: ScriptError },
+    #[snafu(display("failed to build the client modules"))]
+    BuildModules { source: ModuleError },
 
     #[snafu(display("failed to package `{}`", manifest.display()))]
     Package {
@@ -158,7 +158,7 @@ pub fn run(args: ClientArgs) -> Result<(), ClientError> {
     launch(&cwd, args.r#final, args.strip_defaults, &pack_file)
 }
 
-/// `cargo xtask runbuild client`: builds the client scripts into the dev
+/// `cargo xtask runbuild client`: builds the client modules into the dev
 /// directory, or packs it with `--package` (which builds them too), then runs
 /// the client on it
 #[tracing::instrument(skip_all, fields(manifest = ?args.manifest, package = args.package, r#final = args.r#final))]
@@ -181,13 +181,13 @@ pub fn run_build(args: RunBuildClientArgs) -> Result<(), ClientError> {
         let source = ManifestSource::from_path(&args.manifest).context(LoadManifestSnafu {
             path: &args.manifest,
         })?;
-        scripts::build_side(&source, Target::Client, args.r#final).context(BuildScriptsSnafu)?;
+        modules::build_side(&source, Target::Client, args.r#final).context(BuildModulesSnafu)?;
         source.get_root().to_path_buf()
     };
     if args.r#final || args.strip_defaults {
         // the client only loads a pack in dev mode, which these leave off
         warn!(
-            "Running the client without --dev and --pack-file because of {}, it won't load {} or the scripts just built",
+            "Running the client without --dev and --pack-file because of {}, it won't load {} or the modules just built",
             if args.r#final {
                 "--final"
             } else {

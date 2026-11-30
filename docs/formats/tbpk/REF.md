@@ -22,10 +22,10 @@ tells them apart.
 
 | pack   | contains                                  | who gets it                                                                 |
 |--------|-------------------------------------------|-----------------------------------------------------------------------------|
-| client | shared + client assets and scripts        | players who can play the realm (it's free, or they own it)                  |
-| server | shared + server assets and scripts        | whoever hosts it: official servers (one docker image per realm), developers, community hosts, and players for p2p and offline play |
+| client | shared + client assets and modules        | players who can play the realm (it's free, or they own it)                  |
+| server | shared + server assets and modules        | whoever hosts it: official servers (one docker image per realm), developers, community hosts, and players for p2p and offline play |
 
-server assets and scripts are never in a client pack. if a realm allows p2p or offline
+server assets and modules are never in a client pack. if a realm allows p2p or offline
 play though, players get its server pack so they can host, and its server code isn't
 secret from them.
 

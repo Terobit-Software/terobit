@@ -30,8 +30,8 @@ cargo x run client --pack-file tests/examples/source_to_tbpk/basic1   # dev run 
 | `--strip-defaults`   | runs without the dev flags                                       |
 | `--pack-file <path>` | the pack or dev directory to load, relative to the current directory. defaults to `tests/examples/source_to_tbpk/basic1`. can't be used with `--final` or `--strip-defaults` |
 
-`run client` doesn't build scripts. Use [`runbuild client`](#runbuild-client-cargo-x-rb-cl)
-for a pack with script source folders.
+`run client` doesn't build modules. Use [`runbuild client`](#runbuild-client-cargo-x-rb-cl)
+for a pack with module source folders.
 
 ### What it does
 
@@ -49,46 +49,46 @@ Exits with failure if the build or the client fails.
 
 ## runbuild client (`cargo x rb cl`)
 
-Builds a pack's client scripts, then runs the client on it like `run client`. `rb`, `br` and
+Builds a pack's client modules, then runs the client on it like `run client`. `rb`, `br` and
 `runbuild` are the same command.
 
 ```sh
-cargo x rb cl --manifest tests/examples/source_to_tbpk/hello_world1/manifest.toml             # build the scripts, run the dev directory
-cargo x rb cl --manifest tests/examples/source_to_tbpk/hello_world1/manifest.toml --package   # build the scripts and the client pack, run the pack
+cargo x rb cl --manifest tests/examples/source_to_tbpk/hello_world1/manifest.toml             # build the modules, run the dev directory
+cargo x rb cl --manifest tests/examples/source_to_tbpk/hello_world1/manifest.toml --package   # build the modules and the client pack, run the pack
 ```
 
 | flag                 | what it does                                                     |
 |----------------------|------------------------------------------------------------------|
 | `--manifest <path>`  | required, the pack's `manifest.toml`, relative to the current directory |
 | `--package`          | packs the client side like `cargo x pkgen --target client` into `out/tbpk_generator` and runs that `.tbpk`, instead of the dev directory |
-| `--final`            | builds the client like `run client --final`, and passes `--final` to each script's `build.py` |
+| `--final`            | builds the client like `run client --final`, and passes `--final` to each module's `build.py` |
 | `--strip-defaults`   | runs without the dev flags                                       |
 
-Only `[client.scripts]` are built, since only the client runs. With `--final` or
-`--strip-defaults` the client gets no `--pack-file`, so the scripts are built but nothing
-loads them, and xtask warns about it before building the client. The client doesn't load scripts from a `.tbpk` yet, only from a dev directory,
-so `--package` runs the pack without its scripts for now.
+Only `[client.modules]` are built, since only the client runs. With `--final` or
+`--strip-defaults` the client gets no `--pack-file`, so the modules are built but nothing
+loads them, and xtask warns about it before building the client. The client doesn't load modules from a `.tbpk` yet, only from a dev directory,
+so `--package` runs the pack without its modules for now.
 
-### Script source folders
+### Module source folders
 
-A script path in the manifest can have a source folder next to it: the same path without
-`.wasm`. For `"self:main" = "scripts/client/main.wasm"` that's `scripts/client/main/`.
+A module path in the manifest can have a source folder next to it: the same path without
+`.wasm`. For `"self:main" = "modules/client/main.wasm"` that's `modules/client/main/`.
 
-1. if the folder has a `build.py`, its old `script.wasm` is deleted and
+1. if the folder has a `build.py`, its old `module.wasm` is deleted and
    `python build.py` runs from inside the folder, or `python build.py --final` with `--final`
    (`python3` instead of `python` outside Windows).
-   It must write `script.wasm` into the folder, which is copied over
-   `scripts/client/main.wasm`. A failed build stops the task
+   It must write `module.wasm` into the folder, which is copied over
+   `modules/client/main.wasm`. A failed build stops the task
 2. without the folder (or with a folder but no `build.py`, which warns), the `.wasm`
    already at the path is used. It's an error if it doesn't exist
 
 `cargo x pkgen` does the same for each target it packs.
 
 `tests/examples/source_to_tbpk/hello_world1` is an example (`hello_cubes1`, which renders
-a grid of spinning cubes, is laid out the same way). Its client script is the Rust
-SDK crate in `scripts/client/main/`, a workspace member, whose `build.py` builds it for
+a grid of spinning cubes, is laid out the same way). Its client module is the Rust
+SDK crate in `modules/client/main/`, a workspace member, whose `build.py` builds it for
 `wasm32-unknown-unknown` with the `release-dev` profile (`release` with `--final`) and copies
-the output to `script.wasm`. The built `.wasm` files are gitignored.
+the output to `module.wasm`. The built `.wasm` files are gitignored.
 
 ## pkgen
 
@@ -109,7 +109,7 @@ cargo x pkgen --manifest tests/examples/source_to_tbpk/basic1/manifest.toml
 | `--out`        | folder                   | `out/tbpk_generator`    | created if missing                                        |
 | `--target`     | `client`, `server`, `both` | `both`                |                                                           |
 | `--zstd-level` | a number, or `none`      | `ZSTD_LEVEL` (5)        | any other value changes chunk bytes and hashes, so only use it to test speed and size |
-| `--final`      |                          | off                     | passed to each script's `build.py`                        |
+| `--final`      |                          | off                     | passed to each module's `build.py`                        |
 
 Output is `<out>/<realm_id>-<pack_version>.client.tbpk` and `.server.tbpk`. The example
 above writes `out/tbpk_generator/1-1.client.tbpk` and `1-1.server.tbpk`.
@@ -118,7 +118,7 @@ above writes `out/tbpk_generator/1-1.client.tbpk` and `1-1.server.tbpk`.
 
 1. `PackWriter::new().with_zstd_level(...)`, then `load_manifest`, which validates the
    manifest
-2. for each target, builds its scripts (see [script source folders](#script-source-folders)),
+2. for each target, builds its modules (see [module source folders](#module-source-folders)),
    then `build_tbpk` and `write_tbpk_out`. If one target fails it's logged and the other
    still builds. The task fails if any target failed
 
@@ -174,8 +174,8 @@ example fails, the rest still run and the task exits with failure.
 
 ## TODO
 
-- [x] build SDK scripts and copy them into their pack before running (`cargo x rb cl`)
-- [ ] the client loads 0 scripts from a `.tbpk`, so `rb cl --package` runs without them
+- [x] build SDK modules and copy them into their pack before running (`cargo x rb cl`)
+- [ ] the client loads 0 modules from a `.tbpk`, so `rb cl --package` runs without them
 - [ ] pass extra arguments through to the client (`cargo x run client -- --some-flag`)
 - [ ] create `bins/terobit_client/assets` or drop step 3
 - [ ] regen: rewrite it, its module doc says so (C7)

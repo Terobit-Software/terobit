@@ -26,8 +26,8 @@ members = [
     "sdk/crates/terobit_v1_macros",
 
     # examples
-    "tests/examples/source_to_tbpk/hello_world1/scripts/client/main",
-    "tests/examples/source_to_tbpk/hello_cubes1/scripts/client/main",
+    "tests/examples/source_to_tbpk/hello_world1/modules/client/main",
+    "tests/examples/source_to_tbpk/hello_cubes1/modules/client/main",
 
     # tooling
     "xtask",

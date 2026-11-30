@@ -48,7 +48,7 @@ client uses (`crates/server` and `crates/editor` will follow the same pattern).
 | `runtime_consts`    | dependency free, `no_std` constants: pack format limits and versions, integrity contexts, wasm fuel, and the runtime tools' log names and paths |
 | `runtime_run_flags` | turns `--flag value value --other` into the `RuntimeFlags` resource         |
 | `runtime_logging`   | terminal and daily log file output, plus a panic hook that logs panics       |
-| `runtime_sandbox`   | runs wasm scripts: loading, update stages, the command buffer and per-script entity handles. See [Scripts](#scripts) (F6) |
+| `runtime_sandbox`   | runs wasm modules: loading, update stages, the command buffer and per-module entity handles. See [Modules](#modules) (F6) |
 | `client_consts`     | dependency free, `no_std` client constants: run flag names, the client's log names, binary name and output folder |
 | `client_dev`        | the client's `--dev` and `--pack-file` handling, compiled only with its `dev` feature |
 
@@ -114,9 +114,9 @@ What reading a `.tbpk` should do (from the [tbpk docs](formats/tbpk/v1.md#readin
 4. add the pack to `PackRegistry`, then load assets the same way as from a dev directory.
    Each chunk is hash checked before it is decompressed
 
-## Scripts
+## Modules
 
-`runtime_sandbox` runs each script in its own wasmtime store. Scripts are untrusted:
+`runtime_sandbox` runs each module in its own wasmtime store. Modules are untrusted:
 every byte read back from guest memory is validated, and a bad command buffer is rejected
 whole and reported back, never a panic. The ABI lives in `terobit_v1_abi`, the Rust SDK in
 `terobit_v1`.
@@ -125,30 +125,30 @@ whole and reported back, never a panic. The ABI lives in `terobit_v1_abi`, the R
    commands
 2. every frame: write `FrameInfo`, then call pre-physics, post-physics, pre-render and
    post-render. Before each stage the host frees slots of entities that were removed,
-   writes the next batch of despawn notices and tops up the pool. During it the script
+   writes the next batch of despawn notices and tops up the pool. During it the module
    may read and write its entities' components through DIRECT queries and its MIRROR
    copies. Mirrors are synced before the stage and written back after it, then the
    command buffer is applied and its status written
-3. a script that traps is poisoned and never called again
+3. a module that traps is poisoned and never called again
 
 ### Entity handles
 
-A script refers to its own entities with a `Handle { slot: u32, generation: u32 }`. Slots
-index that script's table only, so a script never sees Bevy `Entity` bits or another
-script's entities.
+A module refers to its own entities with a `Handle { slot: u32, generation: u32 }`. Slots
+index that module's table only, so a module never sees Bevy `Entity` bits or another
+module's entities.
 
-- the host reserves slots into a pool the script exports (`_terobit_v1_handle_pool_ptr`,
+- the host reserves slots into a pool the module exports (`_terobit_v1_handle_pool_ptr`,
   a `u32` count plus 256 handles) and refills it before `main`, before every stage, and
   after every command apply, flushes included
 - `EntityBuilder::spawn()` pops a handle and writes it at the front of the `SPAWN` record,
-  so the script gets its handle back immediately with no host call. If the pool is empty
+  so the module gets its handle back immediately with no host call. If the pool is empty
   it returns an error; `Commands::flush()` refills it
-- the host binds a slot only if the script took it from the pool, it isn't bound yet, and
+- the host binds a slot only if the module took it from the pool, it isn't bound yet, and
   the generation matches. Freeing a slot bumps its generation, so stale handles never
   resolve; a slot whose generation hits `u32::MAX` is retired instead of wrapping
-- a script holds at most `MAX_SCRIPT_HANDLES` (65,536) live slots
-- a poisoned script's table is dropped, but its entities stay in the world for now
-- every spawned entity gets a `ScriptOwned { script, handle }` marker
+- a module holds at most `MAX_MODULE_HANDLES` (65,536) live slots
+- a poisoned module's table is dropped, but its entities stay in the world for now
+- every spawned entity gets a `ModuleOwned { module, handle }` marker
 
 - `Entity::despawn()` writes a `DESPAWN` record whose payload is exactly the handle. The
   host frees the slot (bumping its generation, so the handle goes stale) and despawns the
@@ -182,7 +182,7 @@ The guest's buffer is cleared either way.
 ### Command status
 
 After every buffer it reads the host writes a 12 byte `CommandStatus` to the address the
-script exports as `_terobit_v1_command_status_ptr`:
+module exports as `_terobit_v1_command_status_ptr`:
 
 | bytes      | field                                                         |
 |------------|---------------------------------------------------------------|
@@ -205,20 +205,20 @@ script exports as `_terobit_v1_command_status_ptr`:
 
 `flush_commands` now returns the code as an `i32` too, so the SDK's `Commands::flush()`
 returns a `Result`. `Commands::last_status()` reads the struct. Changing the import's
-signature means scripts built against the old SDK no longer link and need a rebuild.
+signature means modules built against the old SDK no longer link and need a rebuild.
 
 ### Despawn notices
 
-When something other than a script's own `DESPAWN` removes one of its entities (host code,
-a parent's despawn, a scene unload, or removing the `ScriptOwned` marker), the script is
-told. An observer on removal of `ScriptOwned` logs `(script, handle, entity)` in the
-`ScriptDespawnLog` resource, so nothing scans the world per frame. Before each stage, and
-before and after each buffer is applied, the host drains that script's entries: a handle
-still bound to the logged entity has its slot freed and is queued as a notice. A script's
+When something other than a module's own `DESPAWN` removes one of its entities (host code,
+a parent's despawn, a scene unload, or removing the `ModuleOwned` marker), the module is
+told. An observer on removal of `ModuleOwned` logs `(module, handle, entity)` in the
+`ModuleDespawnLog` resource, so nothing scans the world per frame. Before each stage, and
+before and after each buffer is applied, the host drains that module's entries: a handle
+still bound to the logged entity has its slot freed and is queued as a notice. A module's
 own `DESPAWN` frees the slot before despawning, so its entry no longer matches and makes no
-notice. Entries for poisoned scripts are dropped.
+notice. Entries for poisoned modules are dropped.
 
-Before each stage the host writes the next batch to the address the script exports as
+Before each stage the host writes the next batch to the address the module exports as
 `_terobit_v1_despawn_notices_ptr`, replacing the last stage's:
 
 | bytes                 | field                                           |
@@ -228,7 +228,7 @@ Before each stage the host writes the next batch to the address the script expor
 | `[Handle; 64]`        | `handles`, only `..count` are valid             |
 
 520 bytes, kept apart from `FrameInfo`, which stays 24. Notices past 64 wait for the next
-stages. A script without the export gets none, and its queue is dropped. The SDK's
+stages. A module without the export gets none, and its queue is dropped. The SDK's
 `despawned()` returns them as `Entity` values, which are already stale.
 
 As a fallback, a command that names a bound handle whose entity is gone frees the slot
@@ -237,7 +237,7 @@ and queues a notice too, instead of leaking it.
 ### Queries (DIRECT mode)
 
 Commands create, destroy and replace components a buffer at a time. To read components,
-or change many every frame, a script uses a query: host calls that copy one component of
+or change many every frame, a module uses a query: host calls that copy one component of
 one entity in or out, in the same byte layout `SPAWN` uses. `direct.rs` holds the host
 side, `terobit_v1_abi::ecs::direct` and `crosspoints::query` the ABI.
 
@@ -245,7 +245,7 @@ side, `terobit_v1_abi::ecs::direct` and `crosspoints::query` the ABI.
    `{ access: u32, component: u32 }` with access 0 With, 1 Read or 2 Write, and returns a
    query id. The host rejects unknown access values or component ids, a component named
    twice, and Read plus Write of one component. The same list returns the same id, and a
-   script may register at most 256 distinct queries
+   module may register at most 256 distinct queries
 2. bind: `view_bind(query)` lists the matching rows now and returns how many there are.
    The view's id is the query id. Binding again replaces the view
 3. access: `row_handle`, `get`, `set`, `get_range` and `set_range`. `get` needs Read or
@@ -257,8 +257,8 @@ Every call returns an `i32`: an id or a row count, `0` for success, or a negativ
 bad component, row gone, ...). Nothing is written to guest memory on an error, and no
 argument can make the host panic or trap; only a guest with no exported `memory` traps.
 
-- only entities in the script's own handle table, still carrying its `ScriptOwned`
-  marker, are rows. Host entities and other scripts' entities are invisible. Rows are in
+- only entities in the module's own handle table, still carrying its `ModuleOwned`
+  marker, are rows. Host entities and other modules' entities are invisible. Rows are in
   slot order, so they're stable within a stage
 - `view_bind` (and a mirror's full resync, which shares `direct::matching_rows`) is one
   pass of a Bevy query built at runtime over the archetypes with the marker and every
@@ -271,7 +271,7 @@ argument can make the host panic or trap; only a guest with no exported `memory`
 - each access checks the row again: if its entity, or the component, is gone since the
   bind, the call returns `ROW_GONE` and touches nothing
 - `set` decodes with `decode_component`, the same checks as `SPAWN`, then writes through
-  Bevy's `Mut`, so change detection (and `apply_script_render` for meshes and colors)
+  Bevy's `Mut`, so change detection (and `apply_module_render` for meshes and colors)
   sees it. `get` encodes what the host holds, so a rotation comes back normalized and a
   mesh's unused sizes come back as 0
 - in the SDK, `Query::<F>::query()` registers `F` on first use (cached per type) and
@@ -287,23 +287,23 @@ a bound `Query`).
 Reading and writing Bevy's component memory from wasm without a host call was looked
 at and dropped. In wasmtime 50 and 51, compile-time builtins and the unsafe intrinsics
 they need (native loads and stores) only exist for components, and a component instance
-exposes no core memory to the host. Every script would have to become a component, and
+exposes no core memory to the host. Every module would have to become a component, and
 then the host could no longer read or write guest memory directly: the command buffer,
 handle pool, notices, status, frame info and MIRROR's in-place columns would all break,
 and host imports would copy data through the canonical ABI. Of Bevy's components, only
-`Transform` and the script color have layouts a builtin could write soundly; the mesh,
+`Transform` and the module color have layouts a builtin could write soundly; the mesh,
 camera and light are Rust enums or hold them. DIRECT host calls were made faster
 instead, and MIRROR stays the fast path for bulk reads and writes.
 
 ### Queries (MIRROR mode)
 
-A mirror keeps a copy of a query's rows in the script's own memory, so reading and
+A mirror keeps a copy of a query's rows in the module's own memory, so reading and
 writing them costs no host calls. `mirror.rs` holds the host side,
 `terobit_v1_abi::ecs::mirror` and `crosspoints::mirror` the ABI. It is a DIRECT query
 registered with `query_register` first, so the terms, ids, checks and visibility are the
 same, and one query can be used in both modes.
 
-The script lays out a header and calls `mirror_register(query, header_ptr)`, which syncs
+The module lays out a header and calls `mirror_register(query, header_ptr)`, which syncs
 it right away. The header is 52 bytes, then 8 bytes per term:
 
 | offset | field            | by    |   | offset | field            | by   |
@@ -318,10 +318,10 @@ it right away. The header is 52 bytes, then 8 bytes per term:
 
 Columns hold `capacity` rows: 8 byte handles, components in the DIRECT layout, and for
 Write terms a dirty bitset of `ceil(capacity / 64)` `u64` words. When it needs more rows,
-the host calls the script's `_terobit_v1_mirror_reserve(query, rows)` export, which
+the host calls the module's `_terobit_v1_mirror_reserve(query, rows)` export, which
 grows the columns and rewrites the header.
 
-The script can change any byte of its mirror at any time, so the header is read again
+The module can change any byte of its mirror at any time, so the header is read again
 and checked before every sync and every writeback: in bounds, `term_count` matching,
 every column and bitset in bounds at full capacity, nothing overlapping anything else or
 the header. Nothing from an earlier read is reused, and the host only ever trusts its own
@@ -329,11 +329,11 @@ row list, never the guest's handle column. A bad header is reported as `BAD_HEAD
 nothing else is touched.
 
 - sync, before every stage and after every flush's commands: first structure. Observers
-  on adding and removing each queryable component and the `ScriptOwned` marker log the
-  script's entities in a per-script journal (`mirror::journal`); a sync re-checks only
+  on adding and removing each queryable component and the `ModuleOwned` marker log the
+  module's entities in a per-module journal (`mirror::journal`); a sync re-checks only
   those, appends new matches and swap-removes rows that stopped matching. Rows are not
   stable across syncs; the handle column is the identity. Then data: each column is one
-  pass over Bevy's change ticks for script-owned entities with that component, and only
+  pass over Bevy's change ticks for module-owned entities with that component, and only
   rows changed since the last sync are copied. The first sync, a moved or resized header,
   and a journal that overflowed (16,384 entries) rewrite every row and set `RESYNCED`
 - writeback, after every stage and at the start of every flush, before commands: each
@@ -341,16 +341,16 @@ nothing else is touched.
   exactly as DIRECT `set` checks it and written through Bevy's `Mut`, then the bits are
   cleared. Bad rows are skipped and counted (`written`, `rejected`, `first_bad_row`)
 - a writeback stamps its writes with a change tick of its own and the next sync skips
-  values with that tick, so the script's own writes aren't copied back while DIRECT
+  values with that tick, so the module's own writes aren't copied back while DIRECT
   `set`s, host writes and other mirrors' writebacks still are
 - Read and With columns, the handle column and host header fields are the host's:
   edits to them are ignored and overwritten the next time that row is copied
 - if DIRECT `set` and a writeback write the same component of the same row in one
   stage, the writeback runs after the stage and wins
-- a mirror holds at most `MAX_MIRROR_ROWS` (65,536) rows, and a script's mirrors at most
-  `MAX_SCRIPT_MIRROR_BYTES` (64 MiB); past either the sync fails with an error code and
+- a mirror holds at most `MAX_MIRROR_ROWS` (65,536) rows, and a module's mirrors at most
+  `MAX_MODULE_MIRROR_BYTES` (64 MiB); past either the sync fails with an error code and
   `len` 0, without calling reserve. A reserve that fails is `RESERVE_FAILED`; one that
-  traps poisons the script
+  traps poisons the module
 - while the reserve export runs, query and mirror calls return `UNAVAILABLE` and the
   world can't be reached
 - in the SDK, `Mirror::<F>::open()` registers and lays out the mirror on first use. It has
@@ -380,13 +380,13 @@ Bevy requires a `Transform` on cameras and lights, so adding a `Camera` or
 `DirectionalLight` to an entity without one also gives it an identity `Transform`. The
 entity then matches queries on `Transform`, and removing the camera or light leaves it.
 
-Decoding a mesh or color only inserts `ScriptMesh` or `ScriptColor`, so it works without
-the render plugins. `render::apply_script_render` runs in `PostUpdate` and gives them their
+Decoding a mesh or color only inserts `ModuleMesh` or `ModuleColor`, so it works without
+the render plugins. `render::apply_module_render` runs in `PostUpdate` and gives them their
 `Mesh3d` and material. Equal shapes and equal colors share one asset, up to
-`MAX_CACHED_SCRIPT_RENDER_ASSETS` (1,024) of each; past that, each gets its own asset,
-freed with its entities, so a script can't grow the cache without bound.
+`MAX_CACHED_MODULE_RENDER_ASSETS` (1,024) of each; past that, each gets its own asset,
+freed with its entities, so a module can't grow the cache without bound.
 
-There is no default camera or light: a script that wants to see anything spawns its own.
+There is no default camera or light: a module that wants to see anything spawns its own.
 `tests/examples/source_to_tbpk/hello_cubes1` does, then spins and bobs its cubes each
 frame through a `Mirror<(Read<Mesh>, Write<Transform>)>`.
 
@@ -414,6 +414,6 @@ Short versions. The format docs have the full reasoning.
   ([conventions](formats/common/CONVENTIONS.md#paths-inside-a-pack))
 - **One implementation of the format.** The writer and reader live in the same crate, so
   the format is only implemented once. ([tbpk REF](formats/tbpk/REF.md#building))
-- **Host-owned script handles.** The host picks every slot, so a script can't name a slot
+- **Host-owned module handles.** The host picks every slot, so a module can't name a slot
   it wasn't given, and `spawn()` still returns a handle without calling the host.
   Generations make stale handles fail instead of hitting a newer entity.

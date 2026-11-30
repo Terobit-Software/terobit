@@ -44,7 +44,7 @@ pub(super) fn mirror_register(query: i32, header_ptr: i32) -> i32 {
         0
     }
     // SAFETY: the host only touches the mirror's header and columns, which
-    // the SDK owns and keeps alive for the life of the script.
+    // the SDK owns and keeps alive for the life of the module.
     #[cfg(target_arch = "wasm32")]
     unsafe {
         mirror_abi::mirror_register(query, header_ptr)
