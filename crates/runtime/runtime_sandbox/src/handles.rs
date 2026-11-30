@@ -271,6 +271,36 @@ impl HandleTable {
         Ok(entity)
     }
 
+    /// The entity a bound `handle` points at. Doesn't check that the entity
+    /// still exists in the world.
+    pub fn bound(&self, handle: Handle) -> Result<Entity, HandleError> {
+        let len = self.slots.len();
+        let slot = self
+            .slots
+            .get(handle.slot as usize)
+            .context(UnknownSlotSnafu {
+                slot: handle.slot,
+                len,
+            })?;
+        ensure!(
+            slot.generation == handle.generation,
+            StaleGenerationSnafu {
+                slot: handle.slot,
+                got: handle.generation,
+                current: slot.generation,
+            }
+        );
+        match slot.state {
+            SlotState::Bound(entity) => Ok(entity),
+            state => WrongStateSnafu {
+                slot: handle.slot,
+                state: state.name(),
+                expected: "bound",
+            }
+            .fail(),
+        }
+    }
+
     /// Like [`free`](Self::free), but only for a bound slot. Returns the entity
     /// it was bound to; a reserved slot is rejected and left as is.
     pub fn free_bound(&mut self, handle: Handle) -> Result<Entity, HandleError> {

@@ -152,7 +152,16 @@ script's entities.
   `SPAWN` and `DESPAWN` of the same handle in one buffer spawn then despawn it, whether
   the buffer is applied at the end of a stage or by `Commands::flush()`
 
-Insert and remove commands and queries will use the same handles.
+- `Entity::insert(component)` writes an `INSERT` record: the handle, then component
+  records in `SPAWN`'s format. A component the entity already has is replaced.
+  `Entity::remove::<C>()` writes a `REMOVE` record: the handle, then `u32` component ids,
+  for one component or a tuple. Both reject a payload too short for a handle, or a handle
+  that is unknown, not bound, or on the wrong generation, and neither changes the slot.
+  A `REMOVE` whose ids aren't a whole number of `u32`s removes nothing. Unknown component
+  ids are skipped, and components the entity doesn't have are ignored. If the entity is
+  already gone from the world, nothing happens and it is logged at debug
+
+Queries will use the same handles.
 
 ## Why it's built this way
 

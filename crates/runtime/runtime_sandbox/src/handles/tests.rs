@@ -376,3 +376,58 @@ fn free_bound_rejects_reserved_and_leaves_it() {
         Err(HandleError::StaleGeneration { .. })
     ));
 }
+
+#[test]
+fn bound_only_resolves_bound_slots_and_changes_nothing() {
+    let mut world = World::new();
+    let (mut table, mut memory) = pooled_table(MAX_SCRIPT_HANDLES);
+
+    let pooled = guest_handle(&memory, 0);
+    assert!(matches!(
+        table.bound(pooled),
+        Err(HandleError::WrongState {
+            state: "pooled",
+            ..
+        })
+    ));
+
+    let taken = guest_take(&mut memory, 1)[0];
+    assert!(table.sync_pool(&memory).is_ok());
+    assert!(matches!(
+        table.bound(taken),
+        Err(HandleError::WrongState {
+            state: "reserved",
+            ..
+        })
+    ));
+
+    let entity = match table.bind_with(taken, || world.spawn_empty().id()) {
+        Ok(e) => e,
+        Err(e) => panic!("bind failed: {e}"),
+    };
+    let live = table.live();
+    assert!(matches!(table.bound(taken), Ok(e) if e == entity));
+    assert_eq!(table.state(taken), Some(SlotState::Bound(entity)));
+    assert_eq!(table.live(), live);
+
+    assert!(matches!(
+        table.bound(Handle {
+            generation: 4,
+            ..taken
+        }),
+        Err(HandleError::StaleGeneration { .. })
+    ));
+    assert!(matches!(
+        table.bound(Handle {
+            slot: 9_999,
+            generation: 0,
+        }),
+        Err(HandleError::UnknownSlot { .. })
+    ));
+
+    assert!(table.free_bound(taken).is_ok());
+    assert!(matches!(
+        table.bound(taken),
+        Err(HandleError::StaleGeneration { .. })
+    ));
+}

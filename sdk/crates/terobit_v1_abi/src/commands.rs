@@ -57,3 +57,35 @@ pub const SPAWN: Opcode = 0;
 ///
 /// [`Handle`]: crate::handles::Handle
 pub const DESPAWN: Opcode = 1;
+
+/// Insert components onto an entity the GUEST spawned. A component the
+/// entity already has is replaced.
+///
+/// | bytes                    | field                                        |
+/// |--------------------------|----------------------------------------------|
+/// | [`Handle`] (8 bytes)     | handle of the entity, see [`crate::handles`] |
+/// | rest                     | component records, same format as [`SPAWN`]  |
+///
+/// The HOST rejects the record, and inserts nothing, if the payload is shorter
+/// than a handle, or the handle is unknown, not bound, or has the wrong
+/// generation. Component records are decoded like [`SPAWN`]'s: unknown ids are
+/// skipped, and a malformed record stops decoding, keeping the components
+/// before it.
+///
+/// [`Handle`]: crate::handles::Handle
+pub const INSERT: Opcode = 2;
+
+/// Remove components from an entity the GUEST spawned. Components the entity
+/// doesn't have are ignored.
+///
+/// | bytes                    | field                                        |
+/// |--------------------------|----------------------------------------------|
+/// | [`Handle`] (8 bytes)     | handle of the entity, see [`crate::handles`] |
+/// | rest                     | `u32` (LE) component ids, 4 bytes each       |
+///
+/// The HOST rejects the record, and removes nothing, if the payload is shorter
+/// than a handle, the ids aren't a whole number of `u32`s, or the handle is
+/// unknown, not bound, or has the wrong generation. Unknown ids are skipped.
+///
+/// [`Handle`]: crate::handles::Handle
+pub const REMOVE: Opcode = 3;

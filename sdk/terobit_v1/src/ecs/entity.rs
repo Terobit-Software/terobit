@@ -3,8 +3,8 @@ use core::fmt;
 use terobit_v1_abi::handles::Handle;
 
 use crate::ecs::{
-    Commands, Despawn, Spawn,
-    components::{Component, ComponentId},
+    Commands, Despawn, Insert, Remove, Spawn,
+    components::{Component, ComponentId, Components},
     handles,
 };
 
@@ -34,6 +34,22 @@ impl Entity {
     /// rejected by the host and logged, nothing else happens.
     pub fn despawn(self) {
         Commands::push(Despawn::new(self.0));
+    }
+
+    /// Queues an insert of `component`, replacing it if the entity already has
+    /// one. The host applies it when it next reads commands.
+    pub fn insert<C: Component + bytemuck::Pod>(self, component: C) {
+        Commands::push(Insert::new(
+            self.0,
+            vec![(C::ID, bytemuck::bytes_of(&component).to_vec())],
+        ));
+    }
+
+    /// Queues a removal of `C`, one component or a tuple of them, e.g.
+    /// `entity.remove::<Transform>()`. Components the entity doesn't have are
+    /// ignored.
+    pub fn remove<C: Components>(self) {
+        Commands::push(Remove::new(self.0, C::IDS));
     }
 }
 
@@ -147,5 +163,29 @@ mod tests {
             <Despawn as Command>::OPCODE,
             terobit_v1_abi::commands::DESPAWN
         );
+    }
+
+    #[test]
+    fn insert_and_remove_payloads() {
+        use crate::ecs::Command;
+
+        let handle = Handle {
+            slot: 3,
+            generation: 1,
+        };
+
+        let mut payload = Vec::new();
+        Insert::new(handle, vec![(Transform::ID, vec![9, 8, 7])]).encode(&mut payload);
+        let mut expected = handle.to_le_bytes().to_vec();
+        expected.extend_from_slice(&Transform::ID.to_le_bytes());
+        expected.extend_from_slice(&3u32.to_le_bytes());
+        expected.extend_from_slice(&[9, 8, 7]);
+        assert_eq!(payload, expected);
+
+        let mut payload = Vec::new();
+        Remove::new(handle, <Transform as Components>::IDS).encode(&mut payload);
+        let mut expected = handle.to_le_bytes().to_vec();
+        expected.extend_from_slice(&Transform::ID.to_le_bytes());
+        assert_eq!(payload, expected);
     }
 }

@@ -3,7 +3,7 @@ use bevy::{
     transform::components::Transform,
 };
 use terobit_v1_abi::{
-    commands::{DESPAWN, SPAWN},
+    commands::{DESPAWN, INSERT, REMOVE, SPAWN},
     ecs::components::transform::{self, TRANSFORM_COMPONENT_ID},
     handles::{HANDLE_POOL_CAPACITY, HANDLE_POOL_LEN, Handle},
 };
@@ -56,9 +56,39 @@ fn spawned(world: &mut World, table: &mut HandleTable, memory: &mut [u8]) -> (Ha
     }
 }
 
+fn insert_record(handle: Handle, components: &[u8]) -> GuestCommand {
+    let mut payload = handle.to_le_bytes().to_vec();
+    payload.extend_from_slice(components);
+    GuestCommand {
+        opcode: INSERT,
+        payload,
+    }
+}
+
+fn remove_record(handle: Handle, ids: &[u32]) -> GuestCommand {
+    let mut payload = handle.to_le_bytes().to_vec();
+    for id in ids {
+        payload.extend_from_slice(&id.to_le_bytes());
+    }
+    GuestCommand {
+        opcode: REMOVE,
+        payload,
+    }
+}
+
+fn translation(world: &World, entity: Entity) -> Option<[f32; 3]> {
+    world
+        .get::<Transform>(entity)
+        .map(|t| t.translation.to_array())
+}
+
 fn transform_component() -> Vec<u8> {
+    transform_component_at([1.0, 2.0, 3.0])
+}
+
+fn transform_component_at(translation: [f32; 3]) -> Vec<u8> {
     let t = transform::Transform {
-        translation: [1.0, 2.0, 3.0],
+        translation,
         rotation: [0.0, 0.0, 0.0, 1.0],
         scale: [1.0, 1.0, 1.0],
     };
@@ -168,10 +198,10 @@ fn malformed_command_bytes_do_not_panic() {
     for _ in 0..2_000 {
         let len = (next() % 64) as usize;
         let mut buffer: Vec<u8> = (0..len).map(|_| next() as u8).collect();
-        // bias towards spawn and despawn records with small lengths so they
+        // bias towards known opcodes with small lengths so they
         // reach the handle checks
         if buffer.len() >= 8 && next() % 2 == 0 {
-            let opcode = if next() % 2 == 0 { SPAWN } else { DESPAWN };
+            let opcode = [SPAWN, DESPAWN, INSERT, REMOVE][next() as usize % 4];
             buffer[0..4].copy_from_slice(&opcode.to_le_bytes());
             let payload = (len as u32 - 8).min(next() % 24);
             buffer[4..8].copy_from_slice(&payload.to_le_bytes());
@@ -553,4 +583,211 @@ fn wasm_guest_spawns_and_despawns_via_flush_and_end_of_stage() {
     assert_eq!(handles.state(end_of_stage), None);
     assert_eq!(world.entities().count_spawned(), baseline);
     assert_eq!(handles.live() as usize, HANDLE_POOL_CAPACITY);
+}
+
+#[test]
+fn insert_adds_and_replaces_components() {
+    let (mut world, mut table, mut memory) = setup();
+    let (handle, entity) = spawned(&mut world, &mut table, &mut memory);
+    assert_eq!(translation(&world, entity), None);
+
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[insert_record(handle, &transform_component())],
+    );
+    assert_eq!(translation(&world, entity), Some([1.0, 2.0, 3.0]));
+
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[insert_record(
+            handle,
+            &transform_component_at([4.0, 5.0, 6.0]),
+        )],
+    );
+    assert_eq!(translation(&world, entity), Some([4.0, 5.0, 6.0]));
+    // an insert doesn't touch the slot
+    assert_eq!(table.state(handle), Some(SlotState::Bound(entity)));
+}
+
+#[test]
+fn remove_drops_components_and_ignores_missing_ones() {
+    let (mut world, mut table, mut memory) = setup();
+    let handle = take_top(&mut memory);
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[spawn_record(handle, &transform_component())],
+    );
+    let Some(entity) = table.resolve(handle, &world) else {
+        panic!("spawned handle {handle:?} did not resolve");
+    };
+
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[
+            remove_record(handle, &[TRANSFORM_COMPONENT_ID]),
+            // already gone, and an empty list: both fine
+            remove_record(handle, &[TRANSFORM_COMPONENT_ID]),
+            remove_record(handle, &[]),
+        ],
+    );
+    assert_eq!(translation(&world, entity), None);
+    assert!(world.get_entity(entity).is_ok());
+    assert_eq!(table.state(handle), Some(SlotState::Bound(entity)));
+}
+
+#[test]
+fn bad_inserts_and_removes_are_rejected() {
+    let (mut world, mut table, mut memory) = setup();
+    let handle = take_top(&mut memory);
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[spawn_record(handle, &transform_component())],
+    );
+    let Some(entity) = table.resolve(handle, &world) else {
+        panic!("spawned handle {handle:?} did not resolve");
+    };
+    let (despawned, _) = spawned(&mut world, &mut table, &mut memory);
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[despawn_record(despawned)],
+    );
+    let taken = take_top(&mut memory);
+    table.service_pool(&mut memory);
+    let pooled = {
+        let at = 4;
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&memory[at..at + 8]);
+        Handle::from_le_bytes(bytes)
+    };
+
+    let forged = Handle {
+        slot: 40_000,
+        generation: 0,
+    };
+    let wrong_generation = Handle {
+        generation: 9,
+        ..handle
+    };
+    let mut bad_ids = handle.to_le_bytes().to_vec();
+    bad_ids.extend_from_slice(&TRANSFORM_COMPONENT_ID.to_le_bytes());
+    bad_ids.push(0);
+
+    let baseline = world.entities().count_spawned();
+    let live = table.live();
+    let other = transform_component_at([7.0, 7.0, 7.0]);
+    let mut records = Vec::new();
+    for bad in [forged, wrong_generation, despawned, taken, pooled] {
+        records.push(insert_record(bad, &other));
+        records.push(remove_record(bad, &[TRANSFORM_COMPONENT_ID]));
+    }
+    records.extend([
+        GuestCommand {
+            opcode: INSERT,
+            payload: vec![1, 2, 3],
+        },
+        GuestCommand {
+            opcode: REMOVE,
+            payload: handle.to_le_bytes()[..7].to_vec(),
+        },
+        // a whole handle but a torn id list: nothing is removed
+        GuestCommand {
+            opcode: REMOVE,
+            payload: bad_ids,
+        },
+    ]);
+    sync_and_apply(&mut world, &mut memory, &mut table, &records);
+
+    assert_eq!(translation(&world, entity), Some([1.0, 2.0, 3.0]));
+    assert_eq!(world.entities().count_spawned(), baseline);
+    assert_eq!(table.live(), live);
+    assert_eq!(table.state(taken), Some(SlotState::Reserved));
+    assert_eq!(table.state(pooled), Some(SlotState::Pooled));
+}
+
+#[test]
+fn unknown_and_malformed_components_do_not_reject_the_entity() {
+    let (mut world, mut table, mut memory) = setup();
+    let (handle, entity) = spawned(&mut world, &mut table, &mut memory);
+
+    let mut unknown_then_transform = 0xbeefu32.to_le_bytes().to_vec();
+    unknown_then_transform.extend_from_slice(&2u32.to_le_bytes());
+    unknown_then_transform.extend_from_slice(&[0, 0]);
+    unknown_then_transform.extend_from_slice(&transform_component());
+
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[
+            insert_record(handle, &unknown_then_transform),
+            insert_record(handle, &[0xff; 5]),
+            remove_record(handle, &[0xbeef]),
+        ],
+    );
+    assert_eq!(translation(&world, entity), Some([1.0, 2.0, 3.0]));
+    assert_eq!(table.state(handle), Some(SlotState::Bound(entity)));
+}
+
+#[test]
+fn insert_and_remove_on_entity_already_gone_change_nothing() {
+    let (mut world, mut table, mut memory) = setup();
+    let (handle, entity) = spawned(&mut world, &mut table, &mut memory);
+    world.despawn(entity);
+    let baseline = world.entities().count_spawned();
+
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[
+            insert_record(handle, &transform_component()),
+            remove_record(handle, &[TRANSFORM_COMPONENT_ID]),
+        ],
+    );
+
+    assert!(world.get_entity(entity).is_err());
+    assert_eq!(world.entities().count_spawned(), baseline);
+    // still bound: only a despawn frees the slot
+    assert_eq!(table.state(handle), Some(SlotState::Bound(entity)));
+}
+
+#[test]
+fn spawn_insert_remove_despawn_in_one_buffer() {
+    let (mut world, mut table, mut memory) = setup();
+    let first = take_top(&mut memory);
+    let second = take_top(&mut memory);
+
+    sync_and_apply(
+        &mut world,
+        &mut memory,
+        &mut table,
+        &[
+            spawn_record(first, &[]),
+            insert_record(first, &transform_component()),
+            spawn_record(second, &transform_component()),
+            remove_record(second, &[TRANSFORM_COMPONENT_ID]),
+            insert_record(second, &transform_component_at([4.0, 5.0, 6.0])),
+            despawn_record(second),
+            // freed by the despawn above
+            insert_record(second, &transform_component()),
+        ],
+    );
+
+    let Some(entity) = table.resolve(first, &world) else {
+        panic!("spawned handle {first:?} did not resolve");
+    };
+    assert_eq!(translation(&world, entity), Some([1.0, 2.0, 3.0]));
+    assert_eq!(table.state(second), None);
 }

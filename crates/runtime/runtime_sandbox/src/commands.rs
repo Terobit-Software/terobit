@@ -5,7 +5,7 @@ use bevy::ecs::{system::Commands, world::World};
 use crate::{HostState, handles::HandleTable};
 use snafu::{OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{
-    commands::{DESPAWN, HEADER_LEN, MAX_COMMAND_BUFFER_SIZE, Opcode, SPAWN},
+    commands::{DESPAWN, HEADER_LEN, INSERT, MAX_COMMAND_BUFFER_SIZE, Opcode, REMOVE, SPAWN},
     endpoints,
 };
 
@@ -118,6 +118,8 @@ pub fn read_and_apply_commands(
 }
 
 pub(crate) mod despawn;
+pub(crate) mod insert;
+pub(crate) mod remove;
 pub(crate) mod spawn;
 pub(crate) mod util;
 
@@ -160,6 +162,22 @@ pub fn apply_commands(
                 if let Err(e) = despawn::command(commands, handles, command) {
                     tracing::warn!(
                         "Rejected guest despawn, nothing was despawned: {}",
+                        snafu::Report::from_error(&e)
+                    );
+                }
+            }
+            INSERT => {
+                if let Err(e) = insert::command(commands, handles, command) {
+                    tracing::warn!(
+                        "Rejected guest insert, nothing was inserted: {}",
+                        snafu::Report::from_error(&e)
+                    );
+                }
+            }
+            REMOVE => {
+                if let Err(e) = remove::command(commands, handles, command) {
+                    tracing::warn!(
+                        "Rejected guest remove, nothing was removed: {}",
                         snafu::Report::from_error(&e)
                     );
                 }

@@ -1,5 +1,6 @@
-//! Decodes the component list a guest attaches to a command payload
-//! (see `terobit_v1::ecs::commands::Spawn`).
+//! Decodes the component list a guest attaches to a `SPAWN` or `INSERT`
+//! payload, and the id list of a `REMOVE` payload (see
+//! `terobit_v1_abi::commands`).
 //!
 //! The list is a flat run of records, each laid out as:
 //!
@@ -34,6 +35,9 @@ pub enum DecodeComponentsError {
 
     #[snafu(display("component {id} has non-finite or degenerate transform values"))]
     InvalidTransform { id: u32 },
+
+    #[snafu(display("component id list is {len} bytes, not a whole number of 4 byte ids"))]
+    MalformedIds { len: usize },
 }
 
 /// Decodes every component in `payload` and inserts it onto `entity`.
@@ -85,7 +89,7 @@ fn insert_component(
             let rotation = Vec4::from_array(t.rotation)
                 .try_normalize()
                 .context(InvalidTransformSnafu { id })?;
-            entity.insert(Transform {
+            entity.try_insert(Transform {
                 translation,
                 rotation: Quat::from_vec4(rotation),
                 scale,
@@ -99,6 +103,37 @@ fn insert_component(
     }
 
     Ok(())
+}
+
+/// Decodes a `REMOVE` payload's list of `u32` (LE) component ids.
+pub fn decode_ids(payload: &[u8]) -> Result<Vec<u32>, DecodeComponentsError> {
+    ensure!(
+        payload.len() % 4 == 0,
+        MalformedIdsSnafu { len: payload.len() }
+    );
+    Ok(payload
+        .chunks_exact(4)
+        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect())
+}
+
+/// Removes each of `ids` from `entity`. Unknown ids are skipped with a
+/// warning.
+pub fn remove_components(entity: &mut EntityCommands, ids: &[u32]) {
+    for id in ids {
+        remove_component(entity, *id);
+    }
+}
+
+/// Removes one component by id. Add new components here, next to
+/// [`insert_component`].
+fn remove_component(entity: &mut EntityCommands, id: u32) {
+    match id {
+        TRANSFORM_COMPONENT_ID => {
+            entity.try_remove::<Transform>();
+        }
+        id => tracing::warn!("unknown guest component id {} to remove, skipping", id),
+    }
 }
 
 /// Reads an ABI component out of `data`, which must be exactly its size.
