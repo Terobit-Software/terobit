@@ -45,3 +45,17 @@ pub const MAX_SCRIPT_HANDLES: u32 = 65_536;
 /// shared asset for. past this, each new one gets its own asset that is freed
 /// with its entities, so a script can't grow the cache without bound
 pub const MAX_CACHED_SCRIPT_RENDER_ASSETS: usize = 1_024;
+
+/// max rows one mirrored query may hold. a script can't own more entities
+/// than it has handles, so this matches [`MAX_SCRIPT_HANDLES`]
+pub const MAX_MIRROR_ROWS: u32 = MAX_SCRIPT_HANDLES;
+
+/// max bytes of handle, component and dirty bit columns all of one script's
+/// mirrors may need at once. 64 MiB fits a few full size mirrors of every
+/// component while keeping a script well inside [`WASM_MEMORY_LIMIT`]
+pub const MAX_SCRIPT_MIRROR_BYTES: u64 = 64 * MIB;
+
+/// max entities one script's structure journal holds between two syncs. past
+/// this the journal is dropped and every mirror of the script is resynced in
+/// full, so a burst of spawns can't grow it without bound
+pub const MAX_MIRROR_JOURNAL: usize = 16_384;

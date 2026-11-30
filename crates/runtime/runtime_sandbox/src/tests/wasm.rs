@@ -11,7 +11,7 @@ use super::*;
 use crate::{
     commands::read_and_apply_commands,
     handles::init_pool,
-    host::{flush, query, state::with_world},
+    host::{flush, mirror, query, state::with_world},
     owned::{ScriptDespawnLog, on_script_owned_removed},
     update::deliver_notices,
 };
@@ -106,6 +106,9 @@ impl Guest {
         if let Err(e) = query::link(&mut linker) {
             panic!("link query calls: {e:?}");
         }
+        if let Err(e) = mirror::link(&mut linker) {
+            panic!("link mirror calls: {e:?}");
+        }
         let module = match wasmtime::Module::new(&engine, wat) {
             Ok(m) => m,
             Err(e) => panic!("compile test guest: {e:?}"),
@@ -141,6 +144,17 @@ impl Guest {
         }) {
             panic!("`{name}` trapped: {e:?}");
         }
+    }
+
+    /// A whole stage the way `call_entrypoint` runs it: sync mirrors, call
+    /// `name`, write mirrors back, apply commands.
+    fn stage(&mut self, name: &str) {
+        if let Err(e) = mirror::sync_instance(&self.instance, &mut self.store, &mut self.world) {
+            panic!("mirror sync trapped: {e}");
+        }
+        self.call(name);
+        mirror::writeback_instance(&self.instance, &mut self.store, &mut self.world);
+        self.end_of_stage();
     }
 
     fn end_of_stage(&mut self) {
@@ -474,4 +488,125 @@ fn guest_queries_and_moves_its_cubes() {
     g.call("get_after_flush");
     assert_eq!(g.read_i32(6116), DIRECT_STALE_VIEW);
     assert_eq!(g.store.data().queries().len(), 1);
+}
+
+/// Header of the WAT mirror guest's one mirror (`Write<Transform>`).
+const MIRROR_HEADER: usize = 16384;
+
+/// [`mover`] plus a mirror: `main` registers and mirrors `Write<Transform>`,
+/// `lift` adds 1 to every row's y and marks it dirty. The reserve export
+/// hands out fixed regions for up to 64 rows, or traps when `$trap` is set.
+fn mirror_mover() -> String {
+    let base = mover();
+    let extra = format!(
+        r#"
+  (global $trap (mut i32) (i32.const 0))
+  (func (export "set_trap") (global.set $trap (i32.const 1)))
+
+  ;; capacity, handles 20000, data 24000, dirty 23000; 64 rows at most
+  (func (export "_terobit_v1_mirror_reserve") (param $q i32) (param $rows i32) (result i32)
+    (if (global.get $trap) (then unreachable))
+    (if (i32.gt_u (local.get $rows) (i32.const 64)) (then (return (i32.const -1))))
+    (i32.store (i32.const {h}) (local.get $rows))
+    (i32.store offset=4 (i32.const {h}) (i32.const 20000))
+    (i32.store offset=52 (i32.const {h}) (i32.const 24000))
+    (i32.store offset=56 (i32.const {h}) (i32.const 23000))
+    (i32.const 0))
+
+  ;; 6200: mirror_register's code
+  (func (export "register_mirror")
+    (i32.store offset=8 (i32.const {h}) (i32.const 1))
+    (i32.store (i32.const 6200) (call $mirror_register (call $query) (i32.const {h}))))
+
+  (func (export "lift")
+    (local $i i32) (local $at i32)
+    (block $done
+      (loop $next
+        (br_if $done (i32.ge_u (local.get $i) (i32.load offset=16 (i32.const {h}))))
+        (local.set $at (i32.add (i32.const 24004) (i32.mul (local.get $i) (i32.const 40))))
+        (f32.store (local.get $at) (f32.add (f32.load (local.get $at)) (f32.const 1)))
+        (i64.store (i32.const 23000)
+          (i64.or (i64.load (i32.const 23000))
+            (i64.shl (i64.const 1) (i64.extend_i32_u (local.get $i)))))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $next))))
+"#,
+        h = MIRROR_HEADER
+    );
+    // imports go first, the rest before the module's closing paren
+    let import =
+        r#"(import "terobit_v1" "set" (func $set (param i32 i32 i32 i32 i32) (result i32)))"#;
+    let base = base.replace(
+        import,
+        &format!(
+            r#"{import}
+  (import "terobit_v1" "mirror_register" (func $mirror_register (param i32 i32) (result i32)))"#
+        ),
+    );
+    match base.rfind(')') {
+        Some(end) => format!("{}{}\n)\n", &base[..end], extra),
+        None => panic!("mover has no closing paren"),
+    }
+}
+
+#[test]
+fn guest_mirrors_and_moves_its_cubes() {
+    use terobit_v1_abi::ecs::mirror::MirrorHeader;
+
+    let mut g = Guest::from_wat(&mirror_mover());
+    g.call("_terobit_v1_main");
+    g.end_of_stage();
+    g.call("register_mirror");
+    assert_eq!(g.read_i32(6200), 0, "mirror_register");
+    let host = g.world.spawn(Transform::default()).id();
+
+    let cubes: Vec<Entity> = (0..3)
+        .filter_map(|n| g.handles().resolve(popped(n), &g.world))
+        .collect();
+    assert_eq!(cubes.len(), 3);
+    let heights = |g: &Guest| -> Vec<f32> {
+        cubes
+            .iter()
+            .filter_map(|e| translation(&g.world, *e).map(|t| t[1]))
+            .collect()
+    };
+    let header = |g: &mut Guest| -> MirrorHeader {
+        bytemuck::pod_read_unaligned(&g.memory()[MIRROR_HEADER..MIRROR_HEADER + 52])
+    };
+    // registering synced right away
+    assert_eq!(header(&mut g).len, 3);
+
+    for lifted in [1.0, 2.0, 3.0] {
+        g.stage("lift");
+        assert_eq!(heights(&g), vec![lifted; 3]);
+        let h = header(&mut g);
+        assert_eq!((h.writeback_code, h.written, h.rejected), (0, 3, 0));
+    }
+    assert_eq!(translation(&g.world, host), Some([0.0; 3]));
+
+    // a host write reaches the mirror at the next sync
+    if let Some(mut t) = g.world.get_mut::<Transform>(cubes[0]) {
+        t.translation.y = 10.0;
+    }
+    g.stage("lift");
+    let mut got = heights(&g);
+    got.sort_by(f32::total_cmp);
+    assert_eq!(got, vec![4.0, 4.0, 11.0]);
+}
+
+#[test]
+fn a_trapping_reserve_is_an_error() {
+    let mut g = Guest::from_wat(&mirror_mover());
+    g.call("set_trap");
+    g.call("_terobit_v1_main");
+    g.end_of_stage();
+    let func = match g
+        .instance
+        .get_typed_func::<(), ()>(&mut g.store, "register_mirror")
+    {
+        Ok(f) => f,
+        Err(e) => panic!("no register_mirror: {e:?}"),
+    };
+    let result = with_world(&mut g.store, &mut g.world, |store| func.call(store, ()));
+    assert!(result.is_err(), "the trap in reserve propagates");
 }

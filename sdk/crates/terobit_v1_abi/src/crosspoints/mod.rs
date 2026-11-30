@@ -12,5 +12,6 @@ pub const HOST_MODULE: &str = "terobit_v1";
 
 pub mod commands;
 pub mod log;
+pub mod mirror;
 pub mod query;
 pub mod window;

@@ -14,6 +14,7 @@ use crate::ecs::{
 /// Only valid inside this script. Once the entity is gone the handle goes
 /// stale and never refers to a different entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct Entity(Handle);
 
 impl Entity {

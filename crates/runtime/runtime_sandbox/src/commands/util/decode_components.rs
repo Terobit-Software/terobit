@@ -258,68 +258,80 @@ impl ComponentKind {
     /// entity doesn't have it. Never marks the component changed.
     pub fn encode(self, entity: EntityRef, out: &mut Vec<u8>) -> bool {
         match self {
-            ComponentKind::Transform => {
-                let Some(t) = entity.get::<Transform>() else {
-                    return false;
-                };
-                push(
-                    out,
-                    transform::Transform {
-                        translation: t.translation.to_array(),
-                        rotation: t.rotation.to_array(),
-                        scale: t.scale.to_array(),
-                    },
-                );
-            }
-            ComponentKind::Mesh => {
-                let Some(ScriptMesh(shape)) = entity.get::<ScriptMesh>() else {
-                    return false;
-                };
-                let (shape, size) = match *shape {
-                    MeshShape::Cuboid(size) => (MESH_SHAPE_CUBOID, size.to_array()),
-                    MeshShape::Sphere { radius } => (MESH_SHAPE_SPHERE, [radius, 0.0, 0.0]),
-                    MeshShape::Plane { width, depth } => (MESH_SHAPE_PLANE, [width, 0.0, depth]),
-                };
-                push(out, mesh::Mesh { shape, size });
-            }
-            ComponentKind::Color => {
-                let Some(ScriptColor(rgba)) = entity.get::<ScriptColor>() else {
-                    return false;
-                };
-                push(out, color::Color { rgba: *rgba });
-            }
+            ComponentKind::Transform => match entity.get::<Transform>() {
+                Some(t) => push(out, encode_transform(t)),
+                None => return false,
+            },
+            ComponentKind::Mesh => match entity.get::<ScriptMesh>() {
+                Some(m) => push(out, encode_mesh(m)),
+                None => return false,
+            },
+            ComponentKind::Color => match entity.get::<ScriptColor>() {
+                Some(c) => push(out, encode_color(c)),
+                None => return false,
+            },
             ComponentKind::Camera => {
-                if !entity.contains::<Camera3d>() {
-                    return false;
+                let camera = entity
+                    .contains::<Camera3d>()
+                    .then(|| entity.get::<Projection>().and_then(encode_camera))
+                    .flatten();
+                match camera {
+                    Some(c) => push(out, c),
+                    None => return false,
                 }
-                let Some(Projection::Perspective(p)) = entity.get::<Projection>() else {
-                    return false;
-                };
-                push(
-                    out,
-                    camera::Camera {
-                        fov_y: p.fov,
-                        near: p.near,
-                        far: p.far,
-                    },
-                );
             }
-            ComponentKind::DirectionalLight => {
-                let Some(l) = entity.get::<DirectionalLight>() else {
-                    return false;
-                };
-                let c = l.color.to_srgba();
-                push(
-                    out,
-                    light::DirectionalLight {
-                        color: [c.red, c.green, c.blue],
-                        illuminance: l.illuminance,
-                        shadows: u32::from(l.shadow_maps_enabled),
-                    },
-                );
-            }
+            ComponentKind::DirectionalLight => match entity.get::<DirectionalLight>() {
+                Some(l) => push(out, encode_light(l)),
+                None => return false,
+            },
         }
         true
+    }
+}
+
+/// A `Transform` in the ABI layout.
+pub fn encode_transform(t: &Transform) -> transform::Transform {
+    transform::Transform {
+        translation: t.translation.to_array(),
+        rotation: t.rotation.to_array(),
+        scale: t.scale.to_array(),
+    }
+}
+
+/// A mesh in the ABI layout; sizes the shape doesn't use are 0.
+pub fn encode_mesh(m: &ScriptMesh) -> mesh::Mesh {
+    let (shape, size) = match m.0 {
+        MeshShape::Cuboid(size) => (MESH_SHAPE_CUBOID, size.to_array()),
+        MeshShape::Sphere { radius } => (MESH_SHAPE_SPHERE, [radius, 0.0, 0.0]),
+        MeshShape::Plane { width, depth } => (MESH_SHAPE_PLANE, [width, 0.0, depth]),
+    };
+    mesh::Mesh { shape, size }
+}
+
+/// A color in the ABI layout.
+pub fn encode_color(c: &ScriptColor) -> color::Color {
+    color::Color { rgba: c.0 }
+}
+
+/// A camera in the ABI layout, if its projection is a perspective one.
+pub fn encode_camera(p: &Projection) -> Option<camera::Camera> {
+    match p {
+        Projection::Perspective(p) => Some(camera::Camera {
+            fov_y: p.fov,
+            near: p.near,
+            far: p.far,
+        }),
+        _ => None,
+    }
+}
+
+/// A directional light in the ABI layout.
+pub fn encode_light(l: &DirectionalLight) -> light::DirectionalLight {
+    let c = l.color.to_srgba();
+    light::DirectionalLight {
+        color: [c.red, c.green, c.blue],
+        illuminance: l.illuminance,
+        shadows: u32::from(l.shadow_maps_enabled),
     }
 }
 

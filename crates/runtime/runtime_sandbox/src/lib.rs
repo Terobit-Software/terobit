@@ -6,12 +6,15 @@ use runtime_consts::sandbox::WASM_EPOCH_TICK;
 
 pub struct RuntimeSandboxPlugin;
 
+#[doc(hidden)]
+pub mod bench_support;
 pub mod commands;
 pub mod direct;
 pub mod frame_info;
 pub mod handles;
 mod host;
 mod loader;
+pub mod mirror;
 pub mod owned;
 pub mod render;
 #[cfg(test)]
@@ -50,6 +53,7 @@ impl ScriptInstance {
         let state = self.store.data_mut();
         state.handles = handles::HandleTable::default();
         state.queries = direct::QueryRegistry::default();
+        state.mirrors = mirror::MirrorRegistry::default();
     }
 }
 
@@ -94,6 +98,11 @@ impl Plugin for RuntimeSandboxPlugin {
             Err(e) => tracing::error!("FAILED to link host flush_commands with reason {}", e),
         }
 
+        match host::mirror::link(&mut linker) {
+            Ok(()) => tracing::info!("Linked host MIRROR query calls"),
+            Err(e) => tracing::error!("FAILED to link host MIRROR query calls with reason {}", e),
+        }
+
         match host::query::link(&mut linker) {
             Ok(()) => tracing::info!("Linked host DIRECT query calls"),
             Err(e) => tracing::error!("FAILED to link host DIRECT query calls with reason {}", e),
@@ -108,6 +117,7 @@ impl Plugin for RuntimeSandboxPlugin {
 
         app.init_resource::<owned::ScriptDespawnLog>();
         app.add_observer(owned::on_script_owned_removed);
+        mirror::journal::observe_structure(app.world_mut());
         app.add_observer(observe_load_module_event);
         app.add_observer(observe_pack_read_event);
 

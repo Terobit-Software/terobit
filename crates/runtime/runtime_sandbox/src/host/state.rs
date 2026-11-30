@@ -7,6 +7,7 @@ use wasmtime::{StoreLimits, StoreLimitsBuilder};
 use crate::{
     direct::QueryRegistry,
     handles::HandleTable,
+    mirror::MirrorRegistry,
     owned::{NoticeQueue, ScriptId},
 };
 
@@ -23,6 +24,11 @@ pub struct HostState {
     pub(crate) notices: NoticeQueue,
     /// this script's DIRECT queries and the views bound this stage
     pub(crate) queries: QueryRegistry,
+    /// this script's MIRROR queries
+    pub(crate) mirrors: MirrorRegistry,
+    /// set while the host is inside the guest's mirror reserve export, where
+    /// query and mirror calls are refused
+    pub(crate) in_reserve: bool,
 }
 
 impl HostState {
@@ -36,6 +42,8 @@ impl HostState {
             handles: HandleTable::default(),
             notices: NoticeQueue::default(),
             queries: QueryRegistry::default(),
+            mirrors: MirrorRegistry::default(),
+            in_reserve: false,
         }
     }
 }
@@ -54,6 +62,39 @@ impl HostState {
     /// this script's DIRECT queries
     pub fn queries(&self) -> &QueryRegistry {
         &self.queries
+    }
+
+    /// this script's MIRROR queries
+    pub fn mirrors(&self) -> &MirrorRegistry {
+        &self.mirrors
+    }
+
+    /// every part a mirror sync needs, split, for benches
+    #[doc(hidden)]
+    pub fn parts_mut(
+        &mut self,
+    ) -> (
+        ScriptId,
+        &mut HandleTable,
+        &mut QueryRegistry,
+        &mut MirrorRegistry,
+    ) {
+        (
+            self.id,
+            &mut self.handles,
+            &mut self.queries,
+            &mut self.mirrors,
+        )
+    }
+
+    /// state for benches: a script whose handle and mirror caps are raised
+    /// past what the runtime allows, so large mirrors can be measured
+    #[doc(hidden)]
+    pub fn with_limits(max_handles: u32, max_mirror_rows: u32, max_mirror_bytes: u64) -> Self {
+        let mut state = Self::new();
+        state.handles = HandleTable::with_max_live(max_handles);
+        state.mirrors = MirrorRegistry::with_limits(max_mirror_rows, max_mirror_bytes);
+        state
     }
 
     /// despawn notices not yet written to the guest

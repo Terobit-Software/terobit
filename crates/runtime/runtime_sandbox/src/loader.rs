@@ -162,6 +162,7 @@ fn load_module(world: &mut World, handle: AssetHandle, bytes: Vec<u8>) {
 
         match with_world(&mut script.store, world, |store| prep_instance(&v, store)) {
             Ok(()) => {
+                crate::host::mirror::writeback_instance(&v, &mut script.store, world);
                 if let Err(e) =
                     crate::commands::read_and_apply_commands(&v, &mut script.store, world)
                 {
