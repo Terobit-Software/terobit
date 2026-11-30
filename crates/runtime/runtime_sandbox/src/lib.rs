@@ -8,8 +8,11 @@ pub struct RuntimeSandboxPlugin;
 
 pub mod commands;
 pub mod frame_info;
+pub mod handles;
 mod host;
 mod loader;
+#[cfg(test)]
+mod tests;
 mod update;
 pub use host::state::HostState;
 pub use loader::*;
@@ -41,6 +44,7 @@ impl ScriptInstance {
             );
         }
         self.poisoned = true;
+        self.store.data_mut().handles = handles::HandleTable::default();
     }
 }
 

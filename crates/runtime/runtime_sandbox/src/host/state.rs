@@ -4,10 +4,13 @@ use bevy::ecs::world::World;
 use runtime_consts::sandbox::WASM_MEMORY_LIMIT;
 use wasmtime::{StoreLimits, StoreLimitsBuilder};
 
+use crate::handles::HandleTable;
+
 pub struct HostState {
     pub(crate) world: Option<NonNull<World>>,
     /// caps how far this script's memory can grow, see [`WASM_MEMORY_LIMIT`]
     pub(crate) limits: StoreLimits,
+    pub(crate) handles: HandleTable,
 }
 
 impl HostState {
@@ -17,7 +20,14 @@ impl HostState {
             limits: StoreLimitsBuilder::new()
                 .memory_size(WASM_MEMORY_LIMIT)
                 .build(),
+            handles: HandleTable::default(),
         }
+    }
+}
+
+impl HostState {
+    pub fn handles(&self) -> &HandleTable {
+        &self.handles
     }
 }
 

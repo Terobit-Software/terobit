@@ -74,3 +74,5 @@ pub const COMMANDS_CLEAR_ENDPOINT: &str = "_terobit_v1_commands_clear";
 ///
 /// (nothing) -> (pointer to frame info buffer)
 pub const FRAME_INFO_PTR_ENDPOINT: &str = "_terobit_v1_frame_info_ptr";
+
+pub const HANDLE_POOL_PTR_ENDPOINT: &str = "_terobit_v1_handle_pool_ptr";

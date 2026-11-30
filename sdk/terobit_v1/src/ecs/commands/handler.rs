@@ -1,9 +1,8 @@
-use crate::ecs::components::ComponentId;
 use core::cell::RefCell;
 
 use terobit_v1_abi::commands::HEADER_LEN;
 
-use crate::ecs::{Command, Spawn};
+use crate::ecs::Command;
 
 thread_local! {
     /// The guest's command buffer. The host reads it in place.
@@ -29,11 +28,6 @@ impl Commands {
             let payload_len = (buffer.len() - header - HEADER_LEN) as u32;
             buffer[header + 4..header + HEADER_LEN].copy_from_slice(&payload_len.to_le_bytes());
         });
-    }
-
-    /// Queues a [`Spawn`].
-    pub fn spawn(components: Vec<(ComponentId, Vec<u8>)>) {
-        Self::push(Spawn::new(components));
     }
 
     /// Asks the host to apply everything queued so far, then clears the buffer.

@@ -2,7 +2,7 @@
 
 use bevy::ecs::{system::Commands, world::World};
 
-use crate::HostState;
+use crate::{HostState, handles::HandleTable};
 use snafu::{OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{
     commands::{HEADER_LEN, MAX_COMMAND_BUFFER_SIZE, Opcode, SPAWN},
@@ -92,10 +92,17 @@ pub fn read_and_apply_commands(
     world: &mut World,
 ) -> Result<(), ReadCommandsError> {
     match read_commands(instance, store) {
-        Ok(guest_commands) => {
-            apply_commands(&mut world.commands(), &guest_commands);
-            world.flush();
-        }
+        Ok(guest_commands) => match instance.get_memory(&mut *store, "memory") {
+            Some(memory) => {
+                let (data, state) = memory.data_and_store_mut(&mut *store);
+                sync_and_apply(world, data, &mut state.handles, &guest_commands);
+            }
+            None if guest_commands.is_empty() => {}
+            None => tracing::error!(
+                "guest has {} queued commands but no exported `memory`, dropping them",
+                guest_commands.len()
+            ),
+        },
         Err(ReadCommandsError::MissingExport { name, .. }) => {
             tracing::trace!("guest has no `{}`, skipping its command buffer", name);
         }
@@ -110,17 +117,41 @@ pub fn read_and_apply_commands(
     return Ok(());
 }
 
-mod spawn;
+pub(crate) mod spawn;
 pub(crate) mod util;
 
+pub(crate) fn sync_and_apply(
+    world: &mut World,
+    memory: &mut [u8],
+    handles: &mut HandleTable,
+    guest_commands: &[GuestCommand],
+) {
+    if let Err(e) = handles.sync_pool(memory) {
+        tracing::warn!(
+            "Guest handle pool could not be read before applying commands, spawns naming handles it took since the last refill will be rejected: {}",
+            snafu::Report::from_error(&e)
+        );
+    }
+    apply_commands(&mut world.commands(), handles, guest_commands);
+    world.flush();
+    handles.service_pool(memory);
+}
+
 /// Applies guest command records to the scene.
-pub fn apply_commands(commands: &mut Commands, guest_commands: &[GuestCommand]) {
+pub fn apply_commands(
+    commands: &mut Commands,
+    handles: &mut HandleTable,
+    guest_commands: &[GuestCommand],
+) {
     for command in guest_commands {
         match command.opcode {
             SPAWN => {
-                let entity = spawn::command(commands, command);
-
-                // tracing::info!("guest spawned {:?}", entity);
+                if let Err(e) = spawn::command(commands, handles, command) {
+                    tracing::warn!(
+                        "Rejected guest spawn, no entity was created: {}",
+                        snafu::Report::from_error(&e)
+                    );
+                }
             }
             opcode => tracing::warn!(
                 "unknown guest command opcode {} ({} byte payload), skipping",

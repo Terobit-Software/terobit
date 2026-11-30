@@ -3,7 +3,7 @@ use wasmtime::{Caller, Linker, Result, bail};
 
 use crate::{
     HostState,
-    commands::{apply_commands, read_commands_from_memory},
+    commands::{read_commands_from_memory, sync_and_apply},
 };
 
 /// links `terobit_v1::flush_commands` (see
@@ -24,7 +24,7 @@ fn flush_commands(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> Resu
     };
     let world = unsafe { world.as_mut() };
 
-    apply_commands(&mut world.commands(), &guest_commands);
-    world.flush();
+    let (data, state) = memory.data_and_store_mut(&mut caller);
+    sync_and_apply(world, data, &mut state.handles, &guest_commands);
     Ok(())
 }

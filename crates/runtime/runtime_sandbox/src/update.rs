@@ -2,7 +2,10 @@ use bevy::ecs::world::{Mut, World};
 use runtime_consts::sandbox::WASM_CYCLE_TICKS;
 use terobit_v1_abi::endpoints;
 
-use crate::{RuntimeSandboxResource, commands::read_and_apply_commands, host::state::with_world};
+use crate::{
+    RuntimeSandboxResource, commands::read_and_apply_commands, handles::service_pool,
+    host::state::with_world,
+};
 
 /// calls `name` on every instance that exports it, under a fresh epoch deadline
 /// so every cycle (pre-physics, post-physics, pre-render, post-render) gets a
@@ -19,6 +22,7 @@ fn call_entrypoint(world: &mut World, name: &str) {
             let Ok(func) = instance.get_typed_func::<(), ()>(&mut *store, name) else {
                 continue;
             };
+            service_pool(&instance, store);
             if let Err(e) = with_world(store, world, |store| func.call(store, ())) {
                 tracing::error!("`{}` failed: {:?}", name, e);
                 script.poison(&format!("`{}` trapped", name));

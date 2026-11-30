@@ -35,3 +35,5 @@ pub const MAIN_WASM_TICKS: u64 = budget_ticks(MAIN_WASM_BUDGET);
 
 /// max memory in bytes for one script
 pub const WASM_MEMORY_LIMIT: usize = (512 * MIB) as usize;
+
+pub const MAX_SCRIPT_HANDLES: u32 = 65_536;

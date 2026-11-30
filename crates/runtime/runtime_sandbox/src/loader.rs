@@ -149,6 +149,17 @@ fn load_module(world: &mut World, handle: AssetHandle, bytes: Vec<u8>) {
             poisoned: false,
         };
 
+        if let Err(e) = crate::handles::init_pool(&v, &mut script.store) {
+            tracing::error!(
+                "Failed to set up the handle pool of `{}`: {}",
+                handle,
+                snafu::Report::from_error(&e)
+            );
+            script.poison(&format!("handle pool export of `{}` trapped", handle));
+            instances.push(script);
+            return;
+        }
+
         match with_world(&mut script.store, world, |store| prep_instance(&v, store)) {
             Ok(()) => {
                 if let Err(e) =
