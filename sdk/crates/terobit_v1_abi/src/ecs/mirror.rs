@@ -14,14 +14,14 @@
 //!    usable in the same stage.
 //! 2. before every stage, and after every `flush_commands`, the HOST syncs it:
 //!    rows that started matching are appended, rows that stopped matching are
-//!    swap-removed, then every row whose components changed since the last
-//!    sync is copied in. Rows are NOT stable across syncs; the handle column is
-//!    the identity.
+//!    swap-removed, then every row whose components changed since the last sync
+//!    is copied in. Rows are NOT stable across syncs; the handle column is the
+//!    identity.
 //! 3. the GUEST edits Write columns in place and sets the row's dirty bit.
-//! 4. after every stage (and at the start of every `flush_commands`, before
-//!    its commands are applied) the HOST writes back: each dirty row of each
-//!    Write column is checked exactly as DIRECT `set` checks it, applied, and
-//!    its bit cleared. A bad row is skipped and counted.
+//! 4. after every stage (and at the start of every `flush_commands`, before its
+//!    commands are applied) the HOST writes back: each dirty row of each Write
+//!    column is checked exactly as DIRECT `set` checks it, applied, and its bit
+//!    cleared. A bad row is skipped and counted.
 //!
 //! When the HOST needs more rows than `capacity`, it calls the GUEST's
 //! [`MIRROR_RESERVE_ENDPOINT`](crate::endpoints::MIRROR_RESERVE_ENDPOINT),

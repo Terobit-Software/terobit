@@ -8,8 +8,8 @@
 //!   DIRECT binds and reads every row with `get_range`
 //! - all: the host changed every row and the script writes every row; MIRROR
 //!   syncs and writes back, DIRECT binds, reads and writes every row
-//! - 1%: the same for every 100th row; DIRECT binds and does `get` and `set`
-//!   on those rows only
+//! - 1%: the same for every 100th row; DIRECT binds and does `get` and `set` on
+//!   those rows only
 //!
 //! `cargo bench -p runtime_sandbox --bench mirror`
 

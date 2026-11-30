@@ -6,11 +6,11 @@
 //! ever written, never trusted.
 //!
 //! - [`sync_mirrors`] runs before every stage and after every flush. It
-//!   re-checks the entities in the script's structure [`journal`], appends
-//!   new matches and swap-removes old ones, then copies the components that
-//!   changed since the last sync. Change ticks come from Bevy: each column is
-//!   one pass over the dense tick column of the matching archetypes, and only
-//!   changed rows are looked up and copied
+//!   re-checks the entities in the script's structure [`journal`], appends new
+//!   matches and swap-removes old ones, then copies the components that changed
+//!   since the last sync. Change ticks come from Bevy: each column is one pass
+//!   over the dense tick column of the matching archetypes, and only changed
+//!   rows are looked up and copied
 //! - [`writeback_mirrors`] runs after every stage and at the start of every
 //!   flush. It walks each Write column's dirty bitset a 64 row word at a time,
 //!   checks each dirty row exactly as DIRECT `set` does and writes it through
