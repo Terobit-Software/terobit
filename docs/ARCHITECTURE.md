@@ -360,6 +360,10 @@ rejects the whole buffer it's in.
 | 4  | `Camera`           | `Camera3d` with a perspective `Projection`                       |
 | 5  | `DirectionalLight` | `DirectionalLight`                                               |
 
+Bevy requires a `Transform` on cameras and lights, so adding a `Camera` or
+`DirectionalLight` to an entity without one also gives it an identity `Transform`. The
+entity then matches queries on `Transform`, and removing the camera or light leaves it.
+
 Decoding a mesh or color only inserts `ScriptMesh` or `ScriptColor`, so it works without
 the render plugins. `render::apply_script_render` runs in `PostUpdate` and gives them their
 `Mesh3d` and material. Equal shapes and equal colors share one asset, up to

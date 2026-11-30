@@ -157,6 +157,12 @@ impl HandleTable {
             .map(|slot| slot.state)
     }
 
+    /// Every slot's generation and state, by slot index, for the fuzzer.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn slots(&self) -> Vec<(u32, SlotState)> {
+        self.slots.iter().map(|s| (s.generation, s.state)).collect()
+    }
+
     /// Every bound slot and its entity, in ascending slot order.
     pub fn bound_slots(&self) -> impl Iterator<Item = (Handle, Entity)> + '_ {
         self.slots

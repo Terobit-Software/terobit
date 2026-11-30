@@ -10,6 +10,9 @@ pub struct RuntimeSandboxPlugin;
 pub mod bench_support;
 pub mod commands;
 pub mod direct;
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod fuzz;
 pub mod frame_info;
 pub mod handles;
 mod host;

@@ -13,9 +13,15 @@ tracing.workspace = true
 runtime_assets.workspace = true
 snafu.workspace = true
 bytemuck.workspace = true
+arbitrary = { workspace = true, optional = true }
+
+[features]
+# the differential fuzz harness in `fuzz`, for the cargo-fuzz targets in /fuzz
+fuzzing = ["dep:arbitrary"]
 
 [dev-dependencies]
 criterion.workspace = true
+arbitrary.workspace = true
 
 [[bench]]
 name = "mirror"

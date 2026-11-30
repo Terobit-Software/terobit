@@ -1,0 +1,26 @@
+[package]
+name = "terobit_fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+# not a workspace member: cargo-fuzz builds it on nightly with sanitizers
+[workspace]
+members = ["."]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.10"
+runtime_sandbox = { path = "../crates/runtime/runtime_sandbox", features = ["fuzzing"] }
+
+[[bin]]
+name = "sandbox_paths"
+path = "fuzz_targets/sandbox_paths.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
