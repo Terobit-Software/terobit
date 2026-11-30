@@ -1,0 +1,194 @@
+//! Command buffer, despawn notice and render tests. Each test drives one
+//! script's [`HostState`] against a bare [`World`] through [`Harness`].
+
+use bevy::{
+    ecs::{entity::Entity, world::World},
+    transform::components::Transform,
+};
+use terobit_v1_abi::{
+    commands::{CommandStatus, DESPAWN, INSERT, REMOVE, SPAWN},
+    ecs::components::transform::{self, TRANSFORM_COMPONENT_ID},
+    handles::{HANDLE_POOL_CAPACITY, HANDLE_POOL_LEN, Handle},
+};
+
+use crate::{
+    HostState,
+    commands::{GuestCommand, ParsedBuffer, apply_buffer, sync_and_apply},
+    handles::{HandleTable, SlotState},
+    owned::{ScriptDespawnLog, on_script_owned_removed},
+};
+
+mod atomic;
+mod commands;
+mod direct;
+mod notices;
+mod render;
+mod wasm;
+
+const POOL_PTR: u32 = 0;
+
+/// One script's host state, its guest memory (just the handle pool) and a
+/// world with the despawn observer, like the plugin sets up.
+struct Harness {
+    world: World,
+    state: HostState,
+    memory: Vec<u8>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let mut world = World::new();
+        world.init_resource::<ScriptDespawnLog>();
+        world.add_observer(on_script_owned_removed);
+        let mut state = HostState::new();
+        state.handles.set_pool_ptr(Some(POOL_PTR));
+        let mut memory = vec![0; HANDLE_POOL_LEN];
+        state.handles.service_pool(&mut memory);
+        Self {
+            world,
+            state,
+            memory,
+        }
+    }
+
+    fn table(&self) -> &HandleTable {
+        &self.state.handles
+    }
+
+    fn pool_count(&self) -> u32 {
+        u32::from_le_bytes([
+            self.memory[0],
+            self.memory[1],
+            self.memory[2],
+            self.memory[3],
+        ])
+    }
+
+    /// Pops the top handle from the guest's pool, the way the SDK does.
+    fn take(&mut self) -> Handle {
+        let count = self.pool_count() - 1;
+        self.memory[0..4].copy_from_slice(&count.to_le_bytes());
+        self.pool_entry(count as usize)
+    }
+
+    /// A handle still sitting in the pool.
+    fn pool_entry(&self, index: usize) -> Handle {
+        let at = 4 + index * 8;
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&self.memory[at..at + 8]);
+        Handle::from_le_bytes(bytes)
+    }
+
+    fn apply(&mut self, records: &[GuestCommand]) -> CommandStatus {
+        sync_and_apply(&mut self.world, &mut self.memory, &mut self.state, records)
+    }
+
+    fn apply_parsed(&mut self, parsed: &ParsedBuffer) -> CommandStatus {
+        apply_buffer(&mut self.world, &mut self.memory, &mut self.state, parsed)
+    }
+
+    /// Spawns one entity with `components`, asserting it was applied.
+    fn spawn(&mut self, components: &[u8]) -> (Handle, Entity) {
+        let handle = self.take();
+        let status = self.apply(&[spawn_record(handle, components)]);
+        assert_eq!(status, CommandStatus::OK);
+        match self.table().resolve(handle, &self.world) {
+            Some(entity) => (handle, entity),
+            None => panic!("spawned handle {handle:?} did not resolve"),
+        }
+    }
+
+    fn entity_count(&self) -> u32 {
+        self.world.entities().count_spawned()
+    }
+
+    /// Handles queued for notices, oldest first.
+    fn queued_notices(&self) -> Vec<Handle> {
+        self.state.notices.iter().copied().collect()
+    }
+}
+
+fn spawn_record(handle: Handle, components: &[u8]) -> GuestCommand {
+    let mut payload = handle.to_le_bytes().to_vec();
+    payload.extend_from_slice(components);
+    GuestCommand {
+        opcode: SPAWN,
+        payload,
+    }
+}
+
+fn despawn_record(handle: Handle) -> GuestCommand {
+    GuestCommand {
+        opcode: DESPAWN,
+        payload: handle.to_le_bytes().to_vec(),
+    }
+}
+
+fn insert_record(handle: Handle, components: &[u8]) -> GuestCommand {
+    let mut payload = handle.to_le_bytes().to_vec();
+    payload.extend_from_slice(components);
+    GuestCommand {
+        opcode: INSERT,
+        payload,
+    }
+}
+
+fn remove_record(handle: Handle, ids: &[u32]) -> GuestCommand {
+    let mut payload = handle.to_le_bytes().to_vec();
+    for id in ids {
+        payload.extend_from_slice(&id.to_le_bytes());
+    }
+    GuestCommand {
+        opcode: REMOVE,
+        payload,
+    }
+}
+
+fn translation(world: &World, entity: Entity) -> Option<[f32; 3]> {
+    world
+        .get::<Transform>(entity)
+        .map(|t| t.translation.to_array())
+}
+
+fn transform_component() -> Vec<u8> {
+    transform_component_at([1.0, 2.0, 3.0])
+}
+
+fn transform_component_at(translation: [f32; 3]) -> Vec<u8> {
+    let t = transform::Transform {
+        translation,
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0, 1.0, 1.0],
+    };
+    component(TRANSFORM_COMPONENT_ID, t)
+}
+
+fn component<T: bytemuck::Pod>(id: u32, value: T) -> Vec<u8> {
+    let data = bytemuck::bytes_of(&value);
+    let mut out = id.to_le_bytes().to_vec();
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+/// The handle `handle`'s slot moved on to after being freed.
+fn next_generation(handle: Handle) -> Handle {
+    Handle {
+        slot: handle.slot,
+        generation: handle.generation + 1,
+    }
+}
+
+/// Live slots that aren't in the pool or bound: handles that leaked.
+fn assert_no_reserved(h: &Harness, bound: u32) {
+    assert_eq!(
+        h.table().live(),
+        HANDLE_POOL_CAPACITY as u32 + bound,
+        "reserved handles leaked"
+    );
+}
+
+#[allow(dead_code)]
+fn is_bound(h: &Harness, handle: Handle) -> bool {
+    matches!(h.table().state(handle), Some(SlotState::Bound(_)))
+}

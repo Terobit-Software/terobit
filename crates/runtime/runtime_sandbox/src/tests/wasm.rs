@@ -1,0 +1,477 @@
+//! Real wasm guests (hand written WAT): the flush and end of stage paths, the
+//! command status they write, and despawn notice delivery.
+
+use terobit_v1_abi::{
+    commands::{CommandStatus, DESPAWN, STATUS_UNKNOWN_HANDLE, STATUS_UNKNOWN_OPCODE},
+    handles::{HANDLE_POOL_CAPACITY, Handle},
+    notices::{DESPAWN_NOTICE_CAPACITY, DESPAWN_NOTICES_LEN, DespawnNotices},
+};
+
+use super::*;
+use crate::{
+    commands::read_and_apply_commands,
+    handles::init_pool,
+    host::{flush, query, state::with_world},
+    owned::{ScriptDespawnLog, on_script_owned_removed},
+    update::deliver_notices,
+};
+
+const STATUS_PTR: usize = 4096;
+const NOTICES_PTR: usize = 4608;
+const FLUSH_RESULT: usize = 6000;
+
+/// Shared guest layout: pool at 1024, status at 4096, notices at 4608 (or
+/// wherever `$notices` points), commands at 8192. `$pop` takes the top pool
+/// handle like the SDK.
+fn guest(main: &str) -> String {
+    format!(
+        r#"
+(module
+  (import "terobit_v1" "flush_commands" (func $flush (param i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (global $len (mut i32) (i32.const 0))
+  (global $notices (mut i32) (i32.const {NOTICES_PTR}))
+
+  (func (export "_terobit_v1_handle_pool_ptr") (result i32) (i32.const 1024))
+  (func (export "_terobit_v1_command_status_ptr") (result i32) (i32.const {STATUS_PTR}))
+  (func (export "_terobit_v1_despawn_notices_ptr") (result i32) (global.get $notices))
+  (func (export "set_notices_ptr") (param i32) (global.set $notices (local.get 0)))
+  (func (export "_terobit_v1_commands_ptr") (result i32) (i32.const 8192))
+  (func (export "_terobit_v1_commands_len") (result i32) (global.get $len))
+  (func (export "_terobit_v1_commands_clear") (global.set $len (i32.const 0)))
+
+  (func $pop (param $dst i32)
+    (local $count i32)
+    (local.set $count (i32.sub (i32.load (i32.const 1024)) (i32.const 1)))
+    (i32.store (i32.const 1024) (local.get $count))
+    (i64.store (local.get $dst)
+      (i64.load (i32.add (i32.const 1028) (i32.mul (local.get $count) (i32.const 8))))))
+
+  ;; appends a spawn of a fresh pool handle, returns where the handle is
+  (func $spawn (result i32)
+    (local $at i32)
+    (local.set $at (i32.add (i32.const 8192) (global.get $len)))
+    (i32.store (local.get $at) (i32.const 0))
+    (i32.store (i32.add (local.get $at) (i32.const 4)) (i32.const 8))
+    (call $pop (i32.add (local.get $at) (i32.const 8)))
+    (global.set $len (i32.add (global.get $len) (i32.const 16)))
+    (i32.add (local.get $at) (i32.const 8)))
+
+  ;; appends a despawn of the handle at $src
+  (func $despawn (param $src i32)
+    (local $at i32)
+    (local.set $at (i32.add (i32.const 8192) (global.get $len)))
+    (i32.store (local.get $at) (i32.const 1))
+    (i32.store (i32.add (local.get $at) (i32.const 4)) (i32.const 8))
+    (i64.store (i32.add (local.get $at) (i32.const 8)) (i64.load (local.get $src)))
+    (global.set $len (i32.add (global.get $len) (i32.const 16))))
+
+  ;; appends an empty record with an opcode no host knows
+  (func $unknown
+    (local $at i32)
+    (local.set $at (i32.add (i32.const 8192) (global.get $len)))
+    (i32.store (local.get $at) (i32.const 99))
+    (i32.store (i32.add (local.get $at) (i32.const 4)) (i32.const 0))
+    (global.set $len (i32.add (global.get $len) (i32.const 8))))
+
+  (func $flush_now
+    (i32.store (i32.const {FLUSH_RESULT}) (call $flush (i32.const 8192) (global.get $len)))
+    (global.set $len (i32.const 0)))
+
+  (func (export "_terobit_v1_main") {main})
+)
+"#
+    )
+}
+
+struct Guest {
+    store: wasmtime::Store<HostState>,
+    instance: wasmtime::Instance,
+    world: World,
+}
+
+impl Guest {
+    fn new(main: &str) -> Self {
+        Self::from_wat(&guest(main))
+    }
+
+    /// A guest from a whole module, with the flush and DIRECT query calls
+    /// linked.
+    fn from_wat(wat: &str) -> Self {
+        let engine = wasmtime::Engine::default();
+        let mut linker = wasmtime::Linker::new(&engine);
+        if let Err(e) = flush::link(&mut linker) {
+            panic!("link flush_commands: {e:?}");
+        }
+        if let Err(e) = query::link(&mut linker) {
+            panic!("link query calls: {e:?}");
+        }
+        let module = match wasmtime::Module::new(&engine, wat) {
+            Ok(m) => m,
+            Err(e) => panic!("compile test guest: {e:?}"),
+        };
+        let mut store = wasmtime::Store::new(&engine, HostState::new());
+        let instance = match linker.instantiate(&mut store, &module) {
+            Ok(i) => i,
+            Err(e) => panic!("instantiate test guest: {e:?}"),
+        };
+        if let Err(e) = init_pool(&instance, &mut store) {
+            panic!("init pool: {e}");
+        }
+        let mut world = World::new();
+        world.init_resource::<ScriptDespawnLog>();
+        world.add_observer(on_script_owned_removed);
+        Self {
+            store,
+            instance,
+            world,
+        }
+    }
+
+    fn call(&mut self, name: &str) {
+        let func = match self
+            .instance
+            .get_typed_func::<(), ()>(&mut self.store, name)
+        {
+            Ok(f) => f,
+            Err(e) => panic!("no `{name}`: {e:?}"),
+        };
+        if let Err(e) = with_world(&mut self.store, &mut self.world, |store| {
+            func.call(store, ())
+        }) {
+            panic!("`{name}` trapped: {e:?}");
+        }
+    }
+
+    fn end_of_stage(&mut self) {
+        if let Err(e) = read_and_apply_commands(&self.instance, &mut self.store, &mut self.world) {
+            panic!("end of stage apply: {e}");
+        }
+    }
+
+    fn read_i32(&mut self, at: usize) -> i32 {
+        bytemuck::pod_read_unaligned(&self.memory()[at..at + 4])
+    }
+
+    fn memory(&mut self) -> &[u8] {
+        match self.instance.get_memory(&mut self.store, "memory") {
+            Some(memory) => memory.data(&self.store),
+            None => panic!("test guest has no memory"),
+        }
+    }
+
+    fn status(&mut self) -> CommandStatus {
+        bytemuck::pod_read_unaligned(&self.memory()[STATUS_PTR..STATUS_PTR + 12])
+    }
+
+    fn flush_result(&mut self) -> i32 {
+        bytemuck::pod_read_unaligned(&self.memory()[FLUSH_RESULT..FLUSH_RESULT + 4])
+    }
+
+    fn notices(&mut self) -> DespawnNotices {
+        bytemuck::pod_read_unaligned(&self.memory()[NOTICES_PTR..NOTICES_PTR + DESPAWN_NOTICES_LEN])
+    }
+
+    fn handles(&self) -> &HandleTable {
+        self.store.data().handles()
+    }
+}
+
+/// The handle `n` pops from a freshly filled pool hand out, counting from 0.
+fn popped(n: u32) -> Handle {
+    Handle {
+        slot: HANDLE_POOL_CAPACITY as u32 - 1 - n,
+        generation: 0,
+    }
+}
+
+#[test]
+fn guest_spawns_via_flush_and_end_of_stage() {
+    let mut g = Guest::new("(drop (call $spawn)) (call $flush_now) (drop (call $spawn))");
+    let baseline = g.world.entities().count_spawned();
+
+    g.call("_terobit_v1_main");
+    assert_eq!(g.flush_result(), 0);
+    assert_eq!(g.status(), CommandStatus::OK);
+    let flushed = popped(0);
+    // the flush refilled the pool, so the second pop got a fresh slot
+    let end_of_stage = Handle {
+        slot: HANDLE_POOL_CAPACITY as u32,
+        generation: 0,
+    };
+    assert!(g.handles().resolve(flushed, &g.world).is_some());
+    assert_eq!(g.handles().state(end_of_stage), Some(SlotState::Pooled));
+    assert_eq!(g.world.entities().count_spawned() - baseline, 1);
+
+    g.end_of_stage();
+    assert_eq!(g.status(), CommandStatus::OK);
+    assert!(g.handles().resolve(end_of_stage, &g.world).is_some());
+    assert_eq!(g.world.entities().count_spawned() - baseline, 2);
+    assert_eq!(g.handles().live() as usize, HANDLE_POOL_CAPACITY + 2);
+}
+
+#[test]
+fn guest_spawns_and_despawns_in_one_buffer_via_both_paths() {
+    let mut g =
+        Guest::new("(call $despawn (call $spawn)) (call $flush_now) (call $despawn (call $spawn))");
+    let baseline = g.world.entities().count_spawned();
+
+    g.call("_terobit_v1_main");
+    assert_eq!(g.flush_result(), 0);
+    assert_eq!(g.handles().state(popped(0)), None);
+    g.end_of_stage();
+
+    assert_eq!(g.status(), CommandStatus::OK);
+    assert_eq!(g.world.entities().count_spawned(), baseline);
+    assert_eq!(g.handles().live() as usize, HANDLE_POOL_CAPACITY);
+    assert!(g.store.data().notices().is_empty());
+}
+
+#[test]
+fn both_paths_report_the_failing_record_and_reject_the_whole_buffer() {
+    // flush: a good spawn, then an unknown opcode. end of stage: a good spawn,
+    // then a despawn of a forged handle.
+    let mut g = Guest::new(
+        "(drop (call $spawn)) (call $unknown) (call $flush_now)
+         (drop (call $spawn))
+         (i64.store (i32.const 7000) (i64.const 40000))
+         (call $despawn (i32.const 7000))",
+    );
+    let baseline = g.world.entities().count_spawned();
+
+    g.call("_terobit_v1_main");
+    assert_eq!(g.flush_result(), STATUS_UNKNOWN_OPCODE as i32);
+    assert_eq!(
+        g.status(),
+        CommandStatus {
+            code: STATUS_UNKNOWN_OPCODE,
+            record: 1,
+            opcode: 99,
+        }
+    );
+    assert_eq!(g.handles().state(popped(0)), None);
+
+    g.end_of_stage();
+    assert_eq!(
+        g.status(),
+        CommandStatus {
+            code: STATUS_UNKNOWN_HANDLE,
+            record: 1,
+            opcode: DESPAWN,
+        }
+    );
+    assert_eq!(g.world.entities().count_spawned(), baseline);
+    // neither rejected spawn kept its handle
+    assert_eq!(g.handles().live() as usize, HANDLE_POOL_CAPACITY);
+}
+
+#[test]
+fn notices_are_written_before_a_stage_then_cleared() {
+    let mut g = Guest::new("(drop (call $spawn)) (drop (call $spawn))");
+    g.call("_terobit_v1_main");
+    g.end_of_stage();
+    let first = popped(0);
+    let Some(entity) = g.handles().resolve(first, &g.world) else {
+        panic!("spawned handle did not resolve");
+    };
+
+    g.world.despawn(entity);
+    deliver_notices(&g.instance, &mut g.store, &mut g.world);
+
+    let notices = g.notices();
+    assert_eq!((notices.count, notices.overflow), (1, 0));
+    assert_eq!(notices.handles[0], first);
+    assert_eq!(g.handles().state(first), None);
+
+    // the next stage's buffer replaces it
+    deliver_notices(&g.instance, &mut g.store, &mut g.world);
+    assert_eq!(g.notices(), DespawnNotices::EMPTY);
+}
+
+#[test]
+fn notice_overflow_spills_into_the_next_stage() {
+    let mut g = Guest::new("");
+    let total = DESPAWN_NOTICE_CAPACITY as u32 + 5;
+    for slot in 0..total {
+        g.store.data_mut().notices.push(Handle {
+            slot,
+            generation: 3,
+        });
+    }
+
+    deliver_notices(&g.instance, &mut g.store, &mut g.world);
+    let first = g.notices();
+    assert_eq!(first.count as usize, DESPAWN_NOTICE_CAPACITY);
+    assert_eq!(first.overflow, 1);
+
+    deliver_notices(&g.instance, &mut g.store, &mut g.world);
+    let second = g.notices();
+    assert_eq!((second.count, second.overflow), (5, 0));
+    assert_eq!(
+        second.handles[4],
+        Handle {
+            slot: total - 1,
+            generation: 3,
+        }
+    );
+}
+
+#[test]
+fn a_bad_notice_pointer_keeps_notices_queued_and_does_not_panic() {
+    let mut g = Guest::new("");
+    g.store.data_mut().notices.push(Handle {
+        slot: 1,
+        generation: 1,
+    });
+    let set = match g
+        .instance
+        .get_typed_func::<i32, ()>(&mut g.store, "set_notices_ptr")
+    {
+        Ok(f) => f,
+        Err(e) => panic!("no setter: {e:?}"),
+    };
+    for ptr in [-1, -8, 65_536 - 8] {
+        if let Err(e) = set.call(&mut g.store, ptr) {
+            panic!("setter trapped: {e:?}");
+        }
+        deliver_notices(&g.instance, &mut g.store, &mut g.world);
+        assert_eq!(g.store.data().notices().len(), 1);
+    }
+}
+
+/// A guest that spawns three cubes in `main`, then in `move` finds its
+/// entities with a `Write<Transform>` query and lifts each one by 1.
+fn mover() -> String {
+    r#"
+(module
+  (import "terobit_v1" "flush_commands" (func $flush (param i32 i32) (result i32)))
+  (import "terobit_v1" "query_register" (func $register (param i32 i32) (result i32)))
+  (import "terobit_v1" "view_bind" (func $bind (param i32) (result i32)))
+  (import "terobit_v1" "get" (func $get (param i32 i32 i32 i32 i32) (result i32)))
+  (import "terobit_v1" "set" (func $set (param i32 i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (global $len (mut i32) (i32.const 0))
+
+  (func (export "_terobit_v1_handle_pool_ptr") (result i32) (i32.const 1024))
+  (func (export "_terobit_v1_command_status_ptr") (result i32) (i32.const 4096))
+  (func (export "_terobit_v1_commands_ptr") (result i32) (i32.const 8192))
+  (func (export "_terobit_v1_commands_len") (result i32) (global.get $len))
+  (func (export "_terobit_v1_commands_clear") (global.set $len (i32.const 0)))
+
+  (func $pop (param $dst i32)
+    (local $count i32)
+    (local.set $count (i32.sub (i32.load (i32.const 1024)) (i32.const 1)))
+    (i32.store (i32.const 1024) (local.get $count))
+    (i64.store (local.get $dst)
+      (i64.load (i32.add (i32.const 1028) (i32.mul (local.get $count) (i32.const 8))))))
+
+  ;; SPAWN with one Transform at (x, 0, 0)
+  (func $spawn_at (param $x f32)
+    (local $at i32)
+    (local.set $at (i32.add (i32.const 8192) (global.get $len)))
+    (i32.store (local.get $at) (i32.const 0))
+    (i32.store offset=4 (local.get $at) (i32.const 56))
+    (call $pop (i32.add (local.get $at) (i32.const 8)))
+    (i32.store offset=16 (local.get $at) (i32.const 1))
+    (i32.store offset=20 (local.get $at) (i32.const 40))
+    (f32.store offset=24 (local.get $at) (local.get $x))
+    (f32.store offset=28 (local.get $at) (f32.const 0))
+    (f32.store offset=32 (local.get $at) (f32.const 0))
+    (f32.store offset=36 (local.get $at) (f32.const 0))
+    (f32.store offset=40 (local.get $at) (f32.const 0))
+    (f32.store offset=44 (local.get $at) (f32.const 0))
+    (f32.store offset=48 (local.get $at) (f32.const 1))
+    (f32.store offset=52 (local.get $at) (f32.const 1))
+    (f32.store offset=56 (local.get $at) (f32.const 1))
+    (f32.store offset=60 (local.get $at) (f32.const 1))
+    (global.set $len (i32.add (global.get $len) (i32.const 64))))
+
+  ;; Write<Transform>, registered every call: the same id comes back
+  (func $query (result i32)
+    (i32.store (i32.const 12000) (i32.const 2))
+    (i32.store (i32.const 12004) (i32.const 1))
+    (call $register (i32.const 12000) (i32.const 8)))
+
+  (func (export "_terobit_v1_main")
+    (call $spawn_at (f32.const 0))
+    (call $spawn_at (f32.const 2))
+    (call $spawn_at (f32.const 4)))
+
+  ;; 6100: query id, 6104: rows, 6108: every get and set code or'd together
+  (func (export "move")
+    (local $q i32) (local $rows i32) (local $i i32) (local $err i32)
+    (local.set $q (call $query))
+    (local.set $rows (call $bind (local.get $q)))
+    (block $done
+      (loop $next
+        (br_if $done (i32.ge_s (local.get $i) (local.get $rows)))
+        (local.set $err (i32.or (local.get $err)
+          (call $get (local.get $q) (local.get $i) (i32.const 1) (i32.const 12100) (i32.const 40))))
+        (f32.store (i32.const 12104) (f32.add (f32.load (i32.const 12104)) (f32.const 1)))
+        (local.set $err (i32.or (local.get $err)
+          (call $set (local.get $q) (local.get $i) (i32.const 1) (i32.const 12100) (i32.const 40))))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $next)))
+    (i32.store (i32.const 6100) (local.get $q))
+    (i32.store (i32.const 6104) (local.get $rows))
+    (i32.store (i32.const 6108) (local.get $err)))
+
+  ;; 6112: a get on the view bound in an earlier call
+  (func (export "get_from_earlier_stage")
+    (i32.store (i32.const 6112)
+      (call $get (i32.load (i32.const 6100)) (i32.const 0) (i32.const 1) (i32.const 12100) (i32.const 40))))
+
+  ;; 6116: a get bound in this call, but after a flush
+  (func (export "get_after_flush")
+    (local $q i32)
+    (local.set $q (call $query))
+    (drop (call $bind (local.get $q)))
+    (drop (call $flush (i32.const 8192) (i32.const 0)))
+    (i32.store (i32.const 6116)
+      (call $get (local.get $q) (i32.const 0) (i32.const 1) (i32.const 12100) (i32.const 40))))
+)
+"#
+    .to_string()
+}
+
+#[test]
+fn guest_queries_and_moves_its_cubes() {
+    use terobit_v1_abi::ecs::direct::{DIRECT_OK, DIRECT_STALE_VIEW};
+
+    let mut g = Guest::from_wat(&mover());
+    g.call("_terobit_v1_main");
+    g.end_of_stage();
+    assert_eq!(g.status(), CommandStatus::OK);
+    // not the script's, so never a row
+    let host = g.world.spawn(Transform::default()).id();
+
+    let cubes: Vec<Entity> = (0..3)
+        .filter_map(|n| g.handles().resolve(popped(n), &g.world))
+        .collect();
+    assert_eq!(cubes.len(), 3);
+    let heights = |g: &Guest| -> Vec<[f32; 3]> {
+        cubes
+            .iter()
+            .filter_map(|e| translation(&g.world, *e))
+            .collect()
+    };
+
+    for lifted in [1.0, 2.0] {
+        g.call("move");
+        assert_eq!(g.read_i32(6104), 3, "rows");
+        assert_eq!(g.read_i32(6108), DIRECT_OK, "get and set codes");
+        g.end_of_stage();
+        assert_eq!(
+            heights(&g),
+            vec![[0.0, lifted, 0.0], [2.0, lifted, 0.0], [4.0, lifted, 0.0]]
+        );
+    }
+    assert_eq!(g.read_i32(6100), 0, "one query, registered once");
+    assert_eq!(translation(&g.world, host), Some([0.0; 3]));
+
+    g.call("get_from_earlier_stage");
+    assert_eq!(g.read_i32(6112), DIRECT_STALE_VIEW);
+    g.call("get_after_flush");
+    assert_eq!(g.read_i32(6116), DIRECT_STALE_VIEW);
+    assert_eq!(g.store.data().queries().len(), 1);
+}

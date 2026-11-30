@@ -7,7 +7,7 @@ edition = "2024"
 [dependencies]
 runtime_consts.workspace = true
 wasmtime.workspace = true
-bevy = { workspace = true, features = ["bevy_window"] }
+bevy = { workspace = true, features = ["bevy_window", "bevy_asset", "bevy_color", "bevy_mesh", "bevy_camera", "bevy_light", "bevy_pbr"] }
 terobit_v1_abi.workspace = true
 tracing.workspace = true
 runtime_assets.workspace = true

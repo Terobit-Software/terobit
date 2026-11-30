@@ -48,7 +48,7 @@ client uses (`crates/server` and `crates/editor` will follow the same pattern).
 | `runtime_consts`    | dependency free, `no_std` constants: pack format limits and versions, integrity contexts, wasm fuel, and the runtime tools' log names and paths |
 | `runtime_run_flags` | turns `--flag value value --other` into the `RuntimeFlags` resource         |
 | `runtime_logging`   | terminal and daily log file output, plus a panic hook that logs panics       |
-| `runtime_sandbox`   | empty, will host wasm scripts (F6)                                           |
+| `runtime_sandbox`   | runs wasm scripts: loading, update stages, the command buffer and per-script entity handles. See [Scripts](#scripts) (F6) |
 | `client_consts`     | dependency free, `no_std` client constants: run flag names, the client's log names, binary name and output folder |
 | `client_dev`        | the client's `--dev` and `--pack-file` handling, compiled only with its `dev` feature |
 
@@ -114,6 +114,195 @@ What reading a `.tbpk` should do (from the [tbpk docs](formats/tbpk/v1.md#readin
 4. add the pack to `PackRegistry`, then load assets the same way as from a dev directory.
    Each chunk is hash checked before it is decompressed
 
+## Scripts
+
+`runtime_sandbox` runs each script in its own wasmtime store. Scripts are untrusted:
+every byte read back from guest memory is validated, and a bad command buffer is rejected
+whole and reported back, never a panic. The ABI lives in `terobit_v1_abi`, the Rust SDK in
+`terobit_v1`.
+
+1. load: instantiate, fill the handle pool, run `main`, apply its commands
+2. every frame: write `FrameInfo`, then call pre-physics, post-physics, pre-render and
+   post-render. Before each stage the host frees slots of entities that were removed,
+   writes the next batch of despawn notices and tops up the pool. During it the script
+   may read and write its entities' components through DIRECT queries; after it the
+   command buffer is applied and its status written
+3. a script that traps is poisoned and never called again
+
+### Entity handles
+
+A script refers to its own entities with a `Handle { slot: u32, generation: u32 }`. Slots
+index that script's table only, so a script never sees Bevy `Entity` bits or another
+script's entities.
+
+- the host reserves slots into a pool the script exports (`_terobit_v1_handle_pool_ptr`,
+  a `u32` count plus 256 handles) and refills it before `main`, before every stage, and
+  after every command apply, flushes included
+- `EntityBuilder::spawn()` pops a handle and writes it at the front of the `SPAWN` record,
+  so the script gets its handle back immediately with no host call. If the pool is empty
+  it returns an error; `Commands::flush()` refills it
+- the host binds a slot only if the script took it from the pool, it isn't bound yet, and
+  the generation matches. Freeing a slot bumps its generation, so stale handles never
+  resolve; a slot whose generation hits `u32::MAX` is retired instead of wrapping
+- a script holds at most `MAX_SCRIPT_HANDLES` (65,536) live slots
+- a poisoned script's table is dropped, but its entities stay in the world for now
+- every spawned entity gets a `ScriptOwned { script, handle }` marker
+
+- `Entity::despawn()` writes a `DESPAWN` record whose payload is exactly the handle. The
+  host frees the slot (bumping its generation, so the handle goes stale) and despawns the
+  bound entity. If the entity is already gone from the world the slot is still freed
+- `Entity::insert(component)` writes an `INSERT` record: the handle, then component
+  records in `SPAWN`'s format. A component the entity already has is replaced
+- `Entity::remove::<C>()` writes a `REMOVE` record: the handle, then `u32` component ids,
+  for one component or a tuple. Components the entity doesn't have are ignored
+
+Query rows name their entities with the same handles.
+
+### Command buffers
+
+Each buffer is all or nothing, and behaves the same at the end of a stage, after `main`,
+and through `flush_commands`. `commands::apply_buffer` does it in two passes:
+
+1. plan: `commands::plan::Planner` decodes and checks every record in order, without
+   touching the world or the handle table. It tracks each handle it touches in an overlay,
+   so a `SPAWN` then a `DESPAWN` of the same handle checks out, and anything after that
+   `DESPAWN` sees a stale handle. Components are decoded into plain values here
+2. apply: only if every record checked out, the steps run in order on the world
+
+A record fails if its opcode is unknown, its payload is the wrong length, its handle is
+unknown, stale, or in the wrong state, its entity is gone, or any component is malformed,
+out of range or unknown. A buffer whose records don't fit (a header or length that runs
+past the end) or that lies outside guest memory fails as a whole. On failure nothing is
+applied, every handle a `SPAWN` in the buffer named is freed so it neither leaks nor
+comes back from the pool with the same generation, and the failing record is reported.
+The guest's buffer is cleared either way.
+
+### Command status
+
+After every buffer it reads the host writes a 12 byte `CommandStatus` to the address the
+script exports as `_terobit_v1_command_status_ptr`:
+
+| bytes      | field                                                         |
+|------------|---------------------------------------------------------------|
+| `u32` (LE) | `code`, 0 for ok or a rejection reason below                  |
+| `u32` (LE) | `record`, index of the failing record, `u32::MAX` if none     |
+| `u32` (LE) | `opcode`, opcode of the failing record, 0 if none             |
+
+| code | name                 | meaning                                                         |
+|------|----------------------|-----------------------------------------------------------------|
+| 0    | `OK`                 | every record was applied                                        |
+| 1    | `MALFORMED_BUFFER`   | a record doesn't fit, or the buffer is outside guest memory     |
+| 2    | `UNKNOWN_OPCODE`     | the opcode isn't one this host knows                            |
+| 3    | `BAD_PAYLOAD`        | too short for a handle, a `DESPAWN` that isn't 8 bytes, a torn `REMOVE` id list |
+| 4    | `UNKNOWN_HANDLE`     | the slot was never handed out                                   |
+| 5    | `STALE_HANDLE`       | the generation doesn't match: the entity is gone                |
+| 6    | `WRONG_HANDLE_STATE` | a `SPAWN` of a handle not taken from the pool, or another command on an unbound handle |
+| 7    | `ENTITY_GONE`        | the handle was bound but its entity no longer exists            |
+| 8    | `BAD_COMPONENT`      | a component is malformed, the wrong size, or out of range       |
+| 9    | `UNKNOWN_COMPONENT`  | a component id isn't one this host knows                        |
+
+`flush_commands` now returns the code as an `i32` too, so the SDK's `Commands::flush()`
+returns a `Result`. `Commands::last_status()` reads the struct. Changing the import's
+signature means scripts built against the old SDK no longer link and need a rebuild.
+
+### Despawn notices
+
+When something other than a script's own `DESPAWN` removes one of its entities (host code,
+a parent's despawn, a scene unload, or removing the `ScriptOwned` marker), the script is
+told. An observer on removal of `ScriptOwned` logs `(script, handle, entity)` in the
+`ScriptDespawnLog` resource, so nothing scans the world per frame. Before each stage, and
+before and after each buffer is applied, the host drains that script's entries: a handle
+still bound to the logged entity has its slot freed and is queued as a notice. A script's
+own `DESPAWN` frees the slot before despawning, so its entry no longer matches and makes no
+notice. Entries for poisoned scripts are dropped.
+
+Before each stage the host writes the next batch to the address the script exports as
+`_terobit_v1_despawn_notices_ptr`, replacing the last stage's:
+
+| bytes                 | field                                           |
+|-----------------------|-------------------------------------------------|
+| `u32` (LE)            | `count`, at most 64                             |
+| `u32` (LE)            | `overflow`, 1 if more stay queued, else 0       |
+| `[Handle; 64]`        | `handles`, only `..count` are valid             |
+
+520 bytes, kept apart from `FrameInfo`, which stays 24. Notices past 64 wait for the next
+stages. A script without the export gets none, and its queue is dropped. The SDK's
+`despawned()` returns them as `Entity` values, which are already stale.
+
+As a fallback, a command that names a bound handle whose entity is gone frees the slot
+and queues a notice too, instead of leaking it.
+
+### Queries (DIRECT mode)
+
+Commands create, destroy and replace components a buffer at a time. To read components,
+or change many every frame, a script uses a query: host calls that copy one component of
+one entity in or out, in the same byte layout `SPAWN` uses. `direct.rs` holds the host
+side, `terobit_v1_abi::ecs::direct` and `crosspoints::query` the ABI.
+
+1. register: `query_register(terms_ptr, terms_len)` takes a list of 8 byte terms,
+   `{ access: u32, component: u32 }` with access 0 With, 1 Read or 2 Write, and returns a
+   query id. The host rejects unknown access values or component ids, a component named
+   twice, and Read plus Write of one component. The same list returns the same id, and a
+   script may register at most 256 distinct queries
+2. bind: `view_bind(query)` lists the matching rows now and returns how many there are.
+   The view's id is the query id. Binding again replaces the view
+3. access: `row_handle`, `get`, `set`, `get_range` and `set_range`. `get` needs Read or
+   Write of the component, `set` needs Write. A range covers at most 1,024 rows and is all
+   or nothing
+
+Every call returns an `i32`: an id or a row count, `0` for success, or a negative
+`DIRECT_*` code (out of bounds, bad length, stale view, row out of range, not writable,
+bad component, row gone, ...). Nothing is written to guest memory on an error, and no
+argument can make the host panic or trap; only a guest with no exported `memory` traps.
+
+- only entities in the script's own handle table, still carrying its `ScriptOwned`
+  marker, are rows. Host entities and other scripts' entities are invisible. Rows are in
+  slot order, so they're stable within a stage
+- a view lasts one stage. The host clears every view when a stage or `main` returns and
+  whenever a command buffer is applied, flushes included, since the world may have
+  changed. A cleared view returns `STALE_VIEW`. The SDK also tracks binds itself, so an
+  old `Query` value goes stale once the same query is bound again
+- each access checks the row again: if its entity, or the component, is gone since the
+  bind, the call returns `ROW_GONE` and touches nothing
+- `set` decodes with `decode_component`, the same checks as `SPAWN`, then writes through
+  Bevy's `Mut`, so change detection (and `apply_script_render` for meshes and colors)
+  sees it. `get` encodes what the host holds, so a rotation comes back normalized and a
+  mesh's unused sizes come back as 0
+- in the SDK, `Query::<F>::query()` registers `F` on first use (cached per type) and
+  binds it. It has `len()`, `rows()`, `entity(row)`, typed `get::<C>(row)` and
+  `set::<C>(row, &c)`, and `get_range`, `set_range` and `get_all`, which split long runs
+  into 1,024 row calls
+
+MIRROR mode, a guest-side copy of the rows, isn't built yet. `.direct()` picks DIRECT,
+and for now every query is DIRECT whether or not it's called. MIRROR will bind the same
+query ids through its own calls, and inlined builtins will be more component ids, so
+neither changes what's here.
+
+### Components
+
+Each component is a `#[repr(C)]` `Pod` struct in `terobit_v1_abi::ecs::components` with a
+`u32` id. The SDK mirrors it, and the host decodes it in `decode_components.rs`. A
+component with the wrong size, non-finite values or out of range values, or an unknown id,
+rejects the whole buffer it's in.
+
+| id | component          | becomes in Bevy                                                  |
+|----|--------------------|------------------------------------------------------------------|
+| 1  | `Transform`        | `Transform`                                                      |
+| 2  | `Mesh`             | a cuboid, sphere or plane `Mesh3d`                               |
+| 3  | `Color`            | the mesh's `StandardMaterial`, sRGB. A mesh without one is white |
+| 4  | `Camera`           | `Camera3d` with a perspective `Projection`                       |
+| 5  | `DirectionalLight` | `DirectionalLight`                                               |
+
+Decoding a mesh or color only inserts `ScriptMesh` or `ScriptColor`, so it works without
+the render plugins. `render::apply_script_render` runs in `PostUpdate` and gives them their
+`Mesh3d` and material. Equal shapes and equal colors share one asset, up to
+`MAX_CACHED_SCRIPT_RENDER_ASSETS` (1,024) of each; past that, each gets its own asset,
+freed with its entities, so a script can't grow the cache without bound.
+
+There is no default camera or light: a script that wants to see anything spawns its own.
+`tests/examples/source_to_tbpk/hello_cubes1` does, then spins and bobs its cubes each
+frame with a `Query<(Read<Mesh>, Write<Transform>)>`.
+
 ## Why it's built this way
 
 Short versions. The format docs have the full reasoning.
@@ -138,3 +327,6 @@ Short versions. The format docs have the full reasoning.
   ([conventions](formats/common/CONVENTIONS.md#paths-inside-a-pack))
 - **One implementation of the format.** The writer and reader live in the same crate, so
   the format is only implemented once. ([tbpk REF](formats/tbpk/REF.md#building))
+- **Host-owned script handles.** The host picks every slot, so a script can't name a slot
+  it wasn't given, and `spawn()` still returns a handle without calling the host.
+  Generations make stale handles fail instead of hitting a newer entity.

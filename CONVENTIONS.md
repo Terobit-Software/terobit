@@ -17,6 +17,8 @@ There are things that AI can be used for, but it should not replace your own pro
   * Based off the documentation I wrote in X, write the basic struct.
 - Write tests, though YOU must verify functionality.
   * Write tests for X checking Y.
+- Write documentation. All documentation should be clear, short, and concise.
+  * Write rust-docs on the X method in struct Y.
 
 ### Dont:
 - Don't use AI or generative tools to refactor full codebases or crates.
@@ -25,8 +27,6 @@ There are things that AI can be used for, but it should not replace your own pro
   * DONT: Write a crate for X that does Y.
 - Don't design structures, algorithmic usage, or code with AI, with no guidance or independent verification.
   * DONT: Write a struct for parsing X and commit.
-- Don't write documentation. This includes ALL documentation that isn't temporary.
-  * DONT: Write rust-docs for X crate.
 - Don't use AI to ever write or edit sensitive systems. This includes ANYTHING that handles tokens, logins, personal information, or performance critical logic.
   * DONT: Write JWT logic for the X crate.
 

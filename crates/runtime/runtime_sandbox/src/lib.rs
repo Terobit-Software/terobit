@@ -1,22 +1,31 @@
 use bevy::{
     ecs::resource::Resource,
-    prelude::{App, First, IntoScheduleConfigs, Plugin, Update},
+    prelude::{App, First, IntoScheduleConfigs, Plugin, PostUpdate, Update},
 };
-use runtime_consts::sandbox::{WASM_CYCLE_TICKS, WASM_EPOCH_TICK};
+use runtime_consts::sandbox::WASM_EPOCH_TICK;
 
 pub struct RuntimeSandboxPlugin;
 
 pub mod commands;
+pub mod direct;
 pub mod frame_info;
+pub mod handles;
 mod host;
 mod loader;
+pub mod owned;
+pub mod render;
+#[cfg(test)]
+mod tests;
 mod update;
 pub use host::state::HostState;
 pub use loader::*;
 
 /// A loaded script and the per-script state the host tracks for it.
 pub struct ScriptInstance {
+    /// The actual instance
     pub instance: wasmtime::Instance,
+    /// This script's store
+    pub store: wasmtime::Store<HostState>,
     /// `Time::elapsed()` when the script was loaded.
     pub loaded_at: std::time::Duration,
     /// Frame number the next frame info write will carry, starting at 0.
@@ -38,13 +47,15 @@ impl ScriptInstance {
             );
         }
         self.poisoned = true;
+        let state = self.store.data_mut();
+        state.handles = handles::HandleTable::default();
+        state.queries = direct::QueryRegistry::default();
     }
 }
 
 #[derive(Resource)]
 pub struct RuntimeSandboxResource {
     pub engine: wasmtime::Engine,
-    pub store: wasmtime::Store<HostState>,
     pub instances: Vec<ScriptInstance>,
     pub linker: wasmtime::Linker<HostState>,
 }
@@ -61,11 +72,6 @@ impl Plugin for RuntimeSandboxPlugin {
         tracing::info!("Created wasm engine");
 
         spawn_epoch_ticker(&engine);
-
-        let mut store = wasmtime::Store::new(&engine, HostState::default());
-        tracing::info!("Created wasm store");
-
-        store.set_epoch_deadline(WASM_CYCLE_TICKS);
 
         let mut linker = wasmtime::Linker::new(&engine);
         tracing::info!("Created wasm linker");
@@ -88,14 +94,20 @@ impl Plugin for RuntimeSandboxPlugin {
             Err(e) => tracing::error!("FAILED to link host flush_commands with reason {}", e),
         }
 
+        match host::query::link(&mut linker) {
+            Ok(()) => tracing::info!("Linked host DIRECT query calls"),
+            Err(e) => tracing::error!("FAILED to link host DIRECT query calls with reason {}", e),
+        }
+
         app.insert_resource(RuntimeSandboxResource {
             engine,
-            store,
             instances: Vec::new(),
             linker,
         });
         tracing::info!("Inserted resource");
 
+        app.init_resource::<owned::ScriptDespawnLog>();
+        app.add_observer(owned::on_script_owned_removed);
         app.add_observer(observe_load_module_event);
         app.add_observer(observe_pack_read_event);
 
@@ -112,6 +124,10 @@ impl Plugin for RuntimeSandboxPlugin {
         // the previous frame has been rendered by the time `First` runs
         app.add_systems(First, update::post_render_update);
         app.add_systems(Update, host::window::apply_pending_title);
+        app.init_resource::<render::ScriptRenderCache>();
+        // after every stage's commands are applied, so new meshes draw this
+        // frame
+        app.add_systems(PostUpdate, render::apply_script_render);
     }
 }
 

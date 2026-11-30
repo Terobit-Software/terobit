@@ -1,5 +1,13 @@
 use core::time::Duration;
 
+use crate::units::MIB;
+
+/// wasm import modules this build of the host provides. a script may only
+/// import from these, the pack writer and the loader both refuse anything else
+/// (tbman v1, "scripts"). a new api version adds its module here, and old ones
+/// stay as long as games use them
+pub const HOST_MODULES: &[&str] = &["terobit_v1"];
+
 /// how often the engine's epoch is incremented; the granularity of every wasm
 /// time budget
 pub const WASM_EPOCH_TICK: Duration = Duration::from_millis(1);
@@ -24,3 +32,16 @@ pub const WASM_CYCLE_TICKS: u64 = budget_ticks(WASM_CYCLE_BUDGET);
 
 /// epoch ticks for an instance's main entrypoint
 pub const MAIN_WASM_TICKS: u64 = budget_ticks(MAIN_WASM_BUDGET);
+
+/// max memory in bytes for one script
+pub const WASM_MEMORY_LIMIT: usize = (512 * MIB) as usize;
+
+/// max live entity handles one script may hold. a spawn past this is
+/// rejected. 64Ki is far more than one script should need, and caps the
+/// host's table at about 1 MiB per script
+pub const MAX_SCRIPT_HANDLES: u32 = 65_536;
+
+/// max distinct script mesh shapes, and separately colors, the host keeps a
+/// shared asset for. past this, each new one gets its own asset that is freed
+/// with its entities, so a script can't grow the cache without bound
+pub const MAX_CACHED_SCRIPT_RENDER_ASSETS: usize = 1_024;

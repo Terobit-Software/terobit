@@ -1,15 +1,17 @@
-use crate::commands::{GuestCommand, util::decode_components::insert_components};
-use bevy::{ecs::entity::Entity, prelude::Commands};
+//! `SPAWN`: payload is a handle taken from the pool, then component records.
 
-pub fn command(commands: &mut Commands, command: &GuestCommand) -> Entity {
-    let mut entity = commands.spawn_empty();
+use snafu::ResultExt;
 
-    if let Err(e) = insert_components(&mut entity, &command.payload) {
-        tracing::error!(
-            "Failed to decode spawn components: {}",
-            snafu::Report::from_error(&e)
-        );
-    }
+use crate::commands::{
+    plan::{BadComponentsSnafu, Planner, RecordError, Step, split_handle},
+    util::decode_components::decode_components,
+};
 
-    entity.id()
+/// Checks a `SPAWN` record. The handle must be taken from the pool and not
+/// bound; every component must decode.
+pub fn plan(planner: &mut Planner, payload: &[u8]) -> Result<Step, RecordError> {
+    let (handle, components) = split_handle(payload)?;
+    planner.spawn(handle)?;
+    let components = decode_components(components).context(BadComponentsSnafu)?;
+    Ok(Step::Spawn { handle, components })
 }
