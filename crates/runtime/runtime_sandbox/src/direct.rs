@@ -255,6 +255,11 @@ impl QueryRegistry {
         self.views.iter().any(Option::is_some)
     }
 
+    /// The decoded terms of registered query `query`, in registration order.
+    pub fn terms(&self, query: u32) -> Option<&[(Access, ComponentKind)]> {
+        self.queries.get(query as usize).map(|q| q.terms.as_slice())
+    }
+
     fn query(&self, query: i32) -> Result<&Query, DirectError> {
         usize::try_from(query)
             .ok()
@@ -349,7 +354,7 @@ impl QueryRegistry {
 }
 
 /// Whether `entity` still carries the marker for `script`'s `handle`.
-fn owned_by(entity: EntityRef, script: ScriptId, handle: Handle) -> bool {
+pub(crate) fn owned_by(entity: EntityRef, script: ScriptId, handle: Handle) -> bool {
     entity.get::<ScriptOwned>() == Some(&ScriptOwned { script, handle })
 }
 

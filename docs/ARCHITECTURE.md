@@ -121,11 +121,13 @@ every byte read back from guest memory is validated, and a bad command buffer is
 whole and reported back, never a panic. The ABI lives in `terobit_v1_abi`, the Rust SDK in
 `terobit_v1`.
 
-1. load: instantiate, fill the handle pool, run `main`, apply its commands
+1. load: instantiate, fill the handle pool, run `main`, write back its mirrors, apply its
+   commands
 2. every frame: write `FrameInfo`, then call pre-physics, post-physics, pre-render and
    post-render. Before each stage the host frees slots of entities that were removed,
    writes the next batch of despawn notices and tops up the pool. During it the script
-   may read and write its entities' components through DIRECT queries; after it the
+   may read and write its entities' components through DIRECT queries and its MIRROR
+   copies. Mirrors are synced before the stage and written back after it, then the
    command buffer is applied and its status written
 3. a script that traps is poisoned and never called again
 
@@ -273,10 +275,75 @@ argument can make the host panic or trap; only a guest with no exported `memory`
   `set::<C>(row, &c)`, and `get_range`, `set_range` and `get_all`, which split long runs
   into 1,024 row calls
 
-MIRROR mode, a guest-side copy of the rows, isn't built yet. `.direct()` picks DIRECT,
-and for now every query is DIRECT whether or not it's called. MIRROR will bind the same
-query ids through its own calls, and inlined builtins will be more component ids, so
-neither changes what's here.
+`.direct()` picks DIRECT; MIRROR is picked with `Mirror::<F>::open()` (or `.mirror()` on
+a bound `Query`). Inlined builtins will be more component ids, so they don't change
+what's here.
+
+### Queries (MIRROR mode)
+
+A mirror keeps a copy of a query's rows in the script's own memory, so reading and
+writing them costs no host calls. `mirror.rs` holds the host side,
+`terobit_v1_abi::ecs::mirror` and `crosspoints::mirror` the ABI. It is a DIRECT query
+registered with `query_register` first, so the terms, ids, checks and visibility are the
+same, and one query can be used in both modes.
+
+The script lays out a header and calls `mirror_register(query, header_ptr)`, which syncs
+it right away. The header is 52 bytes, then 8 bytes per term:
+
+| offset | field            | by    |   | offset | field            | by   |
+|--------|------------------|-------|---|--------|------------------|------|
+| 0      | `capacity`       | guest |   | 28     | `added`          | host |
+| 4      | `handles_ptr`    | guest |   | 32     | `removed`        | host |
+| 8      | `term_count`     | guest |   | 36     | `writeback_code` | host |
+| 12     | `busy`           | guest |   | 40     | `written`        | host |
+| 16     | `len`            | host  |   | 44     | `rejected`       | host |
+| 20     | `sync_code`      | host  |   | 48     | `first_bad_row`  | host |
+| 24     | `flags`          | host  |   | 52     | per term: `data_ptr`, `dirty_ptr` | guest |
+
+Columns hold `capacity` rows: 8 byte handles, components in the DIRECT layout, and for
+Write terms a dirty bitset of `ceil(capacity / 64)` `u64` words. When it needs more rows,
+the host calls the script's `_terobit_v1_mirror_reserve(query, rows)` export, which
+grows the columns and rewrites the header.
+
+The script can change any byte of its mirror at any time, so the header is read again
+and checked before every sync and every writeback: in bounds, `term_count` matching,
+every column and bitset in bounds at full capacity, nothing overlapping anything else or
+the header. Nothing from an earlier read is reused, and the host only ever trusts its own
+row list, never the guest's handle column. A bad header is reported as `BAD_HEADER` and
+nothing else is touched.
+
+- sync, before every stage and after every flush's commands: first structure. Observers
+  on adding and removing each queryable component and the `ScriptOwned` marker log the
+  script's entities in a per-script journal (`mirror::journal`); a sync re-checks only
+  those, appends new matches and swap-removes rows that stopped matching. Rows are not
+  stable across syncs; the handle column is the identity. Then data: each column is one
+  pass over Bevy's change ticks for script-owned entities with that component, and only
+  rows changed since the last sync are copied. The first sync, a moved or resized header,
+  and a journal that overflowed (16,384 entries) rewrite every row and set `RESYNCED`
+- writeback, after every stage and at the start of every flush, before commands: each
+  Write column's bitset is walked a 64 row word at a time; each dirty row is checked
+  exactly as DIRECT `set` checks it and written through Bevy's `Mut`, then the bits are
+  cleared. Bad rows are skipped and counted (`written`, `rejected`, `first_bad_row`)
+- a writeback stamps its writes with a change tick of its own and the next sync skips
+  values with that tick, so the script's own writes aren't copied back while DIRECT
+  `set`s, host writes and other mirrors' writebacks still are
+- Read and With columns, the handle column and host header fields are the host's:
+  edits to them are ignored and overwritten the next time that row is copied
+- if DIRECT `set` and a writeback write the same component of the same row in one
+  stage, the writeback runs after the stage and wins
+- a mirror holds at most `MAX_MIRROR_ROWS` (65,536) rows, and a script's mirrors at most
+  `MAX_SCRIPT_MIRROR_BYTES` (64 MiB); past either the sync fails with an error code and
+  `len` 0, without calling reserve. A reserve that fails is `RESERVE_FAILED`; one that
+  traps poisons the script
+- while the reserve export runs, query and mirror calls return `UNAVAILABLE` and the
+  world can't be reached
+- in the SDK, `Mirror::<F>::open()` registers and lays out the mirror on first use. It has
+  `len()`, `handles()`, `read::<C>()` and `get::<C>(row)` for any term, and
+  `get_mut::<C>(row)` and `iter_mut::<C>()` for Write terms, which set the dirty bit as
+  they hand a row out, so there is no way to change a row without marking it. A live
+  `Mirror` sets `busy`: a second one of the same query fails, a flush skips it, and the
+  SDK's reserve refuses to move its columns. `status()` and `changes()` read the host's
+  fields
 
 ### Components
 
@@ -301,7 +368,7 @@ freed with its entities, so a script can't grow the cache without bound.
 
 There is no default camera or light: a script that wants to see anything spawns its own.
 `tests/examples/source_to_tbpk/hello_cubes1` does, then spins and bobs its cubes each
-frame with a `Query<(Read<Mesh>, Write<Transform>)>`.
+frame through a `Mirror<(Read<Mesh>, Write<Transform>)>`.
 
 ## Why it's built this way
 

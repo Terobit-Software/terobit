@@ -33,3 +33,20 @@ host_call!(get_range(
     view, component, first_row, count, out_ptr, out_len
 ));
 host_call!(set_range(view, component, first_row, count, in_ptr, in_len));
+
+#[cfg(target_arch = "wasm32")]
+use terobit_v1_abi::crosspoints::mirror as mirror_abi;
+
+pub(super) fn mirror_register(query: i32, header_ptr: i32) -> i32 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::outside_sandbox("mirror_register");
+        0
+    }
+    // SAFETY: the host only touches the mirror's header and columns, which
+    // the SDK owns and keeps alive for the life of the script.
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        mirror_abi::mirror_register(query, header_ptr)
+    }
+}

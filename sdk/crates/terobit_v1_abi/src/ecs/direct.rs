@@ -71,13 +71,14 @@
 //! | -15  | [`DIRECT_RANGE_TOO_LARGE`] | a range asks for more than [`MAX_RANGE_ROWS`] rows           |
 //! | -16  | [`DIRECT_UNAVAILABLE`]     | the world can't be reached right now                         |
 //!
-//! A future HOST may return codes not listed here; treat them as errors.
+//! Codes -17 to -22 are MIRROR codes, see [`crate::ecs::mirror`]. A future
+//! HOST may return codes not listed here; treat them as errors.
 //!
-//! # Later modes
+//! # Modes
 //!
-//! A query id doesn't depend on the mode it is read in. MIRROR mode will bind
-//! the same ids through its own crosspoints, and inlined builtins will be
-//! extra component ids, so nothing here changes for them.
+//! A query id doesn't depend on the mode it is read in. MIRROR mode (see
+//! [`crate::ecs::mirror`]) mirrors the same ids through `mirror_register`,
+//! and inlined builtins will be extra component ids.
 
 /// One term of a query: what access the query needs to one component.
 ///

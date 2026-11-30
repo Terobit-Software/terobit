@@ -1,5 +1,5 @@
 pub use crate::ecs::components::*;
-pub use crate::ecs::{Commands, Query, QueryError, Read, With, Write};
+pub use crate::ecs::{Commands, Mirror, Query, QueryError, Read, With, Write};
 pub use crate::frame_info::FrameInfo;
 pub use crate::log;
 pub use crate::main;

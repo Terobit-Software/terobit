@@ -13,3 +13,10 @@ tracing.workspace = true
 runtime_assets.workspace = true
 snafu.workspace = true
 bytemuck.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "mirror"
+harness = false

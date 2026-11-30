@@ -4,6 +4,7 @@ use wasmtime::{Caller, Linker, Result, bail};
 use crate::{
     HostState,
     commands::{apply_buffer, parse_from_memory, write_status},
+    host::mirror,
 };
 
 /// links `terobit_v1::flush_commands` (see
@@ -28,8 +29,14 @@ fn flush_commands(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> Resu
 
     let status = {
         let (data, state) = memory.data_and_store_mut(&mut caller);
+        // mirror edits so far land first, as at the end of a stage
+        mirror::writeback(world, data, state, true);
         apply_buffer(world, data, state, &parsed)
     };
+    // then mirrors catch up with the commands
+    if let Err(e) = mirror::sync_caller(&mut caller, memory, world) {
+        bail!("{}", snafu::Report::from_error(&e));
+    }
 
     // re-entrant call into the guest; it only returns a pointer
     let status_ptr = caller

@@ -237,6 +237,20 @@ impl HandleTable {
         Ok(slot)
     }
 
+    /// Allocates a slot and binds it to the entity `spawn` creates, skipping
+    /// the guest's pool. Only for benches that need far more entities than
+    /// the pool hands out at once.
+    #[doc(hidden)]
+    pub fn bind_fresh(
+        &mut self,
+        spawn: impl FnOnce(Handle) -> Entity,
+    ) -> Result<Handle, HandleError> {
+        let handle = self.allocate()?;
+        self.slot_mut(handle)?.state = SlotState::Reserved;
+        self.bind_with(handle, || spawn(handle))?;
+        Ok(handle)
+    }
+
     /// Binds a reserved `handle` to the entity `spawn` creates. `spawn` only
     /// runs if the handle is valid.
     pub fn bind_with(

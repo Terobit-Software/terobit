@@ -40,6 +40,10 @@ fn world(caller: &Caller<'_, HostState>) -> Result<NonNull<World>, DirectError> 
 
 fn query_register(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> Result<i32> {
     let memory = memory(&mut caller)?;
+    // the registry is lent out while the mirror reserve export runs
+    if caller.data().in_reserve {
+        return Ok(DirectError::Unavailable.code());
+    }
     let (data, state) = memory.data_and_store_mut(&mut caller);
     Ok(direct::code(
         "query_register",

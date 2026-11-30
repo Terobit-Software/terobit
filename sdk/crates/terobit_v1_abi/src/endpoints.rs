@@ -110,3 +110,20 @@ pub const COMMAND_STATUS_PTR_ENDPOINT: &str = "_terobit_v1_command_status_ptr";
 ///
 /// (nothing) -> (pointer to despawn notices)
 pub const DESPAWN_NOTICES_PTR_ENDPOINT: &str = "_terobit_v1_despawn_notices_ptr";
+
+// mirrors:
+//   when a mirrored query needs more rows than its header's `capacity`, the
+//   host asks the guest to grow its columns, then re-reads the whole header.
+//   See `crate::ecs::mirror`.
+
+/// Grows the columns of mirrored query `query` to hold at least `rows` rows,
+/// then rewrites its header (`capacity` and the pointers). Called by the host
+/// during a sync, never while the guest is running a stage.
+///
+/// `fn(i32, i32)` -> `i32`
+///
+/// (query id, rows needed) -> (0, or a negative value if it couldn't grow)
+///
+/// A guest that never mirrors a query doesn't need it. A trap here poisons
+/// the script like any other.
+pub const MIRROR_RESERVE_ENDPOINT: &str = "_terobit_v1_mirror_reserve";

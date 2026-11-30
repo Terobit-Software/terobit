@@ -17,6 +17,10 @@ use terobit_v1_abi::{
         DIRECT_UNAVAILABLE, DIRECT_UNKNOWN_COMPONENT, DIRECT_UNKNOWN_QUERY, MAX_RANGE_ROWS,
         QueryTerm as AbiTerm,
     },
+    ecs::mirror::{
+        MIRROR_BAD_HEADER, MIRROR_BUSY, MIRROR_NOT_REGISTERED, MIRROR_RESERVE_FAILED,
+        MIRROR_TOO_MANY_BYTES, MIRROR_TOO_MANY_ROWS,
+    },
     handles::{HANDLE_LEN, Handle},
 };
 
@@ -24,6 +28,8 @@ use crate::ecs::components::{Component, ComponentId, Components};
 use crate::ecs::{Entity, Read, With, Write};
 
 mod host;
+mod mirror;
+pub use mirror::*;
 
 /// What a query needs from a set of components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,12 +121,24 @@ pub enum QueryError {
     RowGone,
     RangeTooLarge,
     Unavailable,
+    /// A mirror's header was rejected.
+    BadHeader,
+    /// A mirror would need more rows than the host allows.
+    TooManyRows,
+    /// This script's mirrors would need more memory than the host allows.
+    TooManyBytes,
+    /// A mirror couldn't grow its columns.
+    ReserveFailed,
+    /// The mirror is already borrowed: another [`Mirror`] of the same query
+    /// is alive, or one was alive during a flush.
+    Busy,
+    NotRegistered,
     /// A code this SDK doesn't know, from a newer host.
     Other(i32),
 }
 
 impl QueryError {
-    fn from_code(code: i32) -> Self {
+    pub(crate) fn from_code(code: i32) -> Self {
         match code {
             DIRECT_OUT_OF_BOUNDS => Self::OutOfBounds,
             DIRECT_BAD_LENGTH => Self::BadLength,
@@ -138,6 +156,12 @@ impl QueryError {
             DIRECT_ROW_GONE => Self::RowGone,
             DIRECT_RANGE_TOO_LARGE => Self::RangeTooLarge,
             DIRECT_UNAVAILABLE => Self::Unavailable,
+            MIRROR_BAD_HEADER => Self::BadHeader,
+            MIRROR_TOO_MANY_ROWS => Self::TooManyRows,
+            MIRROR_TOO_MANY_BYTES => Self::TooManyBytes,
+            MIRROR_RESERVE_FAILED => Self::ReserveFailed,
+            MIRROR_BUSY => Self::Busy,
+            MIRROR_NOT_REGISTERED => Self::NotRegistered,
             code => Self::Other(code),
         }
     }
@@ -191,7 +215,7 @@ pub(crate) fn encode_terms(terms: &[Term]) -> Vec<AbiTerm> {
 }
 
 /// `F`'s query id, registering it on first use.
-fn query_id<F: QueryFilter + 'static>() -> Result<i32, QueryError> {
+pub(crate) fn query_id<F: QueryFilter + 'static>() -> Result<i32, QueryError> {
     let key = TypeId::of::<F>();
     if let Some(id) = IDS.with_borrow(|ids| ids.iter().find(|(k, _)| *k == key).map(|e| e.1)) {
         return Ok(id);

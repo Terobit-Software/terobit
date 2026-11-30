@@ -1,5 +1,7 @@
 //! Spawns a camera, a light, a floor and a grid of colored cubes, then every
-//! frame finds the cubes with a DIRECT query and spins and bobs them in place.
+//! frame spins and bobs the cubes in place through a MIRROR query: the host
+//! copies the rows into this script's memory before the stage, the script
+//! edits them there, and the host writes the edited rows back after it.
 
 use std::cell::Cell;
 
@@ -114,24 +116,24 @@ fn spin() {
 }
 
 /// Every entity of this script with a mesh and a transform: the cubes and the
-/// floor. The query is registered on first use and bound fresh each frame.
-type Meshes = Query<(Read<Mesh>, Write<Transform>)>;
+/// floor. Mirrored on first use; after that the host keeps the copy current.
+type Meshes = Mirror<(Read<Mesh>, Write<Transform>)>;
 
 fn move_cubes() -> Result<(), QueryError> {
     let elapsed = FrameInfo::get().elapsed_secs() as f32;
     let cube = Mesh::cube(CUBE_SIZE);
-    let meshes = Meshes::query()?.direct();
-    for row in meshes.rows() {
-        if row.get::<Mesh>()? != cube {
+    let mut meshes = Meshes::open()?;
+    for row in 0..meshes.len() {
+        if *meshes.get::<Mesh>(row)? != cube {
             continue;
         }
-        let mut transform: Transform = row.get()?;
+        // handing the row out mutably marks it for writeback
+        let transform = meshes.get_mut::<Transform>(row)?;
         let [x, _, z] = transform.translation;
         // cubes further along X and Z run a little ahead, so the grid ripples
         let phase = (x + z) * 0.2;
         transform.translation[1] = 0.5 + BOB_HEIGHT * (elapsed * 2.0 + phase).sin();
         transform.rotation = axis_angle([0.0, 1.0, 0.0], elapsed * SPIN_SPEED + phase);
-        row.set(&transform)?;
     }
     Ok(())
 }

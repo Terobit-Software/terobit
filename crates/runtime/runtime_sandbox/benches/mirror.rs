@@ -1,0 +1,309 @@
+//! MIRROR sync and writeback against DIRECT, for one query over
+//! `Write<Transform>` at 1k, 50k and 1M rows.
+//!
+//! Each scenario is timed without its setup (changing the world, marking the
+//! guest's rows dirty):
+//!
+//! - read: nothing changed; MIRROR syncs and writes back with nothing to do,
+//!   DIRECT binds and reads every row with `get_range`
+//! - all: the host changed every row and the script writes every row; MIRROR
+//!   syncs and writes back, DIRECT binds, reads and writes every row
+//! - 1%: the same for every 100th row; DIRECT binds and does `get` and `set`
+//!   on those rows only
+//!
+//! `cargo bench -p runtime_sandbox --bench mirror`
+
+use std::time::{Duration, Instant};
+
+use bevy::{
+    ecs::{entity::Entity, world::World},
+    transform::components::Transform,
+};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use runtime_sandbox::{
+    HostState, bench_support, direct,
+    mirror::{ScriptView, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
+};
+use terobit_v1_abi::ecs::{
+    components::transform::{self, TRANSFORM_COMPONENT_ID},
+    direct::{ACCESS_WRITE, QueryTerm},
+    mirror::dirty_words,
+};
+
+const SIZES: [usize; 3] = [1_000, 50_000, 1_000_000];
+const TRANSFORM_LEN: usize = size_of::<transform::Transform>();
+
+#[derive(Clone, Copy)]
+enum Scenario {
+    Read,
+    All,
+    OnePercent,
+}
+
+impl Scenario {
+    fn name(self) -> &'static str {
+        match self {
+            Scenario::Read => "read",
+            Scenario::All => "all",
+            Scenario::OnePercent => "1%",
+        }
+    }
+
+    /// Whether row or entity `i` takes part.
+    fn picks(self, i: usize) -> bool {
+        match self {
+            Scenario::Read => false,
+            Scenario::All => true,
+            Scenario::OnePercent => i % 100 == 0,
+        }
+    }
+}
+
+struct Setup {
+    world: World,
+    state: HostState,
+    entities: Vec<Entity>,
+    query: u32,
+}
+
+fn setup(n: usize) -> Setup {
+    let mut world = bench_support::world();
+    let mut state = HostState::with_limits(n as u32 + 1_024, n as u32 + 1_024, u64::MAX);
+    let entities = bench_support::spawn_owned(&mut world, &mut state, n, |i| {
+        Transform::from_xyz(i as f32, 0.0, 0.0)
+    });
+    let term = QueryTerm {
+        access: ACCESS_WRITE,
+        component: TRANSFORM_COMPONENT_ID,
+    };
+    let (_, _, queries, _) = state.parts_mut();
+    let query = match queries.register(bytemuck::bytes_of(&term)) {
+        Ok(q) => q,
+        Err(e) => panic!("register: {e}"),
+    };
+    Setup {
+        world,
+        state,
+        entities,
+        query,
+    }
+}
+
+/// Changes the picked entities' transforms, as host systems would.
+fn host_changes(s: &mut Setup, scenario: Scenario, round: f32) {
+    for (i, entity) in s.entities.iter().enumerate() {
+        if scenario.picks(i)
+            && let Some(mut t) = s.world.get_mut::<Transform>(*entity)
+        {
+            t.translation.y = round;
+        }
+    }
+}
+
+fn sync(s: &mut Setup, guest: &mut VecGuest) {
+    let (script, table, queries, mirrors) = s.state.parts_mut();
+    let view = ScriptView {
+        script,
+        table,
+        queries,
+    };
+    if let Err(e) = sync_mirrors(&mut s.world, &view, mirrors, guest, false) {
+        panic!("sync: {e}");
+    }
+}
+
+fn writeback(s: &mut Setup, guest: &mut VecGuest) {
+    let (script, table, queries, mirrors) = s.state.parts_mut();
+    let view = ScriptView {
+        script,
+        table,
+        queries,
+    };
+    writeback_mirrors(&mut s.world, &view, mirrors, &mut guest.memory, false);
+}
+
+/// Marks the picked rows dirty, as the SDK's `iter_mut` would.
+fn guest_writes(guest: &mut VecGuest, query: u32, scenario: Scenario) {
+    let len = guest.header(query).len as usize;
+    let dirty = guest.column(query, 0).dirty_ptr;
+    for word in 0..dirty_words(len) {
+        let mut bits = 0u64;
+        for bit in 0..64 {
+            let row = word * 64 + bit;
+            if row < len && scenario.picks(row) {
+                bits |= 1 << bit;
+            }
+        }
+        guest.write(dirty + word as u32 * 8, &bits.to_le_bytes());
+    }
+}
+
+fn mirror(c: &mut Criterion) {
+    let mut group = c.benchmark_group("mirror");
+    group.sample_size(10);
+    group.measurement_time(Duration::from_secs(4));
+    for n in SIZES {
+        let mut s = setup(n);
+        let mut guest = VecGuest::new(64);
+        let header = {
+            let (_, _, queries, _) = s.state.parts_mut();
+            let terms = queries
+                .terms(s.query)
+                .map(<[_]>::to_vec)
+                .unwrap_or_default();
+            guest.add_mirror(s.query, &terms)
+        };
+        {
+            let (_, _, _, mirrors) = s.state.parts_mut();
+            mirrors.register(s.query, header);
+        }
+        // the first, full sync isn't part of any scenario
+        let first = Instant::now();
+        sync(&mut s, &mut guest);
+        eprintln!("mirror/first full sync/{n}: {:?}", first.elapsed());
+
+        for scenario in [Scenario::Read, Scenario::All, Scenario::OnePercent] {
+            let mut round = 0.0;
+            group.bench_function(
+                BenchmarkId::new(format!("sync/{}", scenario.name()), n),
+                |b| {
+                    b.iter_custom(|iters| {
+                        let mut total = Duration::ZERO;
+                        for _ in 0..iters {
+                            round += 1.0;
+                            host_changes(&mut s, scenario, round);
+                            let start = Instant::now();
+                            sync(&mut s, &mut guest);
+                            total += start.elapsed();
+                        }
+                        total
+                    })
+                },
+            );
+            group.bench_function(
+                BenchmarkId::new(format!("writeback/{}", scenario.name()), n),
+                |b| {
+                    b.iter_custom(|iters| {
+                        let mut total = Duration::ZERO;
+                        for _ in 0..iters {
+                            guest_writes(&mut guest, s.query, scenario);
+                            let start = Instant::now();
+                            writeback(&mut s, &mut guest);
+                            total += start.elapsed();
+                        }
+                        total
+                    })
+                },
+            );
+        }
+    }
+    group.finish();
+}
+
+fn direct(c: &mut Criterion) {
+    let mut group = c.benchmark_group("direct");
+    group.sample_size(10);
+    group.measurement_time(Duration::from_secs(4));
+    for n in SIZES {
+        let mut s = setup(n);
+        let mut memory = vec![0u8; n * TRANSFORM_LEN + 64];
+        let q = s.query as i32;
+        let id = TRANSFORM_COMPONENT_ID as i32;
+        for scenario in [Scenario::Read, Scenario::All, Scenario::OnePercent] {
+            let mut round = 0.0;
+            group.bench_function(BenchmarkId::new(scenario.name(), n), |b| {
+                b.iter_custom(|iters| {
+                    let mut total = Duration::ZERO;
+                    for _ in 0..iters {
+                        round += 1.0;
+                        host_changes(&mut s, scenario, round);
+                        let start = Instant::now();
+                        let (script, table, queries, _) = s.state.parts_mut();
+                        let rows = match direct::bind(queries, &s.world, script, table, q) {
+                            Ok(rows) => rows,
+                            Err(e) => panic!("bind: {e}"),
+                        };
+                        let rows = rows as usize;
+                        let ok = |r: Result<i32, direct::DirectError>| {
+                            if let Err(e) = r {
+                                panic!("direct call: {e}");
+                            }
+                        };
+                        match scenario {
+                            Scenario::Read | Scenario::All => {
+                                // in chunks of the per call cap
+                                let mut first = 0;
+                                while first < rows {
+                                    let count = (rows - first).min(1_024);
+                                    let len = (count * TRANSFORM_LEN) as i32;
+                                    let at = (first * TRANSFORM_LEN) as i32;
+                                    ok(direct::get_range(
+                                        queries,
+                                        &s.world,
+                                        table,
+                                        &mut memory,
+                                        q,
+                                        id,
+                                        first as i32,
+                                        count as i32,
+                                        at,
+                                        len,
+                                    ));
+                                    if let Scenario::All = scenario {
+                                        ok(direct::set_range(
+                                            queries,
+                                            &mut s.world,
+                                            table,
+                                            &memory,
+                                            q,
+                                            id,
+                                            first as i32,
+                                            count as i32,
+                                            at,
+                                            len,
+                                        ));
+                                    }
+                                    first += count;
+                                }
+                            }
+                            Scenario::OnePercent => {
+                                for row in (0..rows).step_by(100) {
+                                    let at = (row * TRANSFORM_LEN) as i32;
+                                    let len = TRANSFORM_LEN as i32;
+                                    ok(direct::get(
+                                        queries,
+                                        &s.world,
+                                        table,
+                                        &mut memory,
+                                        q,
+                                        row as i32,
+                                        id,
+                                        at,
+                                        len,
+                                    ));
+                                    ok(direct::set(
+                                        queries,
+                                        &mut s.world,
+                                        table,
+                                        &memory,
+                                        q,
+                                        row as i32,
+                                        id,
+                                        at,
+                                        len,
+                                    ));
+                                }
+                            }
+                        }
+                        total += start.elapsed();
+                    }
+                    total
+                })
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, mirror, direct);
+criterion_main!(benches);

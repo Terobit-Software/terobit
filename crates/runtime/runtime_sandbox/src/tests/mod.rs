@@ -21,6 +21,7 @@ use crate::{
 mod atomic;
 mod commands;
 mod direct;
+mod mirror;
 mod notices;
 mod render;
 mod wasm;
@@ -40,6 +41,7 @@ impl Harness {
         let mut world = World::new();
         world.init_resource::<ScriptDespawnLog>();
         world.add_observer(on_script_owned_removed);
+        crate::mirror::journal::observe_structure(&mut world);
         let mut state = HostState::new();
         state.handles.set_pool_ptr(Some(POOL_PTR));
         let mut memory = vec![0; HANDLE_POOL_LEN];

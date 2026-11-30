@@ -6,8 +6,9 @@ use crate::{
     HostState, RuntimeSandboxResource,
     commands::read_and_apply_commands,
     handles::service_pool,
-    host::state::with_world,
-    owned::{ScriptDespawnLog, drain_despawns, write_notices},
+    host::{mirror, state::with_world},
+    mirror::journal::ScriptStructureLog,
+    owned::{ScriptDespawnLog, ScriptId, drain_despawns, write_notices},
 };
 
 /// Frees slots of entities removed since the last look, then writes the next
@@ -69,13 +70,17 @@ pub(crate) fn deliver_notices(
 fn call_entrypoint(world: &mut World, name: &str) {
     world.resource_scope(|world, mut sandbox: Mut<RuntimeSandboxResource>| {
         // a poisoned script never reads its log, so drop it
+        let live = |id: ScriptId| {
+            sandbox
+                .instances
+                .iter()
+                .any(|s| !s.poisoned && s.store.data().id() == id)
+        };
         if let Some(mut log) = world.get_resource_mut::<ScriptDespawnLog>() {
-            log.retain(|id| {
-                sandbox
-                    .instances
-                    .iter()
-                    .any(|s| !s.poisoned && s.store.data().id() == id)
-            });
+            log.retain(live);
+        }
+        if let Some(mut log) = world.get_resource_mut::<ScriptStructureLog>() {
+            log.retain(live);
         }
         for script in sandbox.instances.iter_mut().filter(|s| !s.poisoned) {
             let instance = script.instance;
@@ -87,11 +92,22 @@ fn call_entrypoint(world: &mut World, name: &str) {
             };
             deliver_notices(&instance, store, world);
             service_pool(&instance, store);
+            if let Err(e) = mirror::sync_instance(&instance, store, world) {
+                tracing::error!(
+                    "Mirror sync before `{}` failed: {}",
+                    name,
+                    snafu::Report::from_error(&e)
+                );
+                script.poison(&format!("mirror reserve trapped before `{}`", name));
+                continue;
+            }
             if let Err(e) = with_world(store, world, |store| func.call(store, ())) {
                 tracing::error!("`{}` failed: {:?}", name, e);
                 script.poison(&format!("`{}` trapped", name));
                 continue;
             }
+            // the guest's mirror edits land before its commands do
+            mirror::writeback_instance(&instance, store, world);
             if let Err(e) = read_and_apply_commands(&instance, store, world) {
                 tracing::error!("`{}` failed: {:?}", name, e);
                 script.poison(&format!("`{}` trapped", name));
