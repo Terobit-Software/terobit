@@ -5,15 +5,21 @@
 //! [`HandleTable`], so a `SPAWN` then a `DESPAWN` of the same handle checks
 //! out. Nothing in the world or the table changes while planning. If every
 //! record checks out, [`apply`] runs the steps in order.
+//!
+//! It also counts the rigid bodies and colliders the module would own after
+//! each record, and rejects the record that crosses `MAX_MODULE_BODIES` or
+//! `MAX_MODULE_COLLIDERS`.
 
 use std::collections::HashMap;
 
-use bevy::ecs::{entity::Entity, world::World};
+use bevy::ecs::{component::Component, entity::Entity, query::With, world::World};
+use runtime_consts::physics::{MAX_MODULE_BODIES, MAX_MODULE_COLLIDERS};
+use runtime_physics::{PhysicsBody, PhysicsCollider};
 use snafu::Snafu;
 use terobit_v1_abi::{
     commands::{
         CommandStatus, Opcode, STATUS_BAD_COMPONENT, STATUS_BAD_PAYLOAD, STATUS_ENTITY_GONE,
-        STATUS_STALE_HANDLE, STATUS_UNKNOWN_COMPONENT, STATUS_UNKNOWN_HANDLE,
+        STATUS_LIMIT_REACHED, STATUS_STALE_HANDLE, STATUS_UNKNOWN_COMPONENT, STATUS_UNKNOWN_HANDLE,
         STATUS_UNKNOWN_OPCODE, STATUS_WRONG_HANDLE_STATE,
     },
     handles::{HANDLE_LEN, Handle},
@@ -88,6 +94,16 @@ pub enum RecordError {
 
     #[snafu(display("bad component list"))]
     BadComponents { source: DecodeComponentsError },
+
+    #[snafu(display(
+        "the module would own more than {cap} {what}: {had} before this buffer, {more} more by this record"
+    ))]
+    LimitReached {
+        what: &'static str,
+        cap: u32,
+        had: u32,
+        more: i64,
+    },
 }
 
 impl RecordError {
@@ -107,6 +123,7 @@ impl RecordError {
             },
             RecordError::WrongState { .. } => STATUS_WRONG_HANDLE_STATE,
             RecordError::EntityGone { .. } => STATUS_ENTITY_GONE,
+            RecordError::LimitReached { .. } => STATUS_LIMIT_REACHED,
             RecordError::BadComponents { source } => match source {
                 DecodeComponentsError::UnknownComponent { .. } => STATUS_UNKNOWN_COMPONENT,
                 DecodeComponentsError::MalformedIds { .. } => STATUS_BAD_PAYLOAD,
@@ -145,23 +162,168 @@ impl View {
     }
 }
 
+/// Which capped physics components an entity has, as of the record being
+/// planned.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Physics {
+    body: bool,
+    collider: bool,
+}
+
+/// One per-module cap: what the module had before the buffer (counted the
+/// first time the buffer adds one) and how the buffer changes it.
+#[derive(Debug, Default)]
+struct Count {
+    had: Option<u32>,
+    change: i64,
+}
+
+impl Count {
+    /// One more, unless that crosses `cap`.
+    fn add<C: Component>(
+        &mut self,
+        world: &World,
+        module: ModuleId,
+        what: &'static str,
+        cap: u32,
+    ) -> Result<(), RecordError> {
+        let had = *self
+            .had
+            .get_or_insert_with(|| owned_with::<C>(world, module));
+        self.change += 1;
+        if i64::from(had) + self.change > i64::from(cap) {
+            return LimitReachedSnafu {
+                what,
+                cap,
+                had,
+                more: self.change,
+            }
+            .fail();
+        }
+        Ok(())
+    }
+}
+
+/// How many of `module`'s entities have a `C`. One pass over the entities
+/// with `C`, only when a buffer adds one.
+fn owned_with<C: Component>(world: &World, module: ModuleId) -> u32 {
+    let Some(mut query) = world.try_query_filtered::<&ModuleOwned, With<C>>() else {
+        return 0;
+    };
+    let count = query
+        .iter(world)
+        .filter(|owned| owned.module == module)
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
 /// Checks records against the table and the world without changing either.
 pub struct Planner<'a> {
     table: &'a HandleTable,
     world: &'a World,
+    module: ModuleId,
     // slot -> (generation, state) for slots this buffer changed
     overlay: HashMap<u32, (u32, View)>,
     gone: Vec<(Handle, Entity)>,
+    // slot -> capped components, for slots this buffer changed
+    physics: HashMap<u32, Physics>,
+    bodies: Count,
+    colliders: Count,
 }
 
 impl<'a> Planner<'a> {
-    pub fn new(table: &'a HandleTable, world: &'a World) -> Self {
+    pub fn new(table: &'a HandleTable, world: &'a World, module: ModuleId) -> Self {
         Self {
             table,
             world,
+            module,
             overlay: HashMap::new(),
             gone: Vec::new(),
+            physics: HashMap::new(),
+            bodies: Count::default(),
+            colliders: Count::default(),
         }
+    }
+
+    /// The capped components `handle`'s entity has at this point in the
+    /// buffer. Call before the record changes the overlay.
+    fn physics_of(&self, handle: Handle) -> Physics {
+        if let Some(physics) = self.physics.get(&handle.slot) {
+            return *physics;
+        }
+        match self.table.check(handle) {
+            Ok(SlotState::Bound(entity)) => match self.world.get_entity(entity) {
+                Ok(entity) => Physics {
+                    body: entity.contains::<PhysicsBody>(),
+                    collider: entity.contains::<PhysicsCollider>(),
+                },
+                Err(_) => Physics::default(),
+            },
+            _ => Physics::default(),
+        }
+    }
+
+    /// Counts the bodies and colliders `components` would add to `handle`'s
+    /// entity, failing at the first that crosses a cap. Replacing one the
+    /// entity already has adds nothing.
+    pub fn count_inserts(
+        &mut self,
+        handle: Handle,
+        components: &[Decoded],
+    ) -> Result<(), RecordError> {
+        let mut physics = self.physics_of(handle);
+        for component in components {
+            match component {
+                Decoded::RigidBody(_) if !physics.body => {
+                    self.bodies.add::<PhysicsBody>(
+                        self.world,
+                        self.module,
+                        "rigid bodies",
+                        MAX_MODULE_BODIES,
+                    )?;
+                    physics.body = true;
+                }
+                Decoded::Collider(_) if !physics.collider => {
+                    self.colliders.add::<PhysicsCollider>(
+                        self.world,
+                        self.module,
+                        "colliders",
+                        MAX_MODULE_COLLIDERS,
+                    )?;
+                    physics.collider = true;
+                }
+                _ => {}
+            }
+        }
+        self.physics.insert(handle.slot, physics);
+        Ok(())
+    }
+
+    /// Uncounts the bodies and colliders `ids` remove from `handle`'s entity.
+    pub fn count_removes(&mut self, handle: Handle, ids: &[ComponentKind]) {
+        let mut physics = self.physics_of(handle);
+        for id in ids {
+            match id {
+                ComponentKind::RigidBody if physics.body => {
+                    self.bodies.change -= 1;
+                    physics.body = false;
+                }
+                ComponentKind::Collider if physics.collider => {
+                    self.colliders.change -= 1;
+                    physics.collider = false;
+                }
+                _ => {}
+            }
+        }
+        self.physics.insert(handle.slot, physics);
+    }
+
+    /// Uncounts everything on `handle`'s entity, which this record despawns.
+    fn count_despawn(&mut self, handle: Handle) {
+        let physics = self.physics_of(handle);
+        self.bodies.change -= i64::from(physics.body);
+        self.colliders.change -= i64::from(physics.collider);
+        self.physics.insert(handle.slot, Physics::default());
     }
 
     /// Bound handles found pointing at entities that no longer exist. Freed
@@ -202,6 +364,7 @@ impl<'a> Planner<'a> {
             View::Table(SlotState::Reserved) => {
                 self.overlay
                     .insert(handle.slot, (handle.generation, View::Spawned));
+                self.physics.insert(handle.slot, Physics::default());
                 Ok(())
             }
             view => Err(Self::wrong(handle, view, "taken from the pool")),
@@ -220,6 +383,7 @@ impl<'a> Planner<'a> {
             }
             view => return Err(Self::wrong(handle, view, "bound")),
         }
+        self.count_despawn(handle);
         let freed = match handle.generation.checked_add(1) {
             Some(generation) => (generation, View::Freed),
             None => (handle.generation, View::Table(SlotState::Retired)),

@@ -8,8 +8,9 @@
 use bevy_ecs::component::Component;
 use bevy_transform::components::Transform;
 use runtime_consts::physics::{
-    DEFAULT_DENSITY, DEFAULT_FRICTION, MAX_DAMPING, MAX_DENSITY, MAX_FRICTION, MAX_GRAVITY_SCALE,
-    MAX_RESTITUTION, MAX_SHAPE_SIZE, MIN_DENSITY, MIN_SHAPE_SIZE,
+    DEFAULT_DENSITY, DEFAULT_FRICTION, MAX_ANGULAR_SPEED, MAX_DAMPING, MAX_DENSITY, MAX_FORCE,
+    MAX_FRICTION, MAX_GRAVITY_SCALE, MAX_IMPULSE, MAX_LINEAR_SPEED, MAX_RESTITUTION,
+    MAX_SHAPE_SIZE, MIN_DENSITY, MIN_SHAPE_SIZE,
 };
 use snafu::{Snafu, ensure};
 
@@ -27,6 +28,13 @@ pub enum PhysicsValueError {
         min: f32,
         max: f32,
     },
+
+    #[snafu(display("`{field}` is {magnitude} long, but it must be at most {max}"))]
+    TooLong {
+        field: &'static str,
+        magnitude: f32,
+        max: f32,
+    },
 }
 
 /// `value` if it is finite and in `min..=max`
@@ -42,6 +50,32 @@ fn check(field: &'static str, value: f32, min: f32, max: f32) -> Result<f32, Phy
         }
     );
     Ok(value)
+}
+
+/// `value` if every part is finite and its length is at most `max`. a length
+/// too large for f32 is infinite, so it fails too
+fn check_vector(
+    field: &'static str,
+    value: [f32; 3],
+    max: f32,
+) -> Result<[f32; 3], PhysicsValueError> {
+    for part in value {
+        ensure!(part.is_finite(), NotFiniteSnafu { field, value: part });
+    }
+    let magnitude = length(value);
+    ensure!(
+        magnitude <= max,
+        TooLongSnafu {
+            field,
+            magnitude,
+            max
+        }
+    );
+    Ok(value)
+}
+
+pub(crate) fn length([x, y, z]: [f32; 3]) -> f32 {
+    (x * x + y * y + z * z).sqrt()
 }
 
 fn shape_size(field: &'static str, value: f32) -> Result<f32, PhysicsValueError> {
@@ -348,5 +382,106 @@ impl PhysicsCollider {
 
     pub fn groups(&self) -> CollisionGroups {
         self.groups
+    }
+}
+
+/// a body's velocity: linear in m/s and angular in rad/s around each world
+/// axis. physics writes it after every tick on a body that has it; a value
+/// written by anything else is the body's new velocity on the next tick.
+/// only dynamic and velocity-kinematic bodies take a new one, the others
+/// only report theirs. each part is finite and at most `MAX_LINEAR_SPEED` or
+/// `MAX_ANGULAR_SPEED` long
+#[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
+pub struct PhysicsVelocity {
+    linear: [f32; 3],
+    angular: [f32; 3],
+}
+
+impl PhysicsVelocity {
+    pub const ZERO: Self = Self {
+        linear: [0.0; 3],
+        angular: [0.0; 3],
+    };
+
+    pub fn new(linear: [f32; 3], angular: [f32; 3]) -> Result<Self, PhysicsValueError> {
+        Ok(Self {
+            linear: check_vector("linear velocity", linear, MAX_LINEAR_SPEED)?,
+            angular: check_vector("angular velocity", angular, MAX_ANGULAR_SPEED)?,
+        })
+    }
+
+    /// physics' own write. the sync has already clamped it into range
+    pub(crate) fn from_sync(linear: [f32; 3], angular: [f32; 3]) -> Self {
+        Self { linear, angular }
+    }
+
+    pub fn linear(&self) -> [f32; 3] {
+        self.linear
+    }
+
+    pub fn angular(&self) -> [f32; 3] {
+        self.angular
+    }
+}
+
+/// a force (N) and torque (N·m) through the body's center of mass, applied
+/// every tick until it is changed or removed. only dynamic bodies feel it.
+/// each part is finite and at most `MAX_FORCE` long
+#[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
+pub struct PhysicsExternalForce {
+    force: [f32; 3],
+    torque: [f32; 3],
+}
+
+impl PhysicsExternalForce {
+    pub fn new(force: [f32; 3], torque: [f32; 3]) -> Result<Self, PhysicsValueError> {
+        Ok(Self {
+            force: check_vector("force", force, MAX_FORCE)?,
+            torque: check_vector("torque", torque, MAX_FORCE)?,
+        })
+    }
+
+    pub fn force(&self) -> [f32; 3] {
+        self.force
+    }
+
+    pub fn torque(&self) -> [f32; 3] {
+        self.torque
+    }
+}
+
+/// a one-off push: a linear impulse (N·s) and angular impulse (N·m·s)
+/// through the center of mass, applied on the next tick and then reset to
+/// zero by physics. only dynamic bodies feel it. writing the same value
+/// again pushes again. each part is finite and at most `MAX_IMPULSE` long
+#[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
+pub struct PhysicsExternalImpulse {
+    linear: [f32; 3],
+    angular: [f32; 3],
+}
+
+impl PhysicsExternalImpulse {
+    pub const ZERO: Self = Self {
+        linear: [0.0; 3],
+        angular: [0.0; 3],
+    };
+
+    pub fn new(linear: [f32; 3], angular: [f32; 3]) -> Result<Self, PhysicsValueError> {
+        Ok(Self {
+            linear: check_vector("linear impulse", linear, MAX_IMPULSE)?,
+            angular: check_vector("angular impulse", angular, MAX_IMPULSE)?,
+        })
+    }
+
+    pub fn linear(&self) -> [f32; 3] {
+        self.linear
+    }
+
+    pub fn angular(&self) -> [f32; 3] {
+        self.angular
+    }
+
+    pub fn is_zero(&self) -> bool {
+        *self == Self::ZERO
     }
 }

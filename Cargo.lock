@@ -5526,6 +5526,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "physics_cubes1"
+version = "0.1.0"
+dependencies = [
+ "terobit_v1",
+]
+
+[[package]]
 name = "pin-project"
 version = "1.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6112,6 +6119,7 @@ dependencies = [
  "criterion",
  "runtime_assets",
  "runtime_consts",
+ "runtime_physics",
  "snafu",
  "terobit_v1_abi",
  "tracing",

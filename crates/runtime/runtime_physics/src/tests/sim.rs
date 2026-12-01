@@ -87,58 +87,8 @@ fn cube(world: &mut World, position: Vec3) -> Entity {
         .id()
 }
 
-/// every map entry names a live entity with the component and a live rapier
-/// object whose user data names it back, and rapier holds nothing else
 fn assert_consistent(app: &mut App) {
-    let world = app.world();
-    let physics = world.resource::<PhysicsWorld>();
-    let rapier = physics.rapier();
-    assert_eq!(rapier.bodies.len(), physics.body_count(), "rapier bodies");
-    assert_eq!(
-        rapier.colliders.len(),
-        physics.collider_count(),
-        "rapier colliders"
-    );
-    for (entity, entry) in &physics.bodies {
-        assert!(
-            world.get::<PhysicsBody>(*entity).is_some(),
-            "{entity} lost its body"
-        );
-        let body = rapier.bodies.get(entry.handle).unwrap();
-        assert_eq!(PhysicsWorld::entity_of(body.user_data), Some(*entity));
-    }
-    for (entity, handle) in &physics.colliders {
-        assert!(
-            world.get::<PhysicsCollider>(*entity).is_some(),
-            "{entity} lost its collider"
-        );
-        let collider = rapier.colliders.get(*handle).unwrap();
-        assert_eq!(PhysicsWorld::entity_of(collider.user_data), Some(*entity));
-        // a collider is on its own entity's body, or on none
-        let parent = collider.parent();
-        assert_eq!(
-            parent,
-            physics.body_handle(*entity),
-            "{entity}'s collider parent"
-        );
-    }
-    let bodies = app
-        .world_mut()
-        .query_filtered::<(), With<PhysicsBody>>()
-        .iter(app.world())
-        .count();
-    let colliders = app
-        .world_mut()
-        .query_filtered::<(), With<PhysicsCollider>>()
-        .iter(app.world())
-        .count();
-    let physics = app.world().resource::<PhysicsWorld>();
-    assert_eq!(physics.body_count(), bodies, "bodies in the world");
-    assert_eq!(
-        physics.collider_count(),
-        colliders,
-        "colliders in the world"
-    );
+    crate::test_support::assert_consistent(app.world_mut());
 }
 
 #[test]

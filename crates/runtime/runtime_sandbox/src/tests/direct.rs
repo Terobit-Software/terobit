@@ -35,14 +35,14 @@ fn terms(list: &[(u32, u32)]) -> Vec<u8> {
     bytemuck::cast_slice(&terms).to_vec()
 }
 
-fn register(h: &mut Harness, list: &[(u32, u32)]) -> i32 {
+pub(super) fn register(h: &mut Harness, list: &[(u32, u32)]) -> i32 {
     direct::code(
         "query_register",
         h.state.queries.register(&terms(list)).map(|id| id as i32),
     )
 }
 
-fn bind(h: &mut Harness, query: i32) -> i32 {
+pub(super) fn bind(h: &mut Harness, query: i32) -> i32 {
     let HostState {
         id,
         handles,
@@ -118,7 +118,7 @@ fn set_range(
     )
 }
 
-fn get(
+pub(super) fn get(
     h: &Harness,
     memory: &mut [u8],
     view: i32,
@@ -143,7 +143,7 @@ fn get(
     )
 }
 
-fn set(
+pub(super) fn set(
     h: &mut Harness,
     memory: &[u8],
     view: i32,
@@ -169,7 +169,12 @@ fn set(
 }
 
 /// Reads one component of one row as `T`, or the error code.
-fn read<T: bytemuck::Pod>(h: &Harness, view: i32, row: i32, component: u32) -> Result<T, i32> {
+pub(super) fn read<T: bytemuck::Pod>(
+    h: &Harness,
+    view: i32,
+    row: i32,
+    component: u32,
+) -> Result<T, i32> {
     let mut memory = vec![0u8; SCRATCH_LEN];
     let len = size_of::<T>();
     match get(h, &mut memory, view, row, component, 16, len as i32) {
@@ -179,7 +184,13 @@ fn read<T: bytemuck::Pod>(h: &Harness, view: i32, row: i32, component: u32) -> R
 }
 
 /// Writes one component of one row from `value`, returning the code.
-fn write<T: bytemuck::Pod>(h: &mut Harness, view: i32, row: i32, component: u32, value: T) -> i32 {
+pub(super) fn write<T: bytemuck::Pod>(
+    h: &mut Harness,
+    view: i32,
+    row: i32,
+    component: u32,
+    value: T,
+) -> i32 {
     let mut memory = vec![0u8; SCRATCH_LEN];
     let bytes = bytemuck::bytes_of(&value);
     memory[32..32 + bytes.len()].copy_from_slice(bytes);

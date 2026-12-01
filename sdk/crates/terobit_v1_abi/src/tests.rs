@@ -8,7 +8,9 @@ extern crate std;
 use std::collections::HashSet;
 
 use crate::commands::*;
-use crate::ecs::components::{camera, color, light, mesh, transform};
+use crate::ecs::components::{
+    body, camera, collider, color, force, light, mesh, transform, velocity,
+};
 use crate::ecs::direct::*;
 use crate::ecs::mirror::*;
 use crate::endpoints::*;
@@ -64,8 +66,9 @@ fn command_statuses_never_change_and_zero_is_ok() {
         STATUS_ENTITY_GONE,
         STATUS_BAD_COMPONENT,
         STATUS_UNKNOWN_COMPONENT,
+        STATUS_LIMIT_REACHED,
     ];
-    assert_eq!(statuses, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(statuses, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     assert_eq!(CommandStatus::OK.code, STATUS_OK);
     assert_eq!(NO_RECORD, u32::MAX);
 }
@@ -109,13 +112,91 @@ fn component_ids_never_change_and_unknown_ids_have_no_size() {
     assert_eq!(color::COLOR_COMPONENT_ID, 3);
     assert_eq!(camera::CAMERA_COMPONENT_ID, 4);
     assert_eq!(light::DIRECTIONAL_LIGHT_COMPONENT_ID, 5);
-    for id in 1..=5 {
+    assert_eq!(body::RIGID_BODY_COMPONENT_ID, 6);
+    assert_eq!(collider::COLLIDER_COMPONENT_ID, 7);
+    assert_eq!(velocity::VELOCITY_COMPONENT_ID, 8);
+    assert_eq!(force::EXTERNAL_FORCE_COMPONENT_ID, 9);
+    assert_eq!(force::EXTERNAL_IMPULSE_COMPONENT_ID, 10);
+    for id in 1..=10 {
         let size = component_size(id).unwrap();
-        assert!(size > 0 && size % 4 == 0, "{id}: {size}");
+        assert!(size > 0 && size.is_multiple_of(4), "{id}: {size}");
     }
-    for id in [0, 6, 7, 100, u32::MAX / 2, u32::MAX] {
+    for id in [0, 11, 12, 100, u32::MAX / 2, u32::MAX] {
         assert_eq!(component_size(id), None, "{id}");
     }
+}
+
+#[test]
+fn physics_component_layouts_never_change() {
+    use core::mem::{align_of, offset_of, size_of};
+
+    assert_eq!(component_size(6), Some(28));
+    assert_eq!(component_size(7), Some(40));
+    for id in 8..=10 {
+        assert_eq!(component_size(id), Some(24), "{id}");
+    }
+    assert_eq!(size_of::<body::RigidBody>(), 28);
+    assert_eq!(align_of::<body::RigidBody>(), 4);
+    assert_eq!(offset_of!(body::RigidBody, kind), 0);
+    assert_eq!(offset_of!(body::RigidBody, gravity_scale), 4);
+    assert_eq!(offset_of!(body::RigidBody, linear_damping), 8);
+    assert_eq!(offset_of!(body::RigidBody, angular_damping), 12);
+    assert_eq!(offset_of!(body::RigidBody, locked_axes), 16);
+    assert_eq!(offset_of!(body::RigidBody, ccd), 20);
+    assert_eq!(offset_of!(body::RigidBody, can_sleep), 24);
+
+    assert_eq!(size_of::<collider::Collider>(), 40);
+    assert_eq!(align_of::<collider::Collider>(), 4);
+    assert_eq!(offset_of!(collider::Collider, shape), 0);
+    assert_eq!(offset_of!(collider::Collider, size), 4);
+    assert_eq!(offset_of!(collider::Collider, density), 16);
+    assert_eq!(offset_of!(collider::Collider, friction), 20);
+    assert_eq!(offset_of!(collider::Collider, restitution), 24);
+    assert_eq!(offset_of!(collider::Collider, sensor), 28);
+    assert_eq!(offset_of!(collider::Collider, memberships), 32);
+    assert_eq!(offset_of!(collider::Collider, filter), 36);
+
+    assert_eq!(offset_of!(velocity::Velocity, linear), 0);
+    assert_eq!(offset_of!(velocity::Velocity, angular), 12);
+    assert_eq!(offset_of!(force::ExternalForce, force), 0);
+    assert_eq!(offset_of!(force::ExternalForce, torque), 12);
+    assert_eq!(offset_of!(force::ExternalImpulse, linear), 0);
+    assert_eq!(offset_of!(force::ExternalImpulse, angular), 12);
+}
+
+#[test]
+fn physics_component_constants_never_change() {
+    use body::*;
+    use collider::*;
+
+    assert_eq!(
+        [
+            BODY_KIND_DYNAMIC,
+            BODY_KIND_FIXED,
+            BODY_KIND_KINEMATIC_POSITION,
+            BODY_KIND_KINEMATIC_VELOCITY
+        ],
+        [0, 1, 2, 3]
+    );
+    assert_eq!(
+        [
+            COLLIDER_SHAPE_CUBOID,
+            COLLIDER_SHAPE_SPHERE,
+            COLLIDER_SHAPE_CAPSULE,
+            COLLIDER_SHAPE_CYLINDER
+        ],
+        [0, 1, 2, 3]
+    );
+    let locks = [
+        LOCK_TRANSLATION_X,
+        LOCK_TRANSLATION_Y,
+        LOCK_TRANSLATION_Z,
+        LOCK_ROTATION_X,
+        LOCK_ROTATION_Y,
+        LOCK_ROTATION_Z,
+    ];
+    assert_eq!(locks, [1, 2, 4, 8, 16, 32]);
+    assert_eq!(locks.iter().fold(0, |all, bit| all | bit), LOCK_ALL);
 }
 
 #[test]

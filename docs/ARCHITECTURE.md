@@ -287,6 +287,7 @@ module exports as `_terobit_v1_command_status_ptr`:
 | 7    | `ENTITY_GONE`        | the handle was bound but its entity no longer exists            |
 | 8    | `BAD_COMPONENT`      | a component is malformed, the wrong size, or out of range       |
 | 9    | `UNKNOWN_COMPONENT`  | a component id isn't one this host knows                        |
+| 10   | `LIMIT_REACHED`      | the module would own more rigid bodies or colliders than its caps, counted record by record |
 
 `flush_commands` now returns the code as an `i32` too, so the SDK's `Commands::flush()`
 returns a `Result`. `Commands::last_status()` reads the struct. Changing the import's
@@ -460,6 +461,21 @@ rejects the whole buffer it's in.
 | 3  | `Color`            | the mesh's `StandardMaterial`, sRGB. A mesh without one is white |
 | 4  | `Camera`           | `Camera3d` with a perspective `Projection`                       |
 | 5  | `DirectionalLight` | `DirectionalLight`                                               |
+| 6  | `RigidBody`        | `runtime_physics::PhysicsBody`                                   |
+| 7  | `Collider`         | `runtime_physics::PhysicsCollider`                               |
+| 8  | `Velocity`         | `runtime_physics::PhysicsVelocity`                               |
+| 9  | `ExternalForce`    | `runtime_physics::PhysicsExternalForce`                          |
+| 10 | `ExternalImpulse`  | `runtime_physics::PhysicsExternalImpulse`                        |
+
+The physics components are decoded through `runtime_physics`'s own constructors, so host
+and module values follow one set of rules; their layouts and rules are in
+[PHYSICS](PHYSICS.md#abi-components-step-3). The sandbox depends on `runtime_physics`,
+never the other way round. A buffer that would give a module more than
+`MAX_MODULE_BODIES` bodies or `MAX_MODULE_COLLIDERS` colliders is rejected with
+`LIMIT_REACHED`. DIRECT `set` and MIRROR writeback of a physics component only write a
+value that differs, so rewriting an unchanged one doesn't wake a body or reapply its
+force, and a `Transform` rotation that is already unit length is kept bit for bit, so
+writing back an unchanged `Transform` isn't a teleport.
 
 Bevy requires a `Transform` on cameras and lights, so adding a `Camera` or
 `DirectionalLight` to an entity without one also gives it an identity `Transform`. The

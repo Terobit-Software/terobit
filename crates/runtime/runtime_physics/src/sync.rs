@@ -7,7 +7,8 @@
 //! on every run of the same build
 
 use bevy_ecs::prelude::{
-    Changed, DetectChanges, Entity, On, Query, Ref, Remove, Res, ResMut, With, Without,
+    Added, Changed, DetectChanges, DetectChangesMut, Entity, On, Or, Query, Ref, Remove, Res,
+    ResMut, With, Without,
 };
 use bevy_time::{Fixed, Time};
 use bevy_transform::components::Transform;
@@ -20,7 +21,12 @@ use runtime_assets::pack::PhysicsV1;
 use tracing::{debug, warn};
 
 use crate::PhysicsSettings;
-use crate::components::{BodyKind, ColliderShape, LockedAxes, PhysicsBody, PhysicsCollider};
+use runtime_consts::physics::{MAX_ANGULAR_SPEED, MAX_LINEAR_SPEED};
+
+use crate::components::{
+    BodyKind, ColliderShape, LockedAxes, PhysicsBody, PhysicsCollider, PhysicsExternalForce,
+    PhysicsExternalImpulse, PhysicsVelocity,
+};
 use crate::world::{BodyEntry, PhysicsWorld, TickPose, user_data};
 
 /// the order rapier is told about entities in: by index, then generation.
@@ -188,6 +194,7 @@ pub(crate) fn sync_bodies(
                         previous: pose,
                         current: pose,
                         written: TickPose::of(transform),
+                        velocity: None,
                     },
                 );
             }
@@ -360,29 +367,169 @@ pub(crate) fn sync_transforms(
     }
 }
 
+/// bodies whose velocity was written, or that were just added
+type WrittenVelocities<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static PhysicsVelocity),
+    (
+        With<PhysicsBody>,
+        Or<(Changed<PhysicsVelocity>, Added<PhysicsBody>)>,
+    ),
+>;
+
+/// bodies whose force changed, or whose body was added or changed
+type ChangedForces<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static PhysicsExternalForce),
+    (
+        With<PhysicsBody>,
+        Or<(Changed<PhysicsExternalForce>, Changed<PhysicsBody>)>,
+    ),
+>;
+
+/// bodies whose impulse was written, or that were just added
+type WrittenImpulses<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static PhysicsExternalImpulse),
+    (
+        With<PhysicsBody>,
+        Or<(Changed<PhysicsExternalImpulse>, Added<PhysicsBody>)>,
+    ),
+>;
+
+/// velocities written since physics last wrote them into rapier, waking the
+/// body. a body added this tick takes the velocity its entity already has
+pub(crate) fn sync_velocities(velocities: WrittenVelocities, mut world: ResMut<PhysicsWorld>) {
+    let mut changed: Vec<_> = velocities.iter().collect();
+    if changed.is_empty() {
+        return;
+    }
+    changed.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    let world = &mut *world;
+    for (entity, velocity) in changed {
+        let Some(entry) = world.bodies.get_mut(&entity) else {
+            continue;
+        };
+        // physics' own write back isn't a new velocity
+        if entry.velocity == Some(*velocity) {
+            continue;
+        }
+        entry.velocity = Some(*velocity);
+        if let Some(rb) = world.rapier.bodies.get_mut(entry.handle) {
+            // rapier ignores both on fixed and position-kinematic bodies
+            rb.set_linvel(Vector::from_array(velocity.linear()), true);
+            rb.set_angvel(Vector::from_array(velocity.angular()), true);
+        }
+    }
+}
+
+/// forces into rapier, which keeps applying them every step until they are
+/// replaced: a changed force, or one on a body that was just added or
+/// changed kind. removal is [`on_force_removed`]
+pub(crate) fn sync_forces(forces: ChangedForces, mut world: ResMut<PhysicsWorld>) {
+    let mut changed: Vec<_> = forces.iter().collect();
+    if changed.is_empty() {
+        return;
+    }
+    changed.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    let world = &mut *world;
+    for (entity, force) in changed {
+        let Some(entry) = world.bodies.get(&entity) else {
+            continue;
+        };
+        if let Some(rb) = world.rapier.bodies.get_mut(entry.handle) {
+            rb.reset_forces(false);
+            rb.reset_torques(false);
+            // only a dynamic body takes them, and a non-zero one wakes it
+            rb.add_force(Vector::from_array(force.force()), true);
+            rb.add_torque(Vector::from_array(force.torque()), true);
+        }
+    }
+}
+
+/// impulses written since the last tick, applied once. [`reset_impulses`]
+/// sets them back to zero after the step
+pub(crate) fn sync_impulses(impulses: WrittenImpulses, mut world: ResMut<PhysicsWorld>) {
+    let mut changed: Vec<_> = impulses
+        .iter()
+        .filter(|(_, impulse)| !impulse.is_zero())
+        .collect();
+    if changed.is_empty() {
+        return;
+    }
+    changed.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    let world = &mut *world;
+    for (entity, impulse) in changed {
+        let Some(entry) = world.bodies.get(&entity) else {
+            continue;
+        };
+        if let Some(rb) = world.rapier.bodies.get_mut(entry.handle) {
+            rb.apply_impulse(Vector::from_array(impulse.linear()), true);
+            rb.apply_torque_impulse(Vector::from_array(impulse.angular()), true);
+        }
+    }
+}
+
 /// one rapier step. its length was set by [`apply_settings`]
 pub(crate) fn step(mut world: ResMut<PhysicsWorld>) {
     world.rapier.step();
 }
 
-/// the poses of bodies physics owns into their `Transform`s. a `Transform`
-/// that changed since physics last wrote it is left alone: that write is a
-/// teleport the next tick applies
+/// `v` with its length at most `max`, or zero if it isn't finite. scaled a
+/// hair under `max`, so rounding never leaves it just over
+fn clamp_length(v: Vector, max: f32) -> Vector {
+    if !v.is_finite() {
+        return Vector::ZERO;
+    }
+    let length = v.length();
+    if length <= max {
+        v
+    } else {
+        v * (max / length * 0.999_99)
+    }
+}
+
+/// after the step: every body's speed clamped to the limits, the poses of
+/// bodies physics owns into their `Transform`s, and every body's velocity
+/// into its `PhysicsVelocity`. a `Transform` that changed since physics last
+/// wrote it is left alone: that write is a teleport the next tick applies
 pub(crate) fn sync_out(
-    mut bodies: Query<(Entity, &mut Transform), With<PhysicsBody>>,
+    mut bodies: Query<(Entity, &mut Transform, Option<&mut PhysicsVelocity>), With<PhysicsBody>>,
     mut world: ResMut<PhysicsWorld>,
 ) {
     let world = &mut *world;
-    for (entity, mut transform) in &mut bodies {
+    for (entity, mut transform, velocity) in &mut bodies {
         let Some(entry) = world.bodies.get_mut(&entity) else {
             continue;
         };
+        let Some(rb) = world.rapier.bodies.get_mut(entry.handle) else {
+            continue;
+        };
+        // rapier has no speed limit; a body past ours is slowed to it, so
+        // every velocity a module reads is one it could write back
+        let linear = clamp_length(rb.linvel(), MAX_LINEAR_SPEED);
+        let angular = clamp_length(rb.angvel(), MAX_ANGULAR_SPEED);
+        if linear != rb.linvel() {
+            warn!("Physics body {entity} went faster than {MAX_LINEAR_SPEED} m/s, slowing it");
+            rb.set_linvel(linear, false);
+        }
+        if angular != rb.angvel() {
+            warn!("Physics body {entity} spun faster than {MAX_ANGULAR_SPEED} rad/s, slowing it");
+            rb.set_angvel(angular, false);
+        }
+        if let Some(mut velocity) = velocity {
+            let now = PhysicsVelocity::from_sync(linear.to_array(), angular.to_array());
+            // a sleeping body's velocity doesn't change, so it isn't rewritten
+            velocity.set_if_neq(now);
+            entry.velocity = Some(now);
+        }
+
         if !entry.kind.physics_owns_transform() {
             continue;
         }
-        let Some(rb) = world.rapier.bodies.get(entry.handle) else {
-            continue;
-        };
         let pose = TickPose::from_rapier(rb.position());
         entry.previous = entry.current;
         entry.current = pose;
@@ -395,6 +542,13 @@ pub(crate) fn sync_out(
             pose.write(&mut transform);
         }
         entry.written = pose;
+    }
+}
+
+/// every impulse back to zero once a tick has applied it, on any entity
+pub(crate) fn reset_impulses(mut impulses: Query<&mut PhysicsExternalImpulse>) {
+    for mut impulse in &mut impulses {
+        impulse.set_if_neq(PhysicsExternalImpulse::ZERO);
     }
 }
 
@@ -426,4 +580,22 @@ pub(crate) fn on_collider_removed(
         return;
     };
     world.rapier.remove_collider(handle);
+}
+
+/// a `PhysicsExternalForce` was removed: the body stops feeling it now
+pub(crate) fn on_force_removed(
+    event: On<Remove<PhysicsExternalForce>>,
+    world: Option<ResMut<PhysicsWorld>>,
+) {
+    let Some(mut world) = world else {
+        return;
+    };
+    let world = &mut *world;
+    let Some(entry) = world.bodies.get(&event.entity) else {
+        return;
+    };
+    if let Some(rb) = world.rapier.bodies.get_mut(entry.handle) {
+        rb.reset_forces(true);
+        rb.reset_torques(true);
+    }
 }

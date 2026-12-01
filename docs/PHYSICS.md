@@ -3,12 +3,14 @@
 How physics works in terobit, what's built, and what's still to come. Open work is
 tracked as [F12](../TODO.md) in the TODO.
 
-**State:** step 2 (module stages on the tick). Host code and tests make bodies and
-colliders with `PhysicsBody` and `PhysicsCollider`; they are synced into rapier, stepped
-at the realm's tick rate, and written back to `Transform`s, at most four ticks a frame,
-with the client drawing between ticks. Modules' pre-physics and post-physics stages run
-once per tick around the step, and `FrameInfo` tells them which tick it is. No module can
-make a body yet: the ABI components come in step 3.
+**State:** step 3 (ABI components). Modules make and drive bodies with the `RigidBody`,
+`Collider`, `Velocity`, `ExternalForce` and `ExternalImpulse` components, decoded into the
+host components `PhysicsBody`, `PhysicsCollider`, `PhysicsVelocity`,
+`PhysicsExternalForce` and `PhysicsExternalImpulse`. They are synced into rapier, stepped
+at the realm's tick rate and written back to `Transform`s and velocities, at most four
+ticks a frame, with the client drawing between ticks. Modules' pre-physics and
+post-physics stages run once per tick around the step. Queries and contact notices come
+next.
 
 ## Engine
 
@@ -64,9 +66,11 @@ frame
  │    │    ├─ settings: step length from Time<Fixed>, gravity if it changed
  │    │    ├─ new and changed PhysicsBody     (spawn order)
  │    │    ├─ new and changed PhysicsCollider (spawn order)
- │    │    └─ Transform writes: teleports, fixed and kinematic moves (spawn order)
+ │    │    ├─ Transform writes: teleports, fixed and kinematic moves (spawn order)
+ │    │    └─ written velocities, changed forces, new impulses (spawn order)
  │    ├─ PhysicsSystems::Step                 one rapier step, 1 / tick_rate seconds
- │    ├─ PhysicsSystems::SyncOut              body poses back to Transform
+ │    ├─ PhysicsSystems::SyncOut              speed limit, body poses back to Transform,
+ │    │                                       velocities to Velocity, impulses to zero
  │    ├─ queue contact notices               (step 5)
  │    └─ SandboxSystems::PostPhysics          module post-physics stage
  ├─ Update       module pre-render stage
@@ -129,7 +133,7 @@ Interpolation never feeds back into the simulation:
   velocity. A write from anything else (a module through a command, DIRECT `set` or a
   MIRROR writeback, or host code) teleports the body on the next tick: rapier sets its
   pose and wakes it, keeping its velocity. The normal way to move one is `Velocity`,
-  `ExternalForce` or `ExternalImpulse` (step 3)
+  `ExternalForce` or `ExternalImpulse`
 - a kinematic body moved by position follows its `Transform`: rapier moves it there over
   the next tick and gives it the velocity of that move, so it pushes dynamic bodies
   properly. Physics never writes its `Transform`
@@ -145,18 +149,21 @@ Interpolation never feeds back into the simulation:
 
 ## Components
 
-### Host components (step 1)
+### Host components
 
-`PhysicsBody` and `PhysicsCollider` are ordinary Bevy components that host code inserts.
-In step 3 the ABI decode will insert them from the module components below. Their fields
-are private and every value is checked when one is built, returning a
-`PhysicsValueError`, so an invalid one can't exist and the sync never checks again. Both
-require a `Transform`.
+Ordinary Bevy components that host code inserts, and that the sandbox's ABI decode
+inserts from the module components below. Their fields are private and every value is
+checked when one is built, returning a `PhysicsValueError`, so an invalid one can't exist
+and the sync never checks again. `PhysicsBody` and `PhysicsCollider` require a
+`Transform`.
 
 | component         | what it holds                                                    |
 |-------------------|------------------------------------------------------------------|
 | `PhysicsBody`     | kind: dynamic, fixed, kinematic by position or kinematic by velocity. Gravity scale (±`MAX_GRAVITY_SCALE`), linear and angular damping (0 to `MAX_DAMPING`), locked axes, CCD, can sleep |
 | `PhysicsCollider` | a cuboid, sphere, capsule or cylinder (capsules and cylinders along y), every size from `MIN_SHAPE_SIZE` to `MAX_SHAPE_SIZE`. Density (`MIN_DENSITY` to `MAX_DENSITY`, default 1 kg/m³ like rapier), friction (0 to `MAX_FRICTION`, default 0.5), restitution (0 to 1), sensor, collision groups |
+| `PhysicsVelocity` | linear (m/s) and angular (rad/s) velocity, each finite and at most `MAX_LINEAR_SPEED` or `MAX_ANGULAR_SPEED` long |
+| `PhysicsExternalForce` | a force (N) and torque (N·m), each at most `MAX_FORCE` long |
+| `PhysicsExternalImpulse` | a linear (N·s) and angular (N·m·s) impulse, each at most `MAX_IMPULSE` long |
 
 - a collider and its body are on the same entity in v1. A collider on an entity without a
   body is a fixed collider at the entity's `Transform`. Child colliders come later
@@ -165,22 +172,93 @@ require a `Transform`.
 - removing the body leaves its collider as a fixed one where the body was; adding a body
   back takes the collider over
 - changing either component updates the rapier object in place, keeping its handle
+- `PhysicsVelocity` is opt in: physics writes it after every tick only on bodies that
+  have it. A value written by anything else (or inserted) is the body's velocity from the
+  next tick and wakes it; `SyncIn` compares against the value physics last wrote, so its
+  own write back isn't a new velocity. Only dynamic and velocity-kinematic bodies take
+  one; fixed and position-kinematic bodies only report theirs
+- `PhysicsExternalForce` is handed to rapier when it changes (or the body is added or
+  changed), and rapier keeps applying it every step. Removing it clears it at once
+- `PhysicsExternalImpulse` is applied on the next tick, then `SyncOut` sets every impulse
+  back to zero, on any entity. Two writes before a tick push once, with the last
+- forces and impulses only act on dynamic bodies, through the center of mass
+- rapier has no speed limit. `SyncOut` slows a body past `MAX_LINEAR_SPEED` or
+  `MAX_ANGULAR_SPEED` to just under it (a non-finite velocity becomes zero) with a
+  warning, so every velocity a module reads is one it may write back
 
 ### ABI components (step 3)
 
-Next free ids after the five render components:
+In `terobit_v1_abi::ecs::components::{body, collider, velocity, force}`. Each is a
+`#[repr(C)]` `Pod` struct of 4 byte fields with no padding, its size asserted at compile
+time and its offsets pinned in the ABI tests. Enums are `u32` tags, bools are `u32` 0 or
+1. The sandbox decodes each through the host component's constructor, so there is one set
+of rules, and rejects the whole buffer with `BAD_COMPONENT` on a wrong length, an unknown
+tag, a bool that isn't 0 or 1, a lock bit that isn't one, a non-zero unused size, or any
+value the constructor refuses (NaN, infinity, out of range).
 
-| id | component         | what it is                                                   |
-|----|-------------------|--------------------------------------------------------------|
-| 6  | `RigidBody`       | dynamic, kinematic or fixed, plus mass and damping           |
-| 7  | `Collider`        | a shape (box, sphere, capsule, ...) and its sizes, friction, restitution, sensor flag |
-| 8  | `Velocity`        | linear and angular velocity. Physics writes it every tick, a module may set it |
-| 9  | `ExternalForce`   | a force and torque applied every tick until changed          |
-| 10 | `ExternalImpulse` | a one-off impulse, applied on the next tick and then cleared |
+**`RigidBody`, id 6, 28 bytes**
 
-Like the others, each is a `#[repr(C)]` `Pod` struct, decoded and checked by the host:
-non-finite values, sizes outside `MIN_SHAPE_SIZE..=MAX_SHAPE_SIZE` and unknown shapes
-reject the buffer.
+| offset | type  | field             | rule                                         |
+|--------|-------|-------------------|----------------------------------------------|
+| 0      | `u32` | `kind`            | `BODY_KIND_DYNAMIC` 0, `FIXED` 1, `KINEMATIC_POSITION` 2, `KINEMATIC_VELOCITY` 3 |
+| 4      | `f32` | `gravity_scale`   | ±`MAX_GRAVITY_SCALE`                         |
+| 8      | `f32` | `linear_damping`  | 0 to `MAX_DAMPING`                           |
+| 12     | `f32` | `angular_damping` | 0 to `MAX_DAMPING`                           |
+| 16     | `u32` | `locked_axes`     | `LOCK_TRANSLATION_X/Y/Z` bits 0 to 2, `LOCK_ROTATION_X/Y/Z` bits 3 to 5, nothing else |
+| 20     | `u32` | `ccd`             | 0 or 1                                       |
+| 24     | `u32` | `can_sleep`       | 0 or 1                                       |
+
+**`Collider`, id 7, 40 bytes**
+
+| offset | type       | field         | rule                                        |
+|--------|------------|---------------|---------------------------------------------|
+| 0      | `u32`      | `shape`       | `COLLIDER_SHAPE_CUBOID` 0, `SPHERE` 1, `CAPSULE` 2, `CYLINDER` 3 |
+| 4      | `[f32; 3]` | `size`        | cuboid: half extents; sphere: radius, 0, 0; capsule and cylinder: half height, radius, 0. Used parts `MIN_SHAPE_SIZE` to `MAX_SHAPE_SIZE`, unused ones exactly 0 (not -0) |
+| 16     | `f32`      | `density`     | `MIN_DENSITY` to `MAX_DENSITY`              |
+| 20     | `f32`      | `friction`    | 0 to `MAX_FRICTION`                         |
+| 24     | `f32`      | `restitution` | 0 to `MAX_RESTITUTION`                      |
+| 28     | `u32`      | `sensor`      | 0 or 1                                      |
+| 32     | `u32`      | `memberships` | any                                         |
+| 36     | `u32`      | `filter`      | any                                         |
+
+**`Velocity` (8), `ExternalForce` (9), `ExternalImpulse` (10), 24 bytes each**
+
+| offset | type       | `Velocity`       | `ExternalForce` | `ExternalImpulse` |
+|--------|------------|------------------|-----------------|-------------------|
+| 0      | `[f32; 3]` | `linear`, m/s    | `force`, N      | `linear`, N·s     |
+| 12     | `[f32; 3]` | `angular`, rad/s | `torque`, N·m   | `angular`, N·m·s  |
+
+Each vector is finite and at most `MAX_LINEAR_SPEED` / `MAX_ANGULAR_SPEED`, `MAX_FORCE` or
+`MAX_IMPULSE` long.
+
+- insert, remove, DIRECT `get` and `set` and MIRROR work on every one. A commands buffer
+  applied in pre-physics lands before that tick's `SyncIn`
+- `get` and a mirror sync read what the host holds now: after a tick, the `Transform`
+  and `Velocity` physics wrote, and an impulse already reset to zero. Physics' writes
+  stamp Bevy change ticks like any other, so a mirror copies them on its next sync
+- a `set` or writeback of a physics component only writes a value that differs, so a
+  module handing every row out mutably doesn't wake bodies or reapply forces. A
+  `Transform` rotation that is already unit length is decoded bit for bit, so writing an
+  unchanged `Transform` back isn't a teleport
+- the body and collider require a `Transform`: adding one to an entity without a
+  `Transform` gives it an identity one
+- the limits are copied into the ABI, for the SDK to clamp to, and asserted equal to
+  `runtime_consts::physics` at compile time in the sandbox
+- the SDK (`terobit_v1`) builds them with `RigidBody::dynamic()`, `Collider::cuboid(..)`,
+  `Velocity::new(..)`, `ExternalImpulse::linear(..)` and so on. Every setter clamps into
+  range (NaN becomes the default, a non-finite vector zero), so a built value is never
+  rejected
+
+#### The caps
+
+The planner counts `PhysicsBody` and `PhysicsCollider` components on the module's
+entities. The first time a buffer adds one, it counts what the module owns now (one pass
+over the entities with that component), then follows the buffer record by record: a
+`SPAWN` or `INSERT` adds one for each body or collider the entity didn't have yet
+(replacing one adds none), and a `REMOVE` or `DESPAWN` takes one away for each it had. The
+record that takes the count past `MAX_MODULE_BODIES` or `MAX_MODULE_COLLIDERS` rejects the
+whole buffer with `LIMIT_REACHED` (status 10). The count is a running one, so at the cap a
+buffer must despawn before it spawns. Host entities and other modules' don't count.
 
 ## The sync
 
@@ -208,7 +286,7 @@ public for host code; changes only go through the components.
 
 ## Queries and notices
 
-Planned host calls, all bounded by the limits below:
+Planned host calls (step 4), all bounded by the limits below:
 
 - `raycast`, `shapecast` and `overlap`, returning at most `MAX_QUERY_HITS` hits. A hit on
   the module's own entity returns its handle. A hit on another module's entity, or on the
@@ -238,6 +316,10 @@ In `runtime_consts::physics`, each with its reason in its doc comment:
 | `MAX_FRICTION`                | 10             |
 | `DEFAULT_FRICTION`            | 0.5            |
 | `MAX_RESTITUTION`             | 1              |
+| `MAX_LINEAR_SPEED`            | 1,000 m/s      |
+| `MAX_ANGULAR_SPEED`           | 1,000 rad/s    |
+| `MAX_FORCE`                   | 1e9 N or N·m   |
+| `MAX_IMPULSE`                 | 1e8 N·s or N·m·s |
 | `MAX_MODULE_BODIES`           | 4,096 per module |
 | `MAX_MODULE_COLLIDERS`        | 8,192 per module |
 | `MIN_SHAPE_SIZE`              | 0.01 m (radius, half extent or half height) |
@@ -268,8 +350,9 @@ inputs must reach the same state. Rapier is deterministic in that sense as long 
 colliders and joints are added in the same order with the same handles, so the sync must:
 
 - create, change and remove rapier objects in a fixed order, never in hash map or query
-  iteration order. Step 1 sorts by spawn order; step 3 will make that module load order,
-  then handle slot order
+  iteration order. Step 1 sorts by spawn order, and module
+  bodies are still in spawn order; sorting by module load order, then handle slot, is
+  still open
 - step with the fixed `1 / tick_rate`, never the frame's delta
 - not use the `parallel` feature without checking it keeps this property
 

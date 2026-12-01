@@ -2,8 +2,9 @@ use core::{cell::RefCell, fmt};
 
 use terobit_v1_abi::commands::{
     CommandStatus, NO_RECORD, Opcode, STATUS_BAD_COMPONENT, STATUS_BAD_PAYLOAD, STATUS_ENTITY_GONE,
-    STATUS_MALFORMED_BUFFER, STATUS_OK, STATUS_STALE_HANDLE, STATUS_UNKNOWN_COMPONENT,
-    STATUS_UNKNOWN_HANDLE, STATUS_UNKNOWN_OPCODE, STATUS_WRONG_HANDLE_STATE,
+    STATUS_LIMIT_REACHED, STATUS_MALFORMED_BUFFER, STATUS_OK, STATUS_STALE_HANDLE,
+    STATUS_UNKNOWN_COMPONENT, STATUS_UNKNOWN_HANDLE, STATUS_UNKNOWN_OPCODE,
+    STATUS_WRONG_HANDLE_STATE,
 };
 
 thread_local! {
@@ -24,6 +25,8 @@ pub enum RejectReason {
     EntityGone,
     BadComponent,
     UnknownComponent,
+    /// The module would own more rigid bodies or colliders than allowed.
+    LimitReached,
     /// A code this SDK doesn't know, from a newer host.
     Other(u32),
 }
@@ -40,6 +43,7 @@ impl RejectReason {
             STATUS_ENTITY_GONE => Self::EntityGone,
             STATUS_BAD_COMPONENT => Self::BadComponent,
             STATUS_UNKNOWN_COMPONENT => Self::UnknownComponent,
+            STATUS_LIMIT_REACHED => Self::LimitReached,
             code => Self::Other(code),
         }
     }
@@ -150,7 +154,7 @@ mod tests {
             })
         );
 
-        for code in [10, 0xdead_beef, u32::MAX] {
+        for code in [11, 0xdead_beef, u32::MAX] {
             write(CommandStatus {
                 code,
                 record: u32::MAX - 1,

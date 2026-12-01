@@ -24,8 +24,13 @@ use runtime_sandbox::{
     owned::ModuleOwned,
 };
 use terobit_v1_abi::{
-    commands::INSERT,
-    ecs::components::transform::{self, TRANSFORM_COMPONENT_ID},
+    commands::{INSERT, SPAWN},
+    ecs::components::{
+        body::{self, BODY_KIND_DYNAMIC, RIGID_BODY_COMPONENT_ID},
+        collider::{self, COLLIDER_COMPONENT_ID, COLLIDER_SHAPE_SPHERE},
+        transform::{self, TRANSFORM_COMPONENT_ID},
+    },
+    handles::{HANDLE_LEN, Handle},
 };
 
 use crate::{PhysicsPlugin, RuntimeStageOrderPlugin};
@@ -108,8 +113,7 @@ fn insert_transform(handle: [u8; 8], translation: [f32; 3]) -> Vec<u8> {
 #[test]
 fn a_pre_physics_command_reaches_the_same_ticks_step() {
     let mut app = app();
-    // modules can't make bodies until step 3, so the host gives the module's
-    // entity one
+    // the host gives the module's entity a body
     let entity = with_module_state(app.world_mut(), 0, |world, state| {
         bench_support::spawn_owned(world, state, 1, |_| {
             (
@@ -126,19 +130,7 @@ fn a_pre_physics_command_reaches_the_same_ticks_step() {
 
     // the next pre-physics moves it to y = 50
     let command = insert_transform(handle.to_le_bytes(), [0.0, 50.0, 0.0]);
-    assert!(write_module_memory(
-        app.world_mut(),
-        0,
-        probe::COMMANDS_AT,
-        &command
-    ));
-    let len = (command.len() as u32).to_le_bytes();
-    assert!(write_module_memory(
-        app.world_mut(),
-        0,
-        probe::SUBMIT_AT,
-        &len
-    ));
+    submit(&mut app, &command);
     frame(&mut app, one);
 
     // one tick ran: the command was applied before its SyncIn, so rapier
@@ -153,6 +145,113 @@ fn a_pre_physics_command_reaches_the_same_ticks_step() {
     assert!(y <= 50.0 && y > 49.9, "{y}");
     let drawn = app.world().get::<Transform>(entity).unwrap().translation.y;
     assert_eq!(drawn, y);
+}
+
+/// one component record
+fn record<T: bytemuck::Pod>(id: u32, value: T) -> Vec<u8> {
+    let data = bytemuck::bytes_of(&value);
+    let mut out = id.to_le_bytes().to_vec();
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+/// pops a handle off the probe's pool, the way the SDK does
+fn take_handle(app: &mut App) -> Handle {
+    let memory = module_memory(app.world_mut(), 0);
+    let at = probe::POOL_AT as usize;
+    let count = u32::from_le_bytes(memory[at..at + 4].try_into().unwrap());
+    assert!(count > 0, "the pool is empty");
+    let entry = at + 4 + (count as usize - 1) * HANDLE_LEN;
+    let handle = Handle::from_le_bytes(memory[entry..entry + HANDLE_LEN].try_into().unwrap());
+    assert!(write_module_memory(
+        app.world_mut(),
+        0,
+        probe::POOL_AT,
+        &(count - 1).to_le_bytes()
+    ));
+    handle
+}
+
+/// queues `command` for the probe's next stage
+fn submit(app: &mut App, command: &[u8]) {
+    assert!(write_module_memory(
+        app.world_mut(),
+        0,
+        probe::COMMANDS_AT,
+        command
+    ));
+    let len = (command.len() as u32).to_le_bytes();
+    assert!(write_module_memory(
+        app.world_mut(),
+        0,
+        probe::SUBMIT_AT,
+        &len
+    ));
+}
+
+#[test]
+fn a_body_spawned_in_pre_physics_is_stepped_in_the_same_tick() {
+    let mut app = app();
+    let handle = take_handle(&mut app);
+    let mut payload = handle.to_le_bytes().to_vec();
+    payload.extend(record(
+        TRANSFORM_COMPONENT_ID,
+        transform::Transform {
+            translation: [0.0, 10.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+        },
+    ));
+    payload.extend(record(
+        RIGID_BODY_COMPONENT_ID,
+        body::RigidBody {
+            kind: BODY_KIND_DYNAMIC,
+            gravity_scale: 1.0,
+            linear_damping: 0.0,
+            angular_damping: 0.0,
+            locked_axes: 0,
+            ccd: 0,
+            can_sleep: 1,
+        },
+    ));
+    payload.extend(record(
+        COLLIDER_COMPONENT_ID,
+        collider::Collider {
+            shape: COLLIDER_SHAPE_SPHERE,
+            size: [0.5, 0.0, 0.0],
+            density: 1.0,
+            friction: 0.5,
+            restitution: 0.0,
+            sensor: 0,
+            memberships: u32::MAX,
+            filter: u32::MAX,
+        },
+    ));
+    let mut command = SPAWN.to_le_bytes().to_vec();
+    command.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    command.extend(payload);
+    submit(&mut app, &command);
+
+    // one tick: the spawn applied after pre-physics, SyncIn made the body,
+    // and the step moved it
+    let one = tick_length(&app);
+    frame(&mut app, one);
+    let entity = app
+        .world_mut()
+        .query::<(Entity, &ModuleOwned)>()
+        .iter(app.world())
+        .find(|(_, owned)| owned.handle == handle)
+        .map(|(entity, _)| entity)
+        .unwrap();
+    let physics = app.world().resource::<PhysicsWorld>();
+    let body = physics
+        .rapier()
+        .bodies
+        .get(physics.body_handle(entity).unwrap())
+        .unwrap();
+    assert!(body.translation().y < 10.0, "{}", body.translation().y);
+    assert!(body.linvel().y < 0.0);
 }
 
 #[test]

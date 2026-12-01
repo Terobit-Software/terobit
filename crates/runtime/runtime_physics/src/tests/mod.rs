@@ -2,5 +2,6 @@
 //! renderer. ticks are run directly, or with a manual clock
 
 mod components;
+mod motion;
 mod settings;
 mod sim;

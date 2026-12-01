@@ -14,19 +14,23 @@ use bevy::{
     light::DirectionalLight,
     transform::components::Transform,
 };
+use runtime_physics::{
+    PhysicsBody, PhysicsCollider, PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity,
+};
 use terobit_v1_abi::handles::Handle;
 
 use crate::{
     commands::util::decode_components::{
-        ComponentKind, Decoded, decode_component, encode_camera, encode_color, encode_light,
-        encode_mesh, encode_transform,
+        ComponentKind, Decoded, decode_component, encode_body, encode_camera, encode_collider,
+        encode_color, encode_force, encode_impulse, encode_light, encode_mesh, encode_transform,
+        encode_velocity,
     },
     handles::HandleTable,
     render::{ModuleColor, ModuleMesh},
 };
 
 /// An entity's components, by [`index`].
-pub type Cells = [Option<Decoded>; 5];
+pub type Cells = [Option<Decoded>; 10];
 
 /// Position of `kind` in [`Cells`].
 pub fn index(kind: ComponentKind) -> usize {
@@ -36,6 +40,11 @@ pub fn index(kind: ComponentKind) -> usize {
         ComponentKind::Color => 2,
         ComponentKind::Camera => 3,
         ComponentKind::DirectionalLight => 4,
+        ComponentKind::RigidBody => 5,
+        ComponentKind::Collider => 6,
+        ComponentKind::Velocity => 7,
+        ComponentKind::ExternalForce => 8,
+        ComponentKind::ExternalImpulse => 9,
     }
 }
 
@@ -62,13 +71,17 @@ fn decoded(id: u32, data: &[u8], what: &str) -> Decoded {
     }
 }
 
-/// Sets `kind` in `cells`. Bevy's camera and directional light require a
-/// `Transform`, so inserting either adds an identity one if there is none.
+/// Sets `kind` in `cells`. Bevy's camera and directional light, and the
+/// physics body and collider, require a `Transform`, so inserting one adds
+/// an identity one if there is none. The motion components don't.
 pub fn put(cells: &mut Cells, kind: ComponentKind, value: Decoded) {
     cells[index(kind)] = Some(value);
     if matches!(
         kind,
-        ComponentKind::Camera | ComponentKind::DirectionalLight
+        ComponentKind::Camera
+            | ComponentKind::DirectionalLight
+            | ComponentKind::RigidBody
+            | ComponentKind::Collider
     ) && cells[0].is_none()
     {
         cells[0] = Some(Decoded::Transform(Transform::default()));
@@ -167,6 +180,21 @@ pub fn cells_of(e: EntityRef) -> Cells {
             shadows: l.shadow_maps_enabled,
         });
     }
+    if let Some(b) = e.get::<PhysicsBody>() {
+        cells[5] = Some(Decoded::RigidBody(*b));
+    }
+    if let Some(c) = e.get::<PhysicsCollider>() {
+        cells[6] = Some(Decoded::Collider(*c));
+    }
+    if let Some(v) = e.get::<PhysicsVelocity>() {
+        cells[7] = Some(Decoded::Velocity(*v));
+    }
+    if let Some(f) = e.get::<PhysicsExternalForce>() {
+        cells[8] = Some(Decoded::ExternalForce(*f));
+    }
+    if let Some(i) = e.get::<PhysicsExternalImpulse>() {
+        cells[9] = Some(Decoded::ExternalImpulse(*i));
+    }
     cells
 }
 
@@ -200,5 +228,10 @@ pub fn abi_bytes(value: &Decoded) -> Vec<u8> {
             };
             bytemuck::bytes_of(&encode_light(&l)).to_vec()
         }
+        Decoded::RigidBody(b) => bytemuck::bytes_of(&encode_body(&b)).to_vec(),
+        Decoded::Collider(c) => bytemuck::bytes_of(&encode_collider(&c)).to_vec(),
+        Decoded::Velocity(v) => bytemuck::bytes_of(&encode_velocity(&v)).to_vec(),
+        Decoded::ExternalForce(f) => bytemuck::bytes_of(&encode_force(&f)).to_vec(),
+        Decoded::ExternalImpulse(i) => bytemuck::bytes_of(&encode_impulse(&i)).to_vec(),
     }
 }

@@ -7,7 +7,7 @@ use bevy_transform::components::Transform;
 use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
 
-use crate::components::BodyKind;
+use crate::components::{BodyKind, PhysicsVelocity};
 
 /// a pose in Bevy's types: what physics writes to a `Transform`
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +83,10 @@ pub(crate) struct BodyEntry {
     /// interpolation. a `Transform` that differs was written by something
     /// else: a teleport
     pub written: TickPose,
+    /// the velocity physics last wrote into the body's `PhysicsVelocity`, or
+    /// last took from it. one that differs was written by something else and
+    /// is the body's new velocity
+    pub velocity: Option<PhysicsVelocity>,
 }
 
 /// everything rapier simulates, and which entity is which body and collider.

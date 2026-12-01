@@ -1,8 +1,10 @@
 //! physics: rapier3d stepped at a fixed rate in `FixedUpdate`, kept in sync
 //! with Bevy entities. see docs/PHYSICS.md.
 //!
-//! host only for now: host code and tests make bodies and colliders with
-//! [`PhysicsBody`] and [`PhysicsCollider`]. no module can make one yet
+//! host code makes bodies with [`PhysicsBody`], [`PhysicsCollider`],
+//! [`PhysicsVelocity`], [`PhysicsExternalForce`] and
+//! [`PhysicsExternalImpulse`]; modules get the same components through the
+//! sandbox's ABI decode
 
 use std::time::Duration;
 
@@ -26,9 +28,12 @@ mod world;
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
 pub use components::{
     BodyKind, ColliderShape, CollisionGroups, LockedAxes, PhysicsBody, PhysicsCollider,
-    PhysicsValueError,
+    PhysicsExternalForce, PhysicsExternalImpulse, PhysicsValueError, PhysicsVelocity,
 };
 pub use world::PhysicsWorld;
 
@@ -89,7 +94,8 @@ pub enum PhysicsSystems {
     SyncIn,
     /// one rapier step of exactly one tick
     Step,
-    /// body poses back into `Transform`s
+    /// body poses back into `Transform`s and velocities into
+    /// `PhysicsVelocity`, then impulses reset to zero
     SyncOut,
 }
 
@@ -114,6 +120,7 @@ impl Plugin for PhysicsPlugin {
         app.add_observer(on_pack_read);
         app.add_observer(sync::on_body_removed);
         app.add_observer(sync::on_collider_removed);
+        app.add_observer(sync::on_force_removed);
         // in `First` before the clocks advance, so a new rate and cap apply
         // to this frame's fixed ticks
         app.add_systems(
@@ -139,11 +146,16 @@ impl Plugin for PhysicsPlugin {
                     sync::sync_bodies,
                     sync::sync_colliders,
                     sync::sync_transforms,
+                    sync::sync_velocities,
+                    sync::sync_forces,
+                    sync::sync_impulses,
                 )
                     .chain()
                     .in_set(PhysicsSystems::SyncIn),
                 sync::step.in_set(PhysicsSystems::Step),
-                sync::sync_out.in_set(PhysicsSystems::SyncOut),
+                (sync::sync_out, sync::reset_impulses)
+                    .chain()
+                    .in_set(PhysicsSystems::SyncOut),
             ),
         );
         if self.interpolate {

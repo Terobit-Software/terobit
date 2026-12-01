@@ -250,3 +250,81 @@ fn errors_name_the_field_and_the_range() {
     assert!(message.contains("`gravity_scale`"), "{message}");
     assert!(message.contains("finite"), "{message}");
 }
+
+#[test]
+fn motion_components_take_vectors_up_to_their_limits() {
+    use crate::{PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity};
+    use runtime_consts::physics::{MAX_ANGULAR_SPEED, MAX_FORCE, MAX_IMPULSE, MAX_LINEAR_SPEED};
+
+    let v =
+        PhysicsVelocity::new([MAX_LINEAR_SPEED, 0.0, 0.0], [0.0, 0.0, -MAX_ANGULAR_SPEED]).unwrap();
+    assert_eq!(v.linear(), [MAX_LINEAR_SPEED, 0.0, 0.0]);
+    assert_eq!(v.angular(), [0.0, 0.0, -MAX_ANGULAR_SPEED]);
+    assert_eq!(PhysicsVelocity::default(), PhysicsVelocity::ZERO);
+    let f = PhysicsExternalForce::new([0.0, MAX_FORCE, 0.0], [MAX_FORCE, 0.0, 0.0]).unwrap();
+    assert_eq!(f.force(), [0.0, MAX_FORCE, 0.0]);
+    assert_eq!(f.torque(), [MAX_FORCE, 0.0, 0.0]);
+    let i = PhysicsExternalImpulse::new([MAX_IMPULSE, 0.0, 0.0], [0.0; 3]).unwrap();
+    assert_eq!(i.linear(), [MAX_IMPULSE, 0.0, 0.0]);
+    assert!(!i.is_zero());
+    assert!(PhysicsExternalImpulse::default().is_zero());
+}
+
+#[test]
+fn motion_components_refuse_bad_vectors() {
+    use crate::{PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity};
+    use runtime_consts::physics::{MAX_ANGULAR_SPEED, MAX_FORCE, MAX_IMPULSE, MAX_LINEAR_SPEED};
+
+    fn is_too_long(result: Result<impl std::fmt::Debug, PhysicsValueError>, field: &str) {
+        match result {
+            Err(PhysicsValueError::TooLong { field: got, .. }) => assert_eq!(got, field),
+            other => panic!("expected {field} to be refused as too long, got {other:?}"),
+        }
+    }
+    let zero = [0.0; 3];
+    for bad in NOT_FINITE {
+        for v in [[bad, 0.0, 0.0], [0.0, bad, 0.0], [0.0, 0.0, bad]] {
+            is_not_finite(PhysicsVelocity::new(v, zero), "linear velocity");
+            is_not_finite(PhysicsVelocity::new(zero, v), "angular velocity");
+            is_not_finite(PhysicsExternalForce::new(v, zero), "force");
+            is_not_finite(PhysicsExternalForce::new(zero, v), "torque");
+            is_not_finite(PhysicsExternalImpulse::new(v, zero), "linear impulse");
+            is_not_finite(PhysicsExternalImpulse::new(zero, v), "angular impulse");
+        }
+    }
+    // the length is checked, not each part: each part here is under the max
+    let diagonal = |max: f32| [max * 0.6, max * 0.6, max * 0.6];
+    is_too_long(
+        PhysicsVelocity::new(diagonal(MAX_LINEAR_SPEED), zero),
+        "linear velocity",
+    );
+    is_too_long(
+        PhysicsVelocity::new(zero, diagonal(MAX_ANGULAR_SPEED)),
+        "angular velocity",
+    );
+    is_too_long(
+        PhysicsExternalForce::new(diagonal(MAX_FORCE), zero),
+        "force",
+    );
+    is_too_long(
+        PhysicsExternalForce::new(zero, diagonal(MAX_FORCE)),
+        "torque",
+    );
+    is_too_long(
+        PhysicsExternalImpulse::new(diagonal(MAX_IMPULSE), zero),
+        "linear impulse",
+    );
+    is_too_long(
+        PhysicsExternalImpulse::new(zero, diagonal(MAX_IMPULSE)),
+        "angular impulse",
+    );
+    // just over, and so large the length overflows to infinity
+    is_too_long(
+        PhysicsVelocity::new([above(MAX_LINEAR_SPEED), 0.0, 0.0], zero),
+        "linear velocity",
+    );
+    is_too_long(
+        PhysicsVelocity::new([f32::MAX, f32::MAX, 0.0], zero),
+        "linear velocity",
+    );
+}

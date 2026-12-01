@@ -43,8 +43,8 @@ use terobit_v1_abi::{
 
 use crate::{
     commands::util::decode_components::{
-        ComponentKind, decode_component, encode_camera, encode_color, encode_light, encode_mesh,
-        encode_transform,
+        ComponentKind, decode_component, encode_body, encode_camera, encode_collider, encode_color,
+        encode_force, encode_impulse, encode_light, encode_mesh, encode_transform, encode_velocity,
     },
     direct::{Access, DirectError, QueryRegistry, matching_rows},
     handles::{HandleTable, SlotState},
@@ -679,6 +679,21 @@ fn copy_column(
         ComponentKind::Camera => scan(world, pick, index, memory, data, stale, encode_camera),
         ComponentKind::DirectionalLight => scan(world, pick, index, memory, data, stale, |l| {
             Some(encode_light(l))
+        }),
+        ComponentKind::RigidBody => scan(world, pick, index, memory, data, stale, |b| {
+            Some(encode_body(b))
+        }),
+        ComponentKind::Collider => scan(world, pick, index, memory, data, stale, |c| {
+            Some(encode_collider(c))
+        }),
+        ComponentKind::Velocity => scan(world, pick, index, memory, data, stale, |v| {
+            Some(encode_velocity(v))
+        }),
+        ComponentKind::ExternalForce => scan(world, pick, index, memory, data, stale, |f| {
+            Some(encode_force(f))
+        }),
+        ComponentKind::ExternalImpulse => scan(world, pick, index, memory, data, stale, |i| {
+            Some(encode_impulse(i))
         }),
     }
 }

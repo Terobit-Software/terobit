@@ -26,6 +26,7 @@ mod loader;
 mod mirror;
 mod notices;
 mod pack;
+mod physics;
 mod render;
 mod stages;
 mod wasm;
@@ -42,7 +43,30 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        let mut world = World::new();
+        Self::on(World::new())
+    }
+
+    /// A harness whose world also has time and physics, ticked with
+    /// [`Harness::tick`].
+    fn with_physics() -> Self {
+        let mut app = bevy::app::App::new();
+        app.add_plugins((
+            bevy::time::TimePlugin,
+            runtime_physics::PhysicsPlugin::default(),
+        ));
+        app.update();
+        // the schedules and observers are in the world, so they come along
+        Self::on(std::mem::take(app.world_mut()))
+    }
+
+    /// Runs `n` physics ticks.
+    fn tick(&mut self, n: u32) {
+        for _ in 0..n {
+            self.world.run_schedule(bevy::app::FixedUpdate);
+        }
+    }
+
+    fn on(mut world: World) -> Self {
         world.init_resource::<ModuleDespawnLog>();
         world.add_observer(on_module_owned_removed);
         crate::mirror::journal::observe_structure(&mut world);

@@ -20,6 +20,10 @@ rapier3d.workspace = true
 snafu.workspace = true
 tracing.workspace = true
 
+[features]
+# `test_support`, for other crates' tests
+test-support = []
+
 [dev-dependencies]
 # the spike examples' and determinism tests' state hash
 blake3.workspace = true

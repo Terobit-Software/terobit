@@ -32,9 +32,9 @@ use crate::{
 use runtime_consts::sandbox::MAX_MIRROR_JOURNAL;
 
 /// Guest memory below this is left alone by the mirrors.
-const START: usize = 256;
+pub(super) const START: usize = 256;
 
-fn register(h: &mut Harness, list: &[(u32, u32)]) -> u32 {
+pub(super) fn register(h: &mut Harness, list: &[(u32, u32)]) -> u32 {
     let terms: Vec<QueryTerm> = list
         .iter()
         .map(|&(access, component)| QueryTerm { access, component })
@@ -46,7 +46,7 @@ fn register(h: &mut Harness, list: &[(u32, u32)]) -> u32 {
 }
 
 /// Registers `list` as a query and mirrors it in `guest`.
-fn mirror(h: &mut Harness, guest: &mut VecGuest, list: &[(u32, u32)]) -> u32 {
+pub(super) fn mirror(h: &mut Harness, guest: &mut VecGuest, list: &[(u32, u32)]) -> u32 {
     let q = register(h, list);
     let terms: Vec<(Access, ComponentKind)> = match h.state.queries.terms(q) {
         Some(t) => t.to_vec(),
@@ -57,7 +57,7 @@ fn mirror(h: &mut Harness, guest: &mut VecGuest, list: &[(u32, u32)]) -> u32 {
     q
 }
 
-fn sync_with(h: &mut Harness, guest: &mut VecGuest) -> Result<(), ReserveTrapped> {
+pub(super) fn sync_with(h: &mut Harness, guest: &mut VecGuest) -> Result<(), ReserveTrapped> {
     let HostState {
         id,
         handles,
@@ -73,13 +73,13 @@ fn sync_with(h: &mut Harness, guest: &mut VecGuest) -> Result<(), ReserveTrapped
     sync_mirrors(&mut h.world, &view, mirrors, guest, false)
 }
 
-fn sync(h: &mut Harness, guest: &mut VecGuest) {
+pub(super) fn sync(h: &mut Harness, guest: &mut VecGuest) {
     if let Err(e) = sync_with(h, guest) {
         panic!("sync trapped: {e}");
     }
 }
 
-fn writeback(h: &mut Harness, guest: &mut VecGuest) {
+pub(super) fn writeback(h: &mut Harness, guest: &mut VecGuest) {
     let HostState {
         id,
         handles,
@@ -95,7 +95,7 @@ fn writeback(h: &mut Harness, guest: &mut VecGuest) {
     writeback_mirrors(&mut h.world, &view, mirrors, &mut guest.memory, false);
 }
 
-fn stats(h: &Harness, q: u32) -> crate::mirror::SyncStats {
+pub(super) fn stats(h: &Harness, q: u32) -> crate::mirror::SyncStats {
     match h.state.mirrors().get(q) {
         Some(m) => m.stats(),
         None => panic!("query {q} isn't mirrored"),
@@ -118,7 +118,7 @@ fn spawn_row(h: &mut Harness, n: usize) -> Vec<(Handle, Entity)> {
 }
 
 /// Row of `handle` in the guest's handle column.
-fn row_of(guest: &VecGuest, q: u32, handle: Handle) -> Option<u32> {
+pub(super) fn row_of(guest: &VecGuest, q: u32, handle: Handle) -> Option<u32> {
     guest
         .handles(q)
         .iter()

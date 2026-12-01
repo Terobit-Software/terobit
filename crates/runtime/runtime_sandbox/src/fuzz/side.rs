@@ -340,7 +340,7 @@ fn comp_records(comps: &[Comp]) -> (Vec<u8>, Vec<(u32, Vec<u8>)>) {
 fn known_id(raw: u8) -> u32 {
     match KNOWN_IDS.get(raw as usize) {
         Some(id) => *id,
-        None => 6 + u32::from(raw),
+        None => 11 + u32::from(raw),
     }
 }
 

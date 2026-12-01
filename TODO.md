@@ -135,9 +135,13 @@ Roughly in the order they depend on each other.
     `FixedUpdate` (`SandboxSystems`), around the physics step (`RuntimeStageOrderPlugin`
     in `runtime_core`), and `FrameInfo` grew the tick fields (`tick`,
     `fixed_delta_secs`, `ticks_this_frame`, `overstep_fraction`; 48 bytes).
-  - Step 3: the ABI components: `RigidBody` (6), `Collider` (7), `Velocity` (8),
-    `ExternalForce` (9) and `ExternalImpulse` (10) in `terobit_v1_abi`, decoded into the
-    host components, with the per-module body and collider caps.
+  - Step 3 is done: the ABI components `RigidBody` (6), `Collider` (7), `Velocity` (8),
+    `ExternalForce` (9) and `ExternalImpulse` (10) in `terobit_v1_abi`, decoded through
+    the host components' constructors (the sandbox depends on `runtime_physics`), with
+    insert, remove, DIRECT and MIRROR; the host motion components `PhysicsVelocity`,
+    `PhysicsExternalForce` and `PhysicsExternalImpulse` and a speed limit; the per-module
+    body and collider caps (`STATUS_LIMIT_REACHED`); clamping SDK builders; and the
+    `physics_cubes1` example.
   - Step 4: raycast, shapecast and overlap host calls, with read-only handles for hits on
     other modules' entities.
   - Step 5: contact notices, capped per tick.

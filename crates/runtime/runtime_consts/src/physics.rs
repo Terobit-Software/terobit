@@ -102,5 +102,26 @@ pub const DEFAULT_FRICTION: f32 = 0.5;
 /// more would add energy on every bounce, so stacked bodies could explode
 pub const MAX_RESTITUTION: f32 = 1.0;
 
+/// fastest a body may move, in m/s, as a magnitude. about three times the
+/// speed of sound: past that a body crosses a 1 m shape in under a tick even
+/// at `MAX_TICK_RATE`, and only CCD keeps it from tunnelling. a `Velocity`
+/// above it is rejected, and physics clamps any body that gets faster
+pub const MAX_LINEAR_SPEED: f32 = 1_000.0;
+
+/// fastest a body may spin, in rad/s, as a magnitude. about 160 turns a
+/// second; past that a tick turns a body several times over and contacts
+/// stop making sense. rejected and clamped like [`MAX_LINEAR_SPEED`]
+pub const MAX_ANGULAR_SPEED: f32 = 1_000.0;
+
+/// largest force (N) or torque (N·m) a module may apply, as a magnitude.
+/// enough to throw a 1 t body to [`MAX_LINEAR_SPEED`] in a single tick, and
+/// small enough that thousands of them summed stay far from f32's range
+pub const MAX_FORCE: f32 = 1.0e9;
+
+/// largest impulse (N·s) or angular impulse (N·m·s) a module may apply, as a
+/// magnitude. an impulse is a force over one tick, so this is [`MAX_FORCE`]
+/// for one tick at the slowest rate
+pub const MAX_IMPULSE: f32 = MAX_FORCE / MIN_TICK_RATE as f32;
+
 const _: () = assert!(MAX_MODULE_BODIES <= MAX_MODULE_HANDLES);
 const _: () = assert!(MAX_MODULE_COLLIDERS <= MAX_MODULE_HANDLES);

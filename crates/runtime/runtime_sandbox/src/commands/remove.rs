@@ -13,5 +13,6 @@ pub fn plan(planner: &mut Planner, payload: &[u8]) -> Result<Step, RecordError> 
     let (handle, ids) = split_handle(payload)?;
     planner.live(handle)?;
     let ids = decode_ids(ids).context(BadComponentsSnafu)?;
+    planner.count_removes(handle, &ids);
     Ok(Step::Remove { handle, ids })
 }

@@ -251,7 +251,7 @@ pub(crate) fn apply_buffer(
             opcode: 0,
         }),
         None => {
-            let mut planner = Planner::new(handles, world);
+            let mut planner = Planner::new(handles, world, module);
             let planned = plan_records(&mut planner, &parsed.records);
             gone.extend_from_slice(planner.gone());
             planned
