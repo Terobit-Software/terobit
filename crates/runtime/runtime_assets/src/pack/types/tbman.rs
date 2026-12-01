@@ -21,7 +21,7 @@ impl TbManifest {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ManifestV1 {
     /// which side this pack is for. covered by the signature, so it can't be
     /// swapped
@@ -46,13 +46,18 @@ pub struct ManifestV1 {
     pub index: IndexRef,
 }
 
-#[derive(serde::Serialize, Copy, Clone, Debug)]
+/// postcard encodes the variant index, so the declaration order is the wire
+/// format: `Client` = 0, `Server` = 1
+#[derive(serde::Serialize, serde::Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Client = 0,
     Server = 1,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Copy, Clone, Debug)]
+/// postcard encodes the variant index, so the declaration order is the wire
+/// format: `Free` = 0, `Licensed` = 1. the lowercase rename only affects the
+/// toml source manifest
+#[derive(serde::Serialize, serde::Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Access {
     /// anyone can play
@@ -62,7 +67,7 @@ pub enum Access {
     Licensed = 1,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     /// see path rules in conventions
     pub path: String,
@@ -70,7 +75,7 @@ pub struct FileEntry {
     pub size: u64,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AssetEntry {
     /// `namespace:name`, see conventions
     pub id: String,
@@ -78,7 +83,7 @@ pub struct AssetEntry {
     pub file: u32,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ModuleEntry {
     /// `namespace:name`, see conventions
     pub id: String,
@@ -86,7 +91,7 @@ pub struct ModuleEntry {
     pub file: u32,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct IndexRef {
     /// exact length of the index in bytes
     pub len: u64,

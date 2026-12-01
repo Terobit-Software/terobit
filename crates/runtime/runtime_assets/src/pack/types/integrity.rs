@@ -2,7 +2,7 @@ use runtime_consts::integrity::PACK;
 use serde_with::{Bytes, serde_as};
 
 #[serde_as]
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Certificate {
     /// what this key may sign
     purpose: Purpose,
@@ -48,7 +48,9 @@ pub fn pack_digest(manifest_raw: &[u8]) -> [u8; 32] {
     blake3::derive_key(PACK, manifest_raw)
 }
 
-#[derive(serde::Serialize, Copy, Clone, PartialEq, Eq, Debug)]
+/// postcard encodes the variant index, so the declaration order is the wire
+/// format: `Pack` = 0, `License` = 1
+#[derive(serde::Serialize, serde::Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Purpose {
     Pack = 0,
     License = 1,

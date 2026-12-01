@@ -21,3 +21,6 @@ pub use handle::*;
 
 mod path;
 pub use path::*;
+
+#[cfg(test)]
+mod tests;

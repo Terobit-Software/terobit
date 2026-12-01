@@ -1,14 +1,15 @@
 use runtime_consts::pack::MODULE_EXTENSION;
 use serde::Deserialize;
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+#[cfg(feature = "writer")]
+use snafu::OptionExt;
+use snafu::{ResultExt, Snafu, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
-use crate::pack::{
-    Access, AssetEntry, AssetHandle, FileEntry, HandleError, IndexRef, ManifestV1, ModuleEntry,
-    PathError, Target, validate_path,
-};
+use crate::pack::{Access, AssetHandle, HandleError, PathError, Target, validate_path};
+#[cfg(feature = "writer")]
+use crate::pack::{AssetEntry, FileEntry, IndexRef, ManifestV1, ModuleEntry};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -230,20 +231,8 @@ impl ManifestSource {
         &self.pack_version
     }
 
-    pub(crate) fn get_access(&self) -> &Access {
-        &self.access
-    }
-
     pub fn get_assets(&self) -> &BTreeMap<String, String> {
         &self.assets
-    }
-
-    pub(crate) fn get_client(&self) -> &SideAssets {
-        &self.client
-    }
-
-    pub(crate) fn get_server(&self) -> &SideAssets {
-        &self.server
     }
 
     /// directory the manifest was read from, pack paths are relative to it
@@ -370,16 +359,6 @@ impl ManifestSource {
             modules,
             index,
         })
-    }
-}
-
-impl SideAssets {
-    pub fn get_assets(&self) -> &BTreeMap<String, String> {
-        &self.assets
-    }
-
-    pub fn get_modules(&self) -> &BTreeMap<String, String> {
-        &self.modules
     }
 }
 

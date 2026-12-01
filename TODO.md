@@ -35,6 +35,9 @@ Roughly in the order they depend on each other.
   - Test: a round trip, `cargo xtask pkgen` on `basic1`, read every file back, compare bytes. Then
     add the golden files [VERSIONING](docs/formats/common/VERSIONING.md#golden-files)
     describes.
+  - Step 0 is done: `Deserialize` on the manifest, index and signature types (variant
+    order pinned by tests), `TableOfContents::from_bytes`, `CommonHeader::read_checked` for
+    the HEADER.md reading rules, and the `PackReadError` variants step 1 returns.
 
 - [ ] **F2. Signing keys and signature checks.**
   `PackSigner` can sign, but nothing loads a key (`xtask/src/pkgen.rs` has a TODO for it),
@@ -85,7 +88,7 @@ Roughly in the order they depend on each other.
     `info!`, add an `EnvFilter` so `RUST_LOG` works, and allow `debug!`/`trace!` in
     CONVENTIONS.
 
-- [ ] **C2. Fix the 16 compiler warnings in `runtime_assets`.** Mostly unused imports in
+- [x] **C2. Fix the 16 compiler warnings in `runtime_assets`.** Mostly unused imports in
   `pack/writers/tbpk.rs`, plus `PackWriter::header`'s unused `target`, the unused
   `commands` in `read_pack`, and never-used methods like `ManifestSource::get_v1`.
   `cargo fix --lib -p runtime_assets` handles 11 of them.
@@ -114,7 +117,7 @@ Roughly in the order they depend on each other.
   `readers/plugin.rs` only prove nothing panics. Test `PackReader::read_pack` directly and
   assert on the error variant.
 
-- [ ] **C10. Remove or finish stubs.** `HeaderReader` (empty), `ManifestSource::get_v1`
+- [x] **C10. Remove or finish stubs.** `HeaderReader` (empty), `ManifestSource::get_v1`
   (never called), and the `// implemented` comments in `PackWriter`.
 
 ## 3. Tooling and CI

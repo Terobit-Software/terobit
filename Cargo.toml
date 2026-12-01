@@ -49,7 +49,6 @@ zstd-sys = { version = "=2.1.2", default-features = false }
 postcard = { version = "1.2.0", features = ["alloc"] }
 serde = { version = "1.0", default-features = false }
 toml = "1.2.2"
-cap-std = "4.0.3"
 tracing-panic = "0.1.4"
 clap = { version = "4.6.10", features = ["derive"] }
 "serde_with" = "3.25.0"

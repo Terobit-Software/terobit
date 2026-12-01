@@ -1,22 +1,20 @@
 use crate::module_imports::{ModuleImportError, check_module_imports};
 use crate::pack::writers::chunker::{ChunkError, SideChunks, chunk_files};
 use crate::pack::{
-    AssetHandle, Certificate, ChunkEntry, CommonHeader, EncodeError, FileEntry, FileLocation,
-    IndexRef, IndexV1, MagicValue, ManifestV1, Purpose, SignatureV1, Signed, TableOfContents,
-    Target, TbManifest, TbPack, TbSignature, pack_digest,
+    Certificate, CommonHeader, EncodeError, FileEntry, IndexRef, IndexV1, MagicValue, ManifestV1,
+    Purpose, SignatureV1, Signed, TableOfContents, Target, TbManifest, TbPack, TbSignature,
+    pack_digest,
 };
-use crate::{ManifestLoadError, ManifestSideError, ManifestSource, SideAssets};
+use crate::{ManifestLoadError, ManifestSideError, ManifestSource};
 use ed25519_dalek::{Signer, SigningKey};
 use runtime_consts::integrity::INDEX;
 use runtime_consts::pack::{
-    DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
-    MIN_CHUNK_SIZE, TBPK_CURRENT_VERSION, TOC_LEN, ZSTD_LEVEL,
+    DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN, TBPK_CURRENT_VERSION,
+    TOC_LEN, ZSTD_LEVEL,
 };
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::File;
 use std::io::{BufWriter, Write};
-use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
@@ -239,9 +237,7 @@ impl PackSigner {
 }
 
 pub struct PackWriter {
-    // implemented
     tbpk: Option<TbPack>,
-    // implemented
     chunk_size: u32,
     /// zstd level chunks are compressed at. defaults to the manifest version's
     /// pinned level
@@ -250,7 +246,6 @@ pub struct PackWriter {
     chunks: [Option<SideChunks>; 2],
     /// `None` writes an unsigned pack
     signer: Option<PackSigner>,
-    // implemented
     manifest_source: Option<ManifestSource>,
 }
 
@@ -322,7 +317,7 @@ impl PackWriter {
         Ok(())
     }
 
-    fn header(&self, body_length: u64, target: Target) -> CommonHeader {
+    fn header(&self, body_length: u64) -> CommonHeader {
         CommonHeader::new(MagicValue::TBPK, TBPK_CURRENT_VERSION, body_length)
     }
 
@@ -533,7 +528,7 @@ impl PackWriter {
         let body_length = toc.data_offset + toc.data_len - HEADER_LEN as u64;
 
         let tbpk = TbPack {
-            header: self.header(body_length, target),
+            header: self.header(body_length),
             toc,
             index: self.get_index(target)?,
             manifest,
@@ -613,4 +608,140 @@ impl PackWriter {
 /// lowercase hex, for logging hashes and keys
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pack::IndexV1;
+    use runtime_consts::pack::{TBMAN_CURRENT_VERSION, TBSIG_CURRENT_VERSION};
+    use serde::de::DeserializeOwned;
+
+    fn basic1() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/examples/source_to_tbpk/basic1/manifest.toml")
+    }
+
+    fn ok<T, E: std::error::Error>(result: Result<T, E>) -> T {
+        match result {
+            Ok(value) => value,
+            Err(e) => panic!("{}", snafu::Report::from_error(&e)),
+        }
+    }
+
+    fn section(file: &[u8], offset: u64, len: u64) -> &[u8] {
+        match file.get(offset as usize..(offset + len) as usize) {
+            Some(bytes) => bytes,
+            None => panic!(
+                "section {offset}..+{len} is outside the {} byte file",
+                file.len()
+            ),
+        }
+    }
+
+    /// decodes exactly one `T`, with nothing left over
+    fn decode<T: DeserializeOwned>(bytes: &[u8]) -> T {
+        match postcard::take_from_bytes::<T>(bytes) {
+            Ok((value, [])) => value,
+            Ok((_, rest)) => panic!("{} trailing bytes", rest.len()),
+            Err(e) => panic!("failed to decode {}: {e}", std::any::type_name::<T>()),
+        }
+    }
+
+    /// a nested file: checks its header against its section length, then
+    /// decodes the body
+    fn decode_file<T: DeserializeOwned>(raw: &[u8], magic: MagicValue, version: u16) -> T {
+        let Some((header, _)) = raw.split_first_chunk::<{ HEADER_LEN as usize }>() else {
+            panic!("{magic} section is {} bytes", raw.len());
+        };
+        let header = ok(CommonHeader::read_checked(
+            header,
+            magic,
+            version..=version,
+            raw.len() as u64,
+        ));
+        decode(&raw[header.header_length as usize..])
+    }
+
+    /// writes `basic1` with the real writer, then reads every section back
+    /// with the step 0 decoders and compares it with what the writer built
+    fn round_trip(name: &str, target: Target, signer: Option<PackSigner>) {
+        let mut writer = PackWriter::new();
+        if let Some(signer) = signer {
+            writer = writer.with_signer(signer);
+        }
+        ok(writer.load_manifest(basic1()));
+        ok(writer.build_tbpk(target));
+        let path = std::env::temp_dir().join(format!(
+            "terobit_writer_round_trip_{}_{name}.tbpk",
+            std::process::id()
+        ));
+        ok(writer.write_tbpk_out(&path));
+        let file = std::fs::read(&path);
+        let _ = std::fs::remove_file(&path);
+        let file = ok(file);
+
+        let Some(built) = writer.tbpk.as_ref() else {
+            panic!("build_tbpk left no pack");
+        };
+
+        let Some((header, rest)) = file.split_first_chunk::<{ HEADER_LEN as usize }>() else {
+            panic!("pack is {} bytes", file.len());
+        };
+        let header = ok(CommonHeader::read_checked(
+            header,
+            MagicValue::TBPK,
+            TBPK_CURRENT_VERSION..=TBPK_CURRENT_VERSION,
+            file.len() as u64,
+        ));
+        assert_eq!(header, built.header);
+
+        let Some((toc, _)) = rest.split_first_chunk::<{ TOC_LEN as usize }>() else {
+            panic!("pack has no room for a table of contents");
+        };
+        let toc = TableOfContents::from_bytes(toc);
+        assert_eq!(toc, built.toc);
+
+        let manifest_raw = section(&file, toc.manifest_offset, toc.manifest_len);
+        assert_eq!(manifest_raw, &built.manifest.raw[..]);
+        let manifest: ManifestV1 =
+            decode_file(manifest_raw, MagicValue::TBMN, TBMAN_CURRENT_VERSION);
+        assert_eq!(manifest, built.manifest.parsed.body);
+        assert_eq!(manifest.target, target);
+
+        let signature_raw = section(&file, toc.signature_offset, toc.signature_len);
+        match &built.signature {
+            None => assert!(signature_raw.is_empty()),
+            Some(sig) => {
+                let decoded: SignatureV1 =
+                    decode_file(signature_raw, MagicValue::TBSG, TBSIG_CURRENT_VERSION);
+                assert_eq!(&decoded, sig.body());
+            }
+        }
+
+        let index_raw = section(&file, toc.index_offset, toc.index_len);
+        assert_eq!(manifest.index.len, toc.index_len);
+        assert_eq!(manifest.index.hash, blake3::derive_key(INDEX, index_raw));
+        let index: IndexV1 = decode(index_raw);
+        assert_eq!(index, built.index);
+        assert_eq!(index.files.len(), manifest.files.len());
+    }
+
+    #[test]
+    fn unsigned_client_pack_reads_back() {
+        round_trip("unsigned_client", Target::Client, None);
+    }
+
+    #[test]
+    fn signed_server_pack_reads_back() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let cert = Certificate::new(
+            Purpose::Pack,
+            key.verifying_key().to_bytes(),
+            [0; 8],
+            [0; 64],
+        );
+        let signer = ok(PackSigner::new(key, cert));
+        round_trip("signed_server", Target::Server, Some(signer));
+    }
 }

@@ -3,6 +3,9 @@ use crate::units::{KIB, MIB};
 /// size of the common header in bytes. fixed width, so it never depends on the
 /// struct layout
 pub const HEADER_LEN: u32 = 24;
+/// common header flag bits this build understands. none are defined in v1 of
+/// any format, so any set bit is rejected
+pub const KNOWN_HEADER_FLAGS: u16 = 0;
 
 pub const TBPK_CURRENT_VERSION: u16 = 1;
 pub const TBMAN_CURRENT_VERSION: u16 = 1;
