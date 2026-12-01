@@ -135,3 +135,33 @@ incremental = false
 
 [profile.ci.package."*"]
 opt-level = 0
+
+
+## Add strict clippy
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# Enable aggressive, high-value lint groups
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+
+# Safety & Panic Prevention (enforce explicit error handling)
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "warn"       # Encourages .get() over panicking []
+fallible_impl_from = "deny"
+
+# Code Cleanliness & Explicitness
+dbg_macro = "warn"
+print_stdout = "warn"           # Encourages proper logging over println!
+print_stderr = "warn"
+clone_on_ref_ptr = "warn"       # Makes Arc/Rc clones explicit via Arc::clone(&x)
+str_to_string = "warn"          # Enforces .to_owned() on &str
+implicit_clone = "warn"
