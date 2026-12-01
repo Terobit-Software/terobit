@@ -1,10 +1,13 @@
 //! Real wasm guests (hand written WAT): the flush and end of stage paths, the
-//! command status they write, and despawn notice delivery.
+//! command status they write, and despawn and contact notice delivery.
 
 use terobit_v1_abi::{
     commands::{CommandStatus, DESPAWN, STATUS_UNKNOWN_HANDLE, STATUS_UNKNOWN_OPCODE},
-    handles::{HANDLE_POOL_CAPACITY, Handle},
-    notices::{DESPAWN_NOTICE_CAPACITY, DESPAWN_NOTICES_LEN, DespawnNotices},
+    handles::{HANDLE_POOL_CAPACITY, Handle, NULL_HANDLE},
+    notices::{
+        CONTACT_NOTICE_CAPACITY, CONTACT_NOTICES_LEN, CONTACT_REMOVED, CONTACT_STOPPED,
+        ContactEvent, ContactNotices, DESPAWN_NOTICE_CAPACITY, DESPAWN_NOTICES_LEN, DespawnNotices,
+    },
 };
 
 use super::*;
@@ -125,6 +128,8 @@ impl Guest {
         world.init_resource::<ModuleDespawnLog>();
         world.add_observer(on_module_owned_removed);
         world.add_observer(crate::owned::on_foreign_held_removed);
+        world.init_resource::<crate::contacts::ContactRouting>();
+        world.add_observer(crate::contacts::on_owned_collider_removed);
         Self {
             store,
             instance,
@@ -610,4 +615,116 @@ fn a_trapping_reserve_is_an_error() {
     };
     let result = with_world(&mut g.store, &mut g.world, |store| func.call(store, ()));
     assert!(result.is_err(), "the trap in reserve propagates");
+}
+
+/// A guest with only a handle pool and `contacts_export`, normally a contact
+/// notice buffer at 1024 (or wherever `set_contacts_ptr` moves it).
+fn contacts_guest(contacts_export: &str) -> Guest {
+    Guest::from_wat(&format!(
+        r#"
+(module
+  (memory (export "memory") 1)
+  (global $contacts (mut i32) (i32.const 1024))
+  (func (export "_terobit_v1_handle_pool_ptr") (result i32) (i32.const 32768))
+  (func (export "set_contacts_ptr") (param i32) (global.set $contacts (local.get 0)))
+  {contacts_export}
+)
+"#
+    ))
+}
+
+const CONTACTS_AT: usize = 1024;
+
+fn queue_contacts(g: &mut Guest, n: u32) {
+    for slot in 0..n {
+        g.store.data_mut().contacts.push(ContactEvent {
+            kind: CONTACT_STOPPED,
+            flags: CONTACT_REMOVED,
+            this: Handle {
+                slot,
+                generation: 2,
+            },
+            other: NULL_HANDLE,
+            point: [0.0; 3],
+            normal: [0.0; 3],
+        });
+    }
+}
+
+fn contact_notices(g: &mut Guest) -> ContactNotices {
+    bytemuck::pod_read_unaligned(&g.memory()[CONTACTS_AT..CONTACTS_AT + CONTACT_NOTICES_LEN])
+}
+
+#[test]
+fn contact_notices_are_written_before_a_stage_even_without_despawn_notices() {
+    let mut g = contacts_guest(
+        r#"(func (export "_terobit_v1_contact_notices_ptr") (result i32) (global.get $contacts))"#,
+    );
+    let total = CONTACT_NOTICE_CAPACITY as u32 + 3;
+    queue_contacts(&mut g, total);
+
+    deliver_notices(&g.instance, &mut g.store, &mut g.world);
+    let first = contact_notices(&mut g);
+    assert_eq!(first.count as usize, CONTACT_NOTICE_CAPACITY);
+    assert_eq!(first.overflow, 1);
+    assert_eq!(first.events[0].this.slot, 0);
+
+    deliver_notices(&g.instance, &mut g.store, &mut g.world);
+    let second = contact_notices(&mut g);
+    assert_eq!((second.count, second.overflow), (3, 0));
+    assert_eq!(second.events[2].this.slot, total - 1);
+
+    deliver_notices(&g.instance, &mut g.store, &mut g.world);
+    assert_eq!(contact_notices(&mut g), ContactNotices::EMPTY);
+}
+
+#[test]
+fn a_contact_buffer_that_doesnt_fit_keeps_them_queued_and_does_not_trap() {
+    let mut g = contacts_guest(
+        r#"(func (export "_terobit_v1_contact_notices_ptr") (result i32) (global.get $contacts))"#,
+    );
+    queue_contacts(&mut g, 2);
+    let set = match g
+        .instance
+        .get_typed_func::<i32, ()>(&mut g.store, "set_contacts_ptr")
+    {
+        Ok(f) => f,
+        Err(e) => panic!("no setter: {e:?}"),
+    };
+    // past the end, wrapping, and a buffer that runs one byte off the end
+    for ptr in [-1, -8, 65_536 - CONTACT_NOTICES_LEN as i32 + 1, 65_536] {
+        if let Err(e) = set.call(&mut g.store, ptr) {
+            panic!("setter trapped: {e:?}");
+        }
+        deliver_notices(&g.instance, &mut g.store, &mut g.world);
+        assert_eq!(g.store.data().contacts().len(), 2);
+    }
+    // a buffer that ends exactly at the end of memory is fine
+    if let Err(e) = set.call(&mut g.store, 65_536 - CONTACT_NOTICES_LEN as i32) {
+        panic!("setter trapped: {e:?}");
+    }
+    deliver_notices(&g.instance, &mut g.store, &mut g.world);
+    assert!(g.store.data().contacts().is_empty());
+}
+
+#[test]
+fn a_trapping_contact_export_keeps_them_queued_and_a_missing_one_drops_them() {
+    let mut g = contacts_guest(
+        r#"(func (export "_terobit_v1_contact_notices_ptr") (result i32) unreachable)"#,
+    );
+    queue_contacts(&mut g, 2);
+    deliver_notices(&g.instance, &mut g.store, &mut g.world);
+    assert_eq!(g.store.data().contacts().len(), 2);
+
+    // the wrong signature is no export the host can use
+    for export in [
+        "",
+        r#"(func (export "_terobit_v1_contact_notices_ptr") (param i32) (result i32) (i32.const 0))"#,
+        r#"(global (export "_terobit_v1_contact_notices_ptr") i32 (i32.const 1024))"#,
+    ] {
+        let mut g = contacts_guest(export);
+        queue_contacts(&mut g, 2);
+        deliver_notices(&g.instance, &mut g.store, &mut g.world);
+        assert!(g.store.data().contacts().is_empty(), "{export}");
+    }
 }

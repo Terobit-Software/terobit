@@ -1,5 +1,7 @@
 //! the rapier world and which entity is which rapier object
 
+use std::collections::HashMap;
+
 use bevy_ecs::entity::{Entity, EntityHashMap};
 use bevy_ecs::resource::Resource;
 use bevy_math::{Quat, Vec3};
@@ -8,6 +10,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
 
 use crate::components::{BodyKind, PhysicsVelocity};
+use crate::contacts::{ContactEvent, RemovedCollider};
 
 /// a pose in Bevy's types: what physics writes to a `Transform`
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -96,6 +99,14 @@ pub struct PhysicsWorld {
     pub(crate) rapier: rapier3d::prelude::PhysicsWorld,
     pub(crate) bodies: EntityHashMap<BodyEntry>,
     pub(crate) colliders: EntityHashMap<ColliderHandle>,
+    /// colliders removed since the last step, whose stops that step reports
+    pub(crate) removed_colliders: HashMap<ColliderHandle, RemovedCollider>,
+    /// the last step's contact events, sorted and capped
+    pub(crate) contact_events: Vec<ContactEvent>,
+    /// events the last step had past the cap
+    pub(crate) contact_events_dropped: u32,
+    /// steps run since the world was made
+    pub(crate) steps: u64,
     /// teleports applied, for tests
     #[cfg(test)]
     pub(crate) teleports: u32,
@@ -125,6 +136,25 @@ impl PhysicsWorld {
     /// colliders the sync made, the same as rapier's collider count
     pub fn collider_count(&self) -> usize {
         self.colliders.len()
+    }
+
+    /// the contact and sensor events of the last step, between colliders
+    /// where at least one reports events: stops first, then starts, each
+    /// by the pair's spawn order, at most `MAX_CONTACT_EVENTS_PER_TICK`.
+    /// valid from `SyncOut` of a tick until the next tick's step clears it
+    pub fn contact_events(&self) -> &[ContactEvent] {
+        &self.contact_events
+    }
+
+    /// how many of the last step's events were past the cap and dropped
+    pub fn contact_events_dropped(&self) -> u32 {
+        self.contact_events_dropped
+    }
+
+    /// steps run since the world was made, so a reader can tell a new
+    /// tick's [`contact_events`](Self::contact_events) from ones it saw
+    pub fn steps(&self) -> u64 {
+        self.steps
     }
 
     /// the entity a rapier body or collider belongs to, from its `user_data`

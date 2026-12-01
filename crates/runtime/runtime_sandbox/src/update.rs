@@ -6,6 +6,7 @@ use terobit_v1_abi::endpoints;
 use crate::{
     HostState, RuntimeSandboxResource,
     commands::read_and_apply_commands,
+    contacts::{route_contacts, write_contact_notices},
     frame_info::write_cached,
     handles::service_pool,
     host::{mirror, state::with_world},
@@ -13,10 +14,21 @@ use crate::{
     owned::{ModuleDespawnLog, ModuleId, drain_despawns, write_notices},
 };
 
+/// Writes the next batch of despawn notices, then of contact notices, into
+/// the guest.
+pub(crate) fn deliver_notices(
+    instance: &wasmtime::Instance,
+    store: &mut wasmtime::Store<HostState>,
+    world: &mut World,
+) {
+    deliver_despawn_notices(instance, store, world);
+    write_contact_notices(instance, store);
+}
+
 /// Frees slots of entities removed since the last look, then writes the next
 /// batch of despawn notices into the guest. A guest without the export can't
 /// read them, so its queue is dropped.
-pub(crate) fn deliver_notices(
+fn deliver_despawn_notices(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
     world: &mut World,
@@ -163,8 +175,11 @@ pub fn pre_physics_update(world: &mut World) {
     call_entrypoint(world, Stage::PrePhysics);
 }
 
-/// the post-physics stage, once per tick in `FixedUpdate`
+/// the post-physics stage, once per tick in `FixedUpdate`. the tick's
+/// contact events are queued for their modules first, so they arrive in
+/// this stage
 pub fn post_physics_update(world: &mut World) {
+    route_contacts(world);
     call_entrypoint(world, Stage::PostPhysics);
 }
 

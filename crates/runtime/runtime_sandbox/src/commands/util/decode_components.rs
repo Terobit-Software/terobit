@@ -595,6 +595,7 @@ pub fn encode_collider(c: &PhysicsCollider) -> collider::Collider {
         sensor: u32::from(c.sensor()),
         memberships: groups.memberships,
         filter: groups.filter,
+        report_events: u32::from(c.report_events()),
     }
 }
 
@@ -826,6 +827,7 @@ fn decode_collider(
         ensure!(part.to_bits() == 0, UnusedSizeSnafu { id, index });
     }
     let sensor = flag(id, "sensor", c.sensor)?;
+    let report_events = flag(id, "report_events", c.report_events)?;
     let shape = match c.shape {
         COLLIDER_SHAPE_CUBOID => PhysicsCollider::cuboid(x, y, z),
         COLLIDER_SHAPE_SPHERE => PhysicsCollider::sphere(x),
@@ -838,10 +840,13 @@ fn decode_collider(
         .and_then(|s| s.with_restitution(c.restitution))
         .context(PhysicsSnafu { id })?;
     // every pair of masks is valid
-    Ok(collider.with_sensor(sensor).with_groups(CollisionGroups {
-        memberships: c.memberships,
-        filter: c.filter,
-    }))
+    Ok(collider
+        .with_sensor(sensor)
+        .with_report_events(report_events)
+        .with_groups(CollisionGroups {
+            memberships: c.memberships,
+            filter: c.filter,
+        }))
 }
 
 /// Decodes a `REMOVE` payload's list of `u32` (LE) component ids. Fails if the

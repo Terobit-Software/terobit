@@ -194,6 +194,16 @@ impl HandleTable {
         Ok(handle)
     }
 
+    /// The read-only handle the module already holds to `entity`, if any.
+    pub fn held_foreign(&self, entity: Entity) -> Option<Handle> {
+        let slot = *self.foreign.get(&entity)?;
+        let entry = self.slots.get(slot as usize)?;
+        (entry.state == SlotState::Foreign(entity)).then_some(Handle {
+            slot,
+            generation: entry.generation,
+        })
+    }
+
     /// The entity a bound or foreign `handle` names. Doesn't check that it
     /// still exists in the world.
     pub fn entity_of(&self, handle: Handle) -> Option<Entity> {

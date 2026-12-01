@@ -148,7 +148,15 @@ Roughly in the order they depend on each other.
     `handle_get` and dropped with `handle_release`, despawn notices through the
     `ForeignHeld` marker, `STATUS_READ_ONLY_HANDLE`, the foreign handle and per-stage
     query caps, `terobit_v1::physics`, and a second module in `physics_cubes1`.
-  - Step 5: contact notices, capped per tick.
+  - Step 5 is done: contact and sensor events. `report_events` on `Collider` (44 bytes)
+    and `PhysicsCollider` turns on rapier's collision events; physics collects each
+    tick's into `PhysicsWorld::contact_events`, sorted (stops first, then spawn order)
+    and capped at `MAX_CONTACT_EVENTS_PER_TICK`, with a point and normal on solid
+    starts. The sandbox routes them right before post-physics into per-module queues
+    (`MAX_MODULE_CONTACT_NOTICES`), written before every stage as `ContactNotices`
+    (6,156 bytes, 128 events of 48), with `other` as the module's own handle, a
+    read-only handle or null. `terobit_v1::physics::contacts()`, the `sandbox_paths`
+    fuzzer routing them, and a sensor zone and hopper contacts in `physics_cubes1`.
   - Step 6: mesh colliders (convex hulls and triangle meshes from pack assets).
   - Step 7: joints and character controllers.
   - Step 8: hardening: fuzzing the new components and host calls, limits under load, SDK

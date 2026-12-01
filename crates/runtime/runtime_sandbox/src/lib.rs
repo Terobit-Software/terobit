@@ -24,6 +24,7 @@ pub enum SandboxSystems {
 #[doc(hidden)]
 pub mod bench_support;
 pub mod commands;
+pub mod contacts;
 pub mod direct;
 pub mod frame_info;
 #[cfg(any(test, feature = "fuzzing"))]
@@ -80,6 +81,7 @@ impl ModuleInstance {
         state.handles = handles::HandleTable::default();
         state.queries = direct::QueryRegistry::default();
         state.mirrors = mirror::MirrorRegistry::default();
+        state.contacts = contacts::ContactQueue::default();
     }
 }
 
@@ -149,6 +151,8 @@ impl Plugin for RuntimeSandboxPlugin {
         app.init_resource::<owned::ModuleDespawnLog>();
         app.add_observer(owned::on_module_owned_removed);
         app.add_observer(owned::on_foreign_held_removed);
+        app.init_resource::<contacts::ContactRouting>();
+        app.add_observer(contacts::on_owned_collider_removed);
         mirror::journal::observe_structure(app.world_mut());
         app.add_observer(observe_load_module_event);
         app.add_observer(observe_pack_read_event);

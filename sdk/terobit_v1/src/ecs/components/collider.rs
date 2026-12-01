@@ -27,6 +27,7 @@ pub struct Collider {
     sensor: u32,
     memberships: u32,
     filter: u32,
+    report_events: u32,
 }
 
 impl Component for Collider {
@@ -49,6 +50,7 @@ impl Collider {
             sensor: 0,
             memberships: u32::MAX,
             filter: u32::MAX,
+            report_events: 0,
         }
     }
 
@@ -114,14 +116,24 @@ impl Collider {
     /// Which collision groups this collider is in, and which it touches. Two
     /// colliders touch when each one's `memberships` shares a bit with the
     /// other's `filter`. Every collider starts in all groups, touching all.
-    /// The shape tag and sizes, for physics queries.
-    pub(crate) fn shape_parts(&self) -> (u32, [f32; 3]) {
-        (self.shape, self.size)
-    }
-
     pub fn groups(mut self, memberships: u32, filter: u32) -> Self {
         self.memberships = memberships;
         self.filter = filter;
         self
+    }
+
+    /// Sends this module a contact notice whenever this collider starts or
+    /// stops touching another one, sensors included, read with
+    /// [`physics::contacts`](crate::physics::contacts) in the post-physics
+    /// stage. Off by default. Changing it on an existing collider takes
+    /// effect at the next physics tick.
+    pub fn report_events(mut self) -> Self {
+        self.report_events = 1;
+        self
+    }
+
+    /// The shape tag and sizes, for physics queries.
+    pub(crate) fn shape_parts(&self) -> (u32, [f32; 3]) {
+        (self.shape, self.size)
     }
 }

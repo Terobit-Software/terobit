@@ -2,9 +2,11 @@
 //! step, `SyncOut` after it, and observers that remove rapier objects the
 //! moment their components go.
 //!
-//! every list of changes is sorted by [`spawn_order`] before it reaches
-//! rapier, so the order rapier sees them in, and so its results, is the same
-//! on every run of the same build
+//! every list of changes is sorted by spawn order (entity index, then
+//! generation) before it reaches rapier, so fresh entities get handles in
+//! the order they were spawned, and the order rapier sees them in, and so
+//! its results, is the same on every run of the same build. not `Entity`'s
+//! own `Ord`, which compares opaque bits that run against spawn order
 
 use bevy_ecs::prelude::{
     Added, Changed, DetectChanges, DetectChangesMut, Entity, On, Or, Query, Ref, Remove, Res,
@@ -14,8 +16,8 @@ use bevy_time::{Fixed, Time};
 use bevy_transform::components::Transform;
 use rapier3d::math::{Pose, Vector};
 use rapier3d::prelude::{
-    ColliderBuilder, Group, InteractionGroups, InteractionTestMode, LockedAxes as RapierLocks,
-    RigidBodyActivation, RigidBodyBuilder, RigidBodyType,
+    ActiveEvents, ColliderBuilder, Group, InteractionGroups, InteractionTestMode,
+    LockedAxes as RapierLocks, RigidBodyActivation, RigidBodyBuilder, RigidBodyType,
 };
 use runtime_assets::pack::PhysicsV1;
 use tracing::{debug, warn};
@@ -27,15 +29,8 @@ use crate::components::{
     BodyKind, LockedAxes, PhysicsBody, PhysicsCollider, PhysicsExternalForce,
     PhysicsExternalImpulse, PhysicsVelocity,
 };
+use crate::contacts::{Collector, RemovedCollider, spawn_order};
 use crate::world::{BodyEntry, PhysicsWorld, TickPose, user_data};
-
-/// the order rapier is told about entities in: by index, then generation.
-/// fresh entities come in the order they were spawned, so the first one
-/// spawned gets the first handle. not `Entity`'s own `Ord`, which compares
-/// opaque bits that run against spawn order
-fn spawn_order(entity: &Entity) -> (u32, u32) {
-    (entity.index_u32(), entity.generation().to_bits())
-}
 
 fn body_type(kind: BodyKind) -> RigidBodyType {
     match kind {
@@ -79,6 +74,16 @@ fn groups(collider: &PhysicsCollider) -> InteractionGroups {
     )
 }
 
+/// rapier's event flags for a collider: collision events (sensors too) when
+/// it reports them, nothing otherwise
+pub(crate) fn active_events(collider: &PhysicsCollider) -> ActiveEvents {
+    if collider.report_events() {
+        ActiveEvents::COLLISION_EVENTS
+    } else {
+        ActiveEvents::empty()
+    }
+}
+
 fn collider_builder(collider: &PhysicsCollider) -> ColliderBuilder {
     let builder = ColliderBuilder::new(crate::query::shared_shape(collider.shape()));
     builder
@@ -87,6 +92,7 @@ fn collider_builder(collider: &PhysicsCollider) -> ColliderBuilder {
         .restitution(collider.restitution())
         .sensor(collider.sensor())
         .collision_groups(groups(collider))
+        .active_events(active_events(collider))
 }
 
 /// the rapier pose of `transform`, or the origin with a warning if it isn't
@@ -252,6 +258,7 @@ pub(crate) fn sync_colliders(
                     rc.set_restitution(collider.restitution());
                     rc.set_sensor(collider.sensor());
                     rc.set_collision_groups(groups(collider));
+                    rc.set_active_events(active_events(collider));
                 }
             }
             None => {
@@ -460,9 +467,24 @@ pub(crate) fn sync_impulses(impulses: WrittenImpulses, mut world: ResMut<Physics
     }
 }
 
-/// one rapier step. its length was set by [`apply_settings`]
+/// one rapier step. its length was set by [`apply_settings`]. the last
+/// tick's contact events are replaced by this one's
 pub(crate) fn step(mut world: ResMut<PhysicsWorld>) {
-    world.rapier.step();
+    let world = &mut *world;
+    let collector = Collector::new(&world.removed_colliders);
+    world.rapier.step_with_events(&(), &collector);
+    let (events, dropped) = collector.finish();
+    // their stops were reported in this step
+    world.removed_colliders.clear();
+    if dropped > 0 {
+        warn!(
+            "Physics had {} contact events this tick, dropping the last {dropped}",
+            events.len() as u64 + u64::from(dropped)
+        );
+    }
+    world.contact_events = events;
+    world.contact_events_dropped = dropped;
+    world.steps = world.steps.wrapping_add(1);
 }
 
 /// `v` with its length at most `max`, or zero if it isn't finite. scaled a
@@ -566,7 +588,16 @@ pub(crate) fn on_collider_removed(
     let Some(handle) = world.colliders.remove(&entity) else {
         return;
     };
-    world.rapier.remove_collider(handle);
+    // the stop for anything it was touching comes in the next step, when it
+    // is gone from rapier
+    if let Some(removed) = world.rapier.remove_collider(handle) {
+        let reports = removed
+            .active_events()
+            .contains(ActiveEvents::COLLISION_EVENTS);
+        world
+            .removed_colliders
+            .insert(handle, RemovedCollider { entity, reports });
+    }
 }
 
 /// a `PhysicsExternalForce` was removed: the body stops feeling it now

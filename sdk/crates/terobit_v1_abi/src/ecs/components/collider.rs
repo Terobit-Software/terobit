@@ -13,19 +13,26 @@
 /// | 28     | `u32` (LE) | sensor, 0 or 1: detects overlaps, never pushes    |
 /// | 32     | `u32` (LE) | memberships, the groups this collider is in       |
 /// | 36     | `u32` (LE) | filter, the groups it touches                     |
+/// | 40     | `u32` (LE) | report_events, 0 or 1: send contact notices       |
 ///
 /// Every size is a radius, half extent or half height in meters, from
 /// `MIN_SHAPE_SIZE` (0.01) to `MAX_SHAPE_SIZE` (1,000). Size parts a shape
 /// doesn't use must be 0. Two colliders touch when each one's memberships
 /// share a bit with the other's filter.
 ///
+/// With `report_events` 1, the module that owns this entity gets a contact
+/// notice (see [`ContactNotices`](crate::notices::ContactNotices)) each time
+/// this collider starts or stops touching another one, sensors included.
+/// Off, it gets none for this collider, though the other collider's module
+/// still may for its own.
+///
 /// The HOST rejects the buffer it is in unless the shape is known, every
 /// size it uses is in range and the rest are 0, every float is finite, the
 /// density is from `MIN_DENSITY` (0.001) to `MAX_DENSITY` (100,000), the
 /// friction is from 0 to `MAX_FRICTION` (10), the restitution is from 0 to
-/// 1, and sensor is 0 or 1. Scale on the `Transform` is ignored: this sets
-/// the size. Adding a collider to an entity with no `Transform` also gives it
-/// an identity one.
+/// 1, and sensor and report_events are 0 or 1. Scale on the `Transform` is
+/// ignored: this sets the size. Adding a collider to an entity with no
+/// `Transform` also gives it an identity one.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Collider {
@@ -37,9 +44,10 @@ pub struct Collider {
     pub sensor: u32,
     pub memberships: u32,
     pub filter: u32,
+    pub report_events: u32,
 }
 pub const COLLIDER_COMPONENT_ID: u32 = 7;
-const _: () = assert!(core::mem::size_of::<Collider>() == 40);
+const _: () = assert!(core::mem::size_of::<Collider>() == 44);
 
 /// A box. `size` is its half extents along X, Y and Z.
 pub const COLLIDER_SHAPE_CUBOID: u32 = 0;

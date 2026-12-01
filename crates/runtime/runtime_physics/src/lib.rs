@@ -21,6 +21,7 @@ use runtime_consts::physics::{MAX_PHYSICS_TICKS_PER_FRAME, MAX_TICK_RATE, MIN_TI
 use tracing::info;
 
 mod components;
+mod contacts;
 mod interpolate;
 mod query;
 mod sync;
@@ -36,6 +37,7 @@ pub use components::{
     BodyKind, ColliderShape, CollisionGroups, LockedAxes, PhysicsBody, PhysicsCollider,
     PhysicsExternalForce, PhysicsExternalImpulse, PhysicsValueError, PhysicsVelocity,
 };
+pub use contacts::{ContactEvent, ContactKind, ContactPoint};
 pub use query::{
     OverlapRequest, QueryFilterSpec, QueryHit, QueryRequestError, QueryShape, RayRequest,
     ShapeCastRequest,

@@ -1,5 +1,8 @@
 //! Physics queries: raycasts, shape casts and overlaps against every
-//! collider in the world, this module's and everyone else's.
+//! collider in the world, this module's and everyone else's. And contact
+//! notices: [`contacts`] lists when this module's colliders that
+//! [report events](crate::ecs::components::Collider::report_events) started
+//! or stopped touching something.
 //!
 //! ```ignore
 //! use terobit_v1::physics::{self, Target};
@@ -22,6 +25,9 @@
 //! queries per stage.
 
 use core::fmt;
+
+mod contacts;
+pub use contacts::{ContactEvent, ContactKind, Contacts, contacts};
 
 use terobit_v1_abi::{
     ecs::physics::{

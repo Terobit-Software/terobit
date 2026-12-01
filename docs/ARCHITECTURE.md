@@ -183,9 +183,10 @@ whole and reported back, never a panic. The ABI lives in `terobit_v1_abi`, the R
    frame fields, then pre-physics and post-physics once per physics tick (0 to 4 times,
    in `FixedUpdate` around the physics step, see
    [PHYSICS](PHYSICS.md#the-fixed-tick)), then pre-render (in `Update`). The tick fields
-   are written again before each physics stage call. Before each stage call the host
-   frees slots of entities that were removed, writes the next batch of despawn notices
-   and tops up the pool, so a frame of four ticks does this ten times and a notice is
+   are written again before each physics stage call. Right before post-physics the
+   tick's contact events are queued for the modules they are about. Before each stage
+   call the host frees slots of entities that were removed, writes the next batch of
+   despawn notices and of contact notices and tops up the pool, so a frame of four ticks does this ten times and a notice is
    still delivered once. During the call the module may read and write its entities'
    components through DIRECT queries and its MIRROR copies. Mirrors are synced before
    the call and written back after it, then the command buffer is applied and its status
@@ -340,6 +341,34 @@ stages. A module without the export gets none, and its queue is dropped. The SDK
 
 As a fallback, a command that names a bound handle whose entity is gone frees the slot
 and queues a notice too, instead of leaking it.
+
+### Contact notices
+
+When a collider with `report_events` starts or stops touching another one, the module
+that owns its entity is told (`contacts.rs` in the sandbox, `ContactNotices` in
+`terobit_v1_abi::notices`, [PHYSICS](PHYSICS.md#contact-notices)). Physics buffers each
+tick's events in `PhysicsWorld`; right before the post-physics stage, `route_contacts`
+queues each one for the modules that own one of its two entities with a collider that
+reports, as `this`, with `other` the module's own handle, a read-only handle (the
+query's, under the same cap) or null. An observer on removing `PhysicsCollider` keeps
+who owned a removed collider in `ContactRouting`, since its stop comes in the next step,
+after `ModuleOwned` is gone. Each module's queue holds at most
+`MAX_MODULE_CONTACT_NOTICES` (4,096); past that new events are counted as dropped.
+
+Before each stage the host writes the next batch to `_terobit_v1_contact_notices_ptr`,
+replacing the last stage's:
+
+| bytes                   | field                                                |
+|-------------------------|------------------------------------------------------|
+| `u32` (LE)              | `count`, at most 128                                 |
+| `u32` (LE)              | `overflow`, 1 if more stay queued, else 0            |
+| `u32` (LE)              | `dropped`, events lost to the queue cap since the last write |
+| `[ContactEvent; 128]`   | `events`, 48 bytes each, only `..count` are valid    |
+
+6,156 bytes. As with despawn notices, a module without the export gets none (and no
+read-only handles are handed out for it), one whose buffer doesn't fit in its memory or
+whose export traps keeps them queued, and the host never reads the buffer back. The
+SDK's `physics::contacts()` returns them as typed `ContactEvent`s.
 
 ### Queries (DIRECT mode)
 
@@ -511,7 +540,8 @@ rejects the whole buffer it's in.
 The physics components are decoded through `runtime_physics`'s own constructors, so host
 and module values follow one set of rules; their layouts and rules are in
 [PHYSICS](PHYSICS.md#abi-components-step-3). The sandbox depends on `runtime_physics`,
-never the other way round. A buffer that would give a module more than
+never the other way round. The `Collider`'s `report_events` (step 5) turns on contact notices for it. A buffer
+that would give a module more than
 `MAX_MODULE_BODIES` bodies or `MAX_MODULE_COLLIDERS` colliders is rejected with
 `LIMIT_REACHED`. DIRECT `set` and MIRROR writeback of a physics component only write a
 value that differs, so rewriting an unchanged one doesn't wake a body or reapply its

@@ -80,4 +80,11 @@ pub const MAX_MODULE_MIRROR_BYTES: u64 = 64 * MIB;
 /// full, so a burst of spawns can't grow it without bound
 pub const MAX_MIRROR_JOURNAL: usize = 16_384;
 
+/// most contact events queued for one module and not yet written to it.
+/// each stage writes up to the ABI's per-buffer capacity, so a module that
+/// gets more events a tick than that falls behind; past this the newest
+/// are dropped and counted. four ticks of the world's
+/// `physics::MAX_CONTACT_EVENTS_PER_TICK`, about 192 KiB
+pub const MAX_MODULE_CONTACT_NOTICES: u32 = 4_096;
+
 const _: () = assert!(MAX_MODULE_FOREIGN_HANDLES <= MAX_MODULE_HANDLES);

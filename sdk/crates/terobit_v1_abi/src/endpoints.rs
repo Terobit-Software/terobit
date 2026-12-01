@@ -120,6 +120,19 @@ pub const COMMAND_STATUS_PTR_ENDPOINT: &str = "_terobit_v1_command_status_ptr";
 /// (nothing) -> (pointer to despawn notices)
 pub const DESPAWN_NOTICES_PTR_ENDPOINT: &str = "_terobit_v1_despawn_notices_ptr";
 
+// contact notices:
+//   before each update stage the host writes one
+//   `crate::notices::ContactNotices` to `ptr`. a guest without this export
+//   gets no contact notices.
+
+/// Pointer to the contact notices in guest memory. See
+/// [`crate::notices::ContactNotices`] for the layout.
+///
+/// `fn()` -> `i32`
+///
+/// (nothing) -> (pointer to contact notices)
+pub const CONTACT_NOTICES_PTR_ENDPOINT: &str = "_terobit_v1_contact_notices_ptr";
+
 // mirrors:
 //   when a mirrored query needs more rows than its header's `capacity`, the
 //   host asks the guest to grow its columns, then re-reads the whole header.

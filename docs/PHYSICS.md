@@ -3,7 +3,7 @@
 How physics works in terobit, what's built, and what's still to come. Open work is
 tracked as [F12](../TODO.md) in the TODO.
 
-**State:** step 4 (queries). Modules make and drive bodies with the `RigidBody`,
+**State:** step 5 (contact notices). Modules make and drive bodies with the `RigidBody`,
 `Collider`, `Velocity`, `ExternalForce` and `ExternalImpulse` components, decoded into the
 host components `PhysicsBody`, `PhysicsCollider`, `PhysicsVelocity`,
 `PhysicsExternalForce` and `PhysicsExternalImpulse`. They are synced into rapier, stepped
@@ -11,7 +11,8 @@ at the realm's tick rate and written back to `Transform`s and velocities, at mos
 ticks a frame, with the client drawing between ticks. Modules' pre-physics and
 post-physics stages run once per tick around the step. Modules can raycast, shape cast
 and overlap against every collider, and get read-only handles to entities they don't
-own. Contact notices come next.
+own. Colliders that ask for it send their module contact notices when they start or
+stop touching something. Mesh colliders come next.
 
 ## Engine
 
@@ -72,7 +73,7 @@ frame
  │    ├─ PhysicsSystems::Step                 one rapier step, 1 / tick_rate seconds
  │    ├─ PhysicsSystems::SyncOut              speed limit, body poses back to Transform,
  │    │                                       velocities to Velocity, impulses to zero
- │    ├─ queue contact notices               (step 5)
+ │    ├─ route contact events                 first thing in the post-physics system
  │    └─ SandboxSystems::PostPhysics          module post-physics stage
  ├─ Update       module pre-render stage
  ├─ PostUpdate   client only: interpolate drawn Transforms between the last two ticks,
@@ -161,7 +162,7 @@ and the sync never checks again. `PhysicsBody` and `PhysicsCollider` require a
 | component         | what it holds                                                    |
 |-------------------|------------------------------------------------------------------|
 | `PhysicsBody`     | kind: dynamic, fixed, kinematic by position or kinematic by velocity. Gravity scale (±`MAX_GRAVITY_SCALE`), linear and angular damping (0 to `MAX_DAMPING`), locked axes, CCD, can sleep |
-| `PhysicsCollider` | a cuboid, sphere, capsule or cylinder (capsules and cylinders along y), every size from `MIN_SHAPE_SIZE` to `MAX_SHAPE_SIZE`. Density (`MIN_DENSITY` to `MAX_DENSITY`, default 1 kg/m³ like rapier), friction (0 to `MAX_FRICTION`, default 0.5), restitution (0 to 1), sensor, collision groups |
+| `PhysicsCollider` | a cuboid, sphere, capsule or cylinder (capsules and cylinders along y), every size from `MIN_SHAPE_SIZE` to `MAX_SHAPE_SIZE`. Density (`MIN_DENSITY` to `MAX_DENSITY`, default 1 kg/m³ like rapier), friction (0 to `MAX_FRICTION`, default 0.5), restitution (0 to 1), sensor, collision groups, report events (off by default) |
 | `PhysicsVelocity` | linear (m/s) and angular (rad/s) velocity, each finite and at most `MAX_LINEAR_SPEED` or `MAX_ANGULAR_SPEED` long |
 | `PhysicsExternalForce` | a force (N) and torque (N·m), each at most `MAX_FORCE` long |
 | `PhysicsExternalImpulse` | a linear (N·s) and angular (N·m·s) impulse, each at most `MAX_IMPULSE` long |
@@ -209,7 +210,7 @@ value the constructor refuses (NaN, infinity, out of range).
 | 20     | `u32` | `ccd`             | 0 or 1                                       |
 | 24     | `u32` | `can_sleep`       | 0 or 1                                       |
 
-**`Collider`, id 7, 40 bytes**
+**`Collider`, id 7, 44 bytes**
 
 | offset | type       | field         | rule                                        |
 |--------|------------|---------------|---------------------------------------------|
@@ -221,6 +222,7 @@ value the constructor refuses (NaN, infinity, out of range).
 | 28     | `u32`      | `sensor`      | 0 or 1                                      |
 | 32     | `u32`      | `memberships` | any                                         |
 | 36     | `u32`      | `filter`      | any                                         |
+| 40     | `u32`      | `report_events` | 0 or 1: contact notices for this collider (step 5) |
 
 **`Velocity` (8), `ExternalForce` (9), `ExternalImpulse` (10), 24 bytes each**
 
@@ -401,11 +403,110 @@ carries a read-only handle in the module's own table (`SlotState::Foreign`), wit
   (`terobit_v1_abi::handles`) for anything else: `OUT_OF_BOUNDS` -1, `BAD_LENGTH` -2,
   `UNKNOWN_COMPONENT` -3, `STALE` -4, `NOT_FOREIGN` -5, `UNAVAILABLE` -6
 
-## Contact notices (step 5)
+## Contact notices
 
-Started and stopped touching, queued per module per tick and written before the
-post-physics stage like despawn notices, at most `MAX_CONTACT_EVENTS_PER_TICK` per tick
-with an overflow flag.
+A collider built with `report_events` (`PhysicsCollider::with_report_events`, the ABI
+`Collider`'s `report_events` 1, the SDK's `Collider::report_events()`) has rapier track
+when it starts and stops touching other colliders, through
+`ActiveEvents::COLLISION_EVENTS`. Sensors use the same flag: entering and leaving one is
+a start and a stop. Changing the flag (DIRECT `set` or `INSERT`) reaches rapier at the
+next `SyncIn`.
+
+### In physics
+
+`sync::step` hands rapier a collector (`contacts.rs`) that buffers each event with its
+two entities, and replaces `PhysicsWorld::contact_events` with the step's list, so it is
+read after `SyncOut` and cleared by the next step. `PhysicsWorld::steps` counts steps, so
+a reader can tell a new tick's list from one it has seen. Each `ContactEvent` has:
+
+- `kind`: started or stopped
+- `a` and `b`: the two entities, `a` the one spawned first, and whether each one's
+  collider reports events (rapier reports a pair when either does)
+- `sensor`: one of them is a sensor
+- `removed`: a stop because a collider was removed (its component, or its entity
+  despawned). rapier gives it in the next step, after the collider is gone from its sets,
+  so the removal observer keeps the collider's entity and flag in `PhysicsWorld` until
+  that step
+- `contact`, on starts between two solid colliders only: the deepest contact point,
+  halfway between the two surfaces, and the unit normal from `a` toward `b`. Cheap:
+  rapier passes the contact pair with the event, and the point is two transforms of its
+  deepest contact. Sensors compute no contacts and a stop has none left, so they have
+  none. Both are where the narrow phase found them during the step, before the step's
+  motion, so they can trail the written pose by up to a tick
+
+The list is sorted by kind (stops first: a removal is noticed at the start of the step,
+before any new touch), then by the pair's spawn order, and capped at
+`MAX_CONTACT_EVENTS_PER_TICK`; `contact_events_dropped` counts the rest, with a warning.
+
+rapier only reports changes, so a resting pile makes no events. Some edges:
+
+- turning the flag off mid-contact means no stop is reported
+- turning it on mid-contact gives no start, but rapier does report the stop when they
+  part
+- a removed collider gives a stop only for contacts that had started with events on
+
+### To modules
+
+`runtime_sandbox::contacts`. The post-physics system first routes the tick's list (once
+per step), so after `SyncOut` and before the module stage of the same tick:
+
+- a module gets an event when it owns at least one of the two entities and that entity's
+  collider reports events. Ownership is `ModuleOwned`, or, for a collider removed since
+  the last step, who owned it when it went (`ContactRouting`, filled by an observer on
+  removing `PhysicsCollider`, which runs while `ModuleOwned` is still there)
+- a contact between two of a module's own entities is one event: `this` is the one that
+  reports, or `a` if both do
+- the module's entity is `this`, with its own handle. `other` is:
+  - the module's own handle, for its own entity
+  - a read-only handle for another module's entity, from the same `handle_for` as
+    queries, so the same handle a query returns, under the same caps. Past them, null
+    with `CONTACT_OTHER_REFUSED`
+  - for another module's entity already despawned: the read-only handle the module held,
+    if any (its despawn notice frees it before the next stage), else null; both with
+    `CONTACT_OTHER_FOREIGN`
+  - null for an entity no module owns. Unlike queries, host entities get no handle
+- the normal is turned around for `this`: it points from `other` toward `this`, `other`'s
+  surface normal there, so a cube landing on the ground gets `[0, 1, 0]`
+- only live modules that export `_terobit_v1_contact_notices_ptr` are routed to, so a
+  module that can't read them is handed no read-only handles
+
+Each module's `ContactQueue` holds at most `MAX_MODULE_CONTACT_NOTICES` (4,096); past
+that new events aren't queued and are counted in `dropped`. Before every stage (with the
+despawn notices) the host writes up to 128 into the guest's `ContactNotices`, so a tick's
+events arrive in its post-physics stage and the rest carry over to the next stages, with
+`overflow` 1 while more are queued. A guest without the export gets none and its queue is
+dropped; a pointer whose buffer doesn't fit in its memory, or an export that traps, keeps
+them queued with a warning. The host never reads the buffer back, and nothing a guest puts
+there traps the host.
+
+An event about an entity despawned in the same tick (or since) still arrives, with that
+handle already stale: `this` after the module's own `DESPAWN` or a host despawn, and
+`other` once the despawn notice is drained.
+
+**`ContactNotices`, 6,156 bytes** (`terobit_v1_abi::notices`)
+
+| offset | type                  | field      |
+|--------|-----------------------|------------|
+| 0      | `u32`                 | `count`, at most `CONTACT_NOTICE_CAPACITY` (128) |
+| 4      | `u32`                 | `overflow`, 1 if more stay queued |
+| 8      | `u32`                 | `dropped`, events lost to the queue cap since the last write |
+| 12     | `[ContactEvent; 128]` | `events`, only `..count` are valid |
+
+**`ContactEvent`, 48 bytes**
+
+| offset | type       | field    |
+|--------|------------|----------|
+| 0      | `u32`      | `kind`: `CONTACT_STARTED` 0, `CONTACT_STOPPED` 1 |
+| 4      | `u32`      | `flags`: `SENSOR` 1, `REMOVED` 2, `OTHER_FOREIGN` 4, `OTHER_REFUSED` 8, `HAS_POINT` 16 |
+| 8      | `Handle`   | `this`   |
+| 16     | `Handle`   | `other`  |
+| 24     | `[f32; 3]` | `point`, with `HAS_POINT`, else zero |
+| 36     | `[f32; 3]` | `normal`, with `HAS_POINT`, else zero |
+
+The SDK's `terobit_v1::physics::contacts()` iterates this stage's events as
+`ContactEvent`s: `kind()`, `sensor()`, `removed()`, `this()`, `other()` (an
+`Option<Target>`), `other_is_foreign()`, `other_refused()`, `point()` and `normal()`, with
+`more_queued()` and `dropped()` on the iterator.
 
 ## Limits
 
@@ -439,7 +540,8 @@ In `runtime_consts::physics`, each with its reason in its doc comment:
 | `MAX_QUERY_HITS`              | 256 per query  |
 | `MAX_PHYSICS_QUERIES_PER_STAGE` | 1,024 per module per stage call |
 | `MAX_MODULE_FOREIGN_HANDLES` (`runtime_consts::sandbox`) | 8,192 per module |
-| `MAX_CONTACT_EVENTS_PER_TICK` | 1,024 per module |
+| `MAX_CONTACT_EVENTS_PER_TICK` | 1,024 per tick, across the world |
+| `MAX_MODULE_CONTACT_NOTICES` (`runtime_consts::sandbox`) | 4,096 queued per module |
 
 ## Realm settings
 

@@ -20,6 +20,7 @@ use crate::{
 
 mod atomic;
 mod commands;
+mod contacts;
 mod direct;
 mod fuzz;
 mod loader;
@@ -71,6 +72,8 @@ impl Harness {
         world.init_resource::<ModuleDespawnLog>();
         world.add_observer(on_module_owned_removed);
         world.add_observer(crate::owned::on_foreign_held_removed);
+        world.init_resource::<crate::contacts::ContactRouting>();
+        world.add_observer(crate::contacts::on_owned_collider_removed);
         crate::mirror::journal::observe_structure(&mut world);
         let mut state = HostState::new();
         state.handles.set_pool_ptr(Some(POOL_PTR));

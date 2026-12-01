@@ -11,6 +11,8 @@ pub fn world() -> World {
     world.init_resource::<crate::owned::ModuleDespawnLog>();
     world.add_observer(crate::owned::on_module_owned_removed);
     world.add_observer(crate::owned::on_foreign_held_removed);
+    world.init_resource::<crate::contacts::ContactRouting>();
+    world.add_observer(crate::contacts::on_owned_collider_removed);
     crate::mirror::journal::observe_structure(&mut world);
     world
 }

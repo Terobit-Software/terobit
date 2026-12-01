@@ -161,7 +161,8 @@ mod tests {
             .friction(0.1)
             .restitution(0.9)
             .sensor(true)
-            .groups(0b01, 0b10);
+            .groups(0b01, 0b10)
+            .report_events();
         let abi = collider::Collider {
             shape: collider::COLLIDER_SHAPE_CAPSULE,
             size: [0.5, 0.25, 0.0],
@@ -171,6 +172,7 @@ mod tests {
             sensor: 1,
             memberships: 0b01,
             filter: 0b10,
+            report_events: 1,
         };
         assert_eq!(bytemuck::bytes_of(&c), bytemuck::bytes_of(&abi));
         let abi = collider::Collider {
@@ -182,6 +184,7 @@ mod tests {
             sensor: 0,
             memberships: u32::MAX,
             filter: u32::MAX,
+            report_events: 0,
         };
         assert_eq!(
             bytemuck::bytes_of(&Collider::cube(1.0)),

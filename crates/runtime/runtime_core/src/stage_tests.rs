@@ -226,6 +226,7 @@ fn a_body_spawned_in_pre_physics_is_stepped_in_the_same_tick() {
             sensor: 0,
             memberships: u32::MAX,
             filter: u32::MAX,
+            report_events: 0,
         },
     ));
     let mut command = SPAWN.to_le_bytes().to_vec();

@@ -58,6 +58,7 @@ fn abi_collider(shape: u32, size: [f32; 3]) -> collider::Collider {
         sensor: 0,
         memberships: u32::MAX,
         filter: u32::MAX,
+        report_events: 0,
     }
 }
 
@@ -170,6 +171,7 @@ fn every_physics_component_round_trips_through_insert_get_set_and_remove() {
         sensor: 1,
         memberships: 0b0101,
         filter: 0,
+        report_events: 0,
     };
     let velocity = abi_velocity([1.0, -2.0, 3.0], [0.5, 0.0, -0.5]);
     let force = force::ExternalForce {

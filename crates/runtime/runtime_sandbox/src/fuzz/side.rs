@@ -17,6 +17,10 @@ use terobit_v1_abi::{
         physics::{HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_HIT_LEN, QueryHit, QueryRequest},
     },
     handles::{HANDLE_POOL_LEN, Handle, NULL_HANDLE},
+    notices::{
+        CONTACT_FLAG_ALL, CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN, CONTACT_STOPPED,
+        ContactNotices,
+    },
 };
 
 use super::{
@@ -27,6 +31,7 @@ use super::{
 use crate::{
     HostState,
     commands::{apply_buffer, parse_prefix, util::decode_components::ComponentKind, write_status},
+    contacts::{route_tick, write_contacts},
     direct::{self, Access},
     handles::SlotState,
     host::state::with_world,
@@ -178,13 +183,15 @@ impl Ctx<'_> {
         writeback_mirrors(world, &view, mirrors, memory, flush);
     }
 
-    /// What happens before a stage: despawns drained, notices written, the
-    /// pool topped up, mirrors synced.
-    fn begin_stage(&mut self, notices_ptr: u32) {
+    /// What happens before a stage: despawns drained, despawn and contact
+    /// notices written, the pool topped up, mirrors synced. Returns the
+    /// contact batch the guest got, if it fit.
+    fn begin_stage(&mut self, notices_ptr: u32, contacts_ptr: u32) -> Option<ContactNotices> {
         let HostState {
             id,
             handles,
             notices,
+            contacts,
             ..
         } = &mut *self.state;
         drain_despawns(self.world, *id, handles, notices);
@@ -192,8 +199,14 @@ impl Ctx<'_> {
         if write_notices(&mut self.mem.pool, notices_ptr, &batch).is_err() {
             notices.restore(&batch);
         }
+        let batch = contacts.take_batch();
+        let written = write_contacts(&mut self.mem.scratch, contacts_ptr, &batch);
+        if written.is_err() {
+            contacts.restore(&batch);
+        }
         self.state.handles.service_pool(&mut self.mem.pool);
         self.sync(false);
+        written.ok().map(|()| batch)
     }
 
     /// Binds `query` and returns its rows' handles, in row order.
@@ -517,14 +530,20 @@ impl Pair {
         for op in stage.host.iter().take(MAX_HOST_OPS) {
             sh.host_op(&mut d.ctx(), &mut m.ctx(), op);
         }
-        // a physics tick, so queries in this stage see what the last one
-        // left; nothing is written back
-        for side in [&mut *d, &mut *m] {
-            runtime_physics::test_support::step(&mut side.world);
+        // physics ticks, so queries in this stage see what the last one
+        // left; nothing is written back. each routes its contact events
+        for _ in 0..1 + stage.ticks % 3 {
+            for side in [&mut *d, &mut *m] {
+                runtime_physics::test_support::step(&mut side.world);
+                route_tick(&mut side.world, &mut [side.store.data_mut()]);
+            }
         }
-        for side in [&mut *d, &mut *m] {
-            side.ctx().begin_stage(sh.notices_ptr);
-        }
+        let contacts_ptr = u32::from(stage.contacts_ptr) * 2 % 70_000;
+        let batches: Vec<Option<ContactNotices>> = [&mut *d, &mut *m]
+            .into_iter()
+            .map(|side| side.ctx().begin_stage(sh.notices_ptr, contacts_ptr))
+            .collect();
+        sh.check_contacts(&batches[0], &batches[1]);
         sh.refresh_members();
         self.check(&format!("stage {n} start"), true);
 
@@ -1112,6 +1131,45 @@ impl Shared {
             if hit.flags == HIT_FOREIGN && !self.held.contains(&hit.handle) {
                 self.held.push(hit.handle);
             }
+        }
+    }
+
+    /// Both sides wrote the same contact batch (or neither fit), and every
+    /// event is one the module can make sense of: a known kind and flags,
+    /// `this` a handle it named, `other` its own, a read-only handle, or
+    /// null. Read-only handles join `held` for later ops.
+    fn check_contacts(&mut self, d: &Option<ContactNotices>, m: &Option<ContactNotices>) {
+        assert_eq!(d, m, "contact notices differ between sides");
+        let Some(batch) = d else {
+            return;
+        };
+        assert!(batch.count as usize <= CONTACT_NOTICE_CAPACITY);
+        assert!(batch.overflow <= 1);
+        for event in &batch.events[..batch.count as usize] {
+            assert!(event.kind <= CONTACT_STOPPED, "contact kind {}", event.kind);
+            assert_eq!(event.flags & !CONTACT_FLAG_ALL, 0, "contact flags");
+            assert!(
+                self.known.contains(&event.this),
+                "contact `this` {:?} is no handle the module named",
+                event.this
+            );
+            if event.other == NULL_HANDLE {
+                continue;
+            }
+            if event.flags & CONTACT_OTHER_FOREIGN != 0 {
+                if !self.held.contains(&event.other) {
+                    self.held.push(event.other);
+                }
+            } else {
+                assert!(
+                    self.known.contains(&event.other),
+                    "contact `other` {:?} is no handle the module named",
+                    event.other
+                );
+            }
+        }
+        for unused in &batch.events[batch.count as usize..] {
+            assert_eq!(*unused, ContactNotices::EMPTY.events[0]);
         }
     }
 

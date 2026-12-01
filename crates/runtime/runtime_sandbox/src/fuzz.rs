@@ -95,8 +95,8 @@ pub struct Comp {
     /// 0 to 9 pick a known component, anything else an unknown id.
     pub kind: u8,
     pub f: [F; 10],
-    /// Mesh shape, light shadows, body kind and flags, collider shape and
-    /// sensor; the unknown id otherwise.
+    /// Mesh shape, light shadows, body kind and flags, collider shape,
+    /// sensor and report_events; the unknown id otherwise.
     pub tag: u8,
     /// Drop this many bytes off the end (mostly 0).
     pub torn: u8,
@@ -195,6 +195,8 @@ impl Comp {
                     sensor: u32::from(self.tag / 5 % 3),
                     memberships: f[6].to_bits(),
                     filter: f[7].to_bits(),
+                    // 2 is out of range, like a sensor of 2
+                    report_events: u32::from(self.tag / 15 % 3),
                 })
                 .to_vec()
             }
@@ -339,6 +341,12 @@ pub struct Stage {
     /// the guest's buffers, or anywhere.
     pub notices_ptr: u16,
     pub status_ptr: u16,
+    /// Where the host writes contact notices in scratch memory, which may
+    /// not fit.
+    pub contacts_ptr: u16,
+    /// Physics ticks before the stage, 1 to 3, each routing its contact
+    /// events.
+    pub ticks: u8,
 }
 
 /// One fuzz case.

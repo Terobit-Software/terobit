@@ -69,9 +69,12 @@ pub const MAX_QUERY_HITS: u32 = 256;
 /// queries. past it, calls return an error until the next stage
 pub const MAX_PHYSICS_QUERIES_PER_STAGE: u32 = 1_024;
 
-/// most contact notices one module is sent per physics tick. like despawn
-/// notices, the rest are dropped and counted, so a pile of touching bodies
-/// can't make the host write without bound
+/// most contact and sensor events physics keeps from one tick, across the
+/// whole world. only colliders that ask for events make them, and a settled
+/// pile makes none (resting contacts don't start or stop), so this is only
+/// reached by a burst. the rest are dropped (stops are kept first) and
+/// counted, so a pile of touching bodies can't make the host route without
+/// bound
 pub const MAX_CONTACT_EVENTS_PER_TICK: u32 = 1_024;
 
 /// largest gravity scale a body may have, either way. a body's gravity is the

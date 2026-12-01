@@ -281,6 +281,7 @@ pub struct PhysicsCollider {
     restitution: f32,
     sensor: bool,
     groups: CollisionGroups,
+    report_events: bool,
 }
 
 impl PhysicsCollider {
@@ -292,6 +293,7 @@ impl PhysicsCollider {
             restitution: 0.0,
             sensor: false,
             groups: CollisionGroups::default(),
+            report_events: false,
         }
     }
 
@@ -360,6 +362,14 @@ impl PhysicsCollider {
         self
     }
 
+    /// whether starting and stopping touching another collider (sensor or
+    /// not) is collected into [`PhysicsWorld::contact_events`](crate::PhysicsWorld::contact_events).
+    /// off by default: rapier only tracks events for colliders that ask
+    pub fn with_report_events(mut self, report_events: bool) -> Self {
+        self.report_events = report_events;
+        self
+    }
+
     pub fn shape(&self) -> ColliderShape {
         self.shape
     }
@@ -382,6 +392,10 @@ impl PhysicsCollider {
 
     pub fn groups(&self) -> CollisionGroups {
         self.groups
+    }
+
+    pub fn report_events(&self) -> bool {
+        self.report_events
     }
 }
 

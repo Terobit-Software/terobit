@@ -202,6 +202,7 @@ fn body_and_cube() -> Vec<u8> {
             sensor: 0,
             memberships: u32::MAX,
             filter: u32::MAX,
+            report_events: 0,
         },
     ));
     c

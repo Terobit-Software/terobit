@@ -38,6 +38,10 @@ fn entrypoint_names_never_change() {
             DESPAWN_NOTICES_PTR_ENDPOINT,
             "_terobit_v1_despawn_notices_ptr",
         ),
+        (
+            CONTACT_NOTICES_PTR_ENDPOINT,
+            "_terobit_v1_contact_notices_ptr",
+        ),
         (MIRROR_RESERVE_ENDPOINT, "_terobit_v1_mirror_reserve"),
     ];
     let mut seen = HashSet::new();
@@ -132,7 +136,7 @@ fn physics_component_layouts_never_change() {
     use core::mem::{align_of, offset_of, size_of};
 
     assert_eq!(component_size(6), Some(28));
-    assert_eq!(component_size(7), Some(40));
+    assert_eq!(component_size(7), Some(44));
     for id in 8..=10 {
         assert_eq!(component_size(id), Some(24), "{id}");
     }
@@ -146,7 +150,7 @@ fn physics_component_layouts_never_change() {
     assert_eq!(offset_of!(body::RigidBody, ccd), 20);
     assert_eq!(offset_of!(body::RigidBody, can_sleep), 24);
 
-    assert_eq!(size_of::<collider::Collider>(), 40);
+    assert_eq!(size_of::<collider::Collider>(), 44);
     assert_eq!(align_of::<collider::Collider>(), 4);
     assert_eq!(offset_of!(collider::Collider, shape), 0);
     assert_eq!(offset_of!(collider::Collider, size), 4);
@@ -156,6 +160,7 @@ fn physics_component_layouts_never_change() {
     assert_eq!(offset_of!(collider::Collider, sensor), 28);
     assert_eq!(offset_of!(collider::Collider, memberships), 32);
     assert_eq!(offset_of!(collider::Collider, filter), 36);
+    assert_eq!(offset_of!(collider::Collider, report_events), 40);
 
     assert_eq!(offset_of!(velocity::Velocity, linear), 0);
     assert_eq!(offset_of!(velocity::Velocity, angular), 12);
@@ -294,6 +299,46 @@ fn empty_pool_and_notices_are_all_zero() {
     );
     assert_eq!(HANDLE_POOL_CAPACITY, 256);
     assert_eq!(DESPAWN_NOTICE_CAPACITY, 64);
+    assert!(
+        bytemuck::bytes_of(&ContactNotices::EMPTY)
+            .iter()
+            .all(|b| *b == 0)
+    );
+}
+
+#[test]
+fn contact_notice_layouts_kinds_and_flags_never_change() {
+    use core::mem::offset_of;
+
+    assert_eq!(CONTACT_NOTICE_CAPACITY, 128);
+    assert_eq!(CONTACT_EVENT_LEN, 48);
+    assert_eq!(align_of::<ContactEvent>(), 4);
+    assert_eq!(offset_of!(ContactEvent, kind), 0);
+    assert_eq!(offset_of!(ContactEvent, flags), 4);
+    assert_eq!(offset_of!(ContactEvent, this), 8);
+    assert_eq!(offset_of!(ContactEvent, other), 16);
+    assert_eq!(offset_of!(ContactEvent, point), 24);
+    assert_eq!(offset_of!(ContactEvent, normal), 36);
+
+    assert_eq!(CONTACT_NOTICES_LEN, 6_156);
+    assert_eq!(align_of::<ContactNotices>(), 4);
+    assert_eq!(offset_of!(ContactNotices, count), 0);
+    assert_eq!(offset_of!(ContactNotices, overflow), 4);
+    assert_eq!(offset_of!(ContactNotices, dropped), 8);
+    assert_eq!(offset_of!(ContactNotices, events), 12);
+
+    assert_eq!((CONTACT_STARTED, CONTACT_STOPPED), (0, 1));
+    assert_eq!(
+        [
+            CONTACT_SENSOR,
+            CONTACT_REMOVED,
+            CONTACT_OTHER_FOREIGN,
+            CONTACT_OTHER_REFUSED,
+            CONTACT_HAS_POINT
+        ],
+        [1, 2, 4, 8, 16]
+    );
+    assert_eq!(CONTACT_FLAG_ALL, 31);
 }
 
 #[test]

@@ -5,6 +5,7 @@ use runtime_consts::sandbox::WASM_MEMORY_LIMIT;
 use wasmtime::{StoreLimits, StoreLimitsBuilder};
 
 use crate::{
+    contacts::ContactQueue,
     direct::QueryRegistry,
     handles::HandleTable,
     mirror::MirrorRegistry,
@@ -22,6 +23,9 @@ pub struct HostState {
     /// handles of this module's entities removed by anything but its own
     /// `DESPAWN`, waiting to be written before a stage
     pub(crate) notices: NoticeQueue,
+    /// contact events about this module's entities, waiting to be written
+    /// before a stage
+    pub(crate) contacts: ContactQueue,
     /// this module's DIRECT queries and the views bound this stage
     pub(crate) queries: QueryRegistry,
     /// this module's MIRROR queries
@@ -43,6 +47,7 @@ impl HostState {
             id: ModuleId::next(),
             handles: HandleTable::default(),
             notices: NoticeQueue::default(),
+            contacts: ContactQueue::default(),
             queries: QueryRegistry::default(),
             mirrors: MirrorRegistry::default(),
             in_reserve: false,
@@ -103,6 +108,11 @@ impl HostState {
     /// despawn notices not yet written to the guest
     pub fn notices(&self) -> &NoticeQueue {
         &self.notices
+    }
+
+    /// contact notices not yet written to the guest
+    pub fn contacts(&self) -> &ContactQueue {
+        &self.contacts
     }
 }
 
