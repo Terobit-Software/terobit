@@ -29,6 +29,9 @@ pub struct PackReadEvent {
 #[derive(Resource, Default)]
 pub struct RuntimePackConfig {
     allow_dir_read: bool,
+    /// accept `.tbpk` files with no signature section. off by default, only
+    /// `dev` builds and tests turn it on
+    allow_unsigned: bool,
 }
 
 impl RuntimePackConfig {
@@ -38,6 +41,13 @@ impl RuntimePackConfig {
     pub fn set_allow_dir_read(&mut self, value: bool) {
         self.allow_dir_read = value;
         info!("RuntimePack allow_dir_read has been set to {}", value);
+    }
+    pub fn get_allow_unsigned(&self) -> &bool {
+        &self.allow_unsigned
+    }
+    pub fn set_allow_unsigned(&mut self, value: bool) {
+        self.allow_unsigned = value;
+        info!("RuntimePack allow_unsigned has been set to {}", value);
     }
 }
 
@@ -84,6 +94,22 @@ mod struct_tests {
     #[test]
     fn config_defaults_to_no_dir_read() {
         assert!(!*RuntimePackConfig::default().get_allow_dir_read());
+    }
+
+    #[test]
+    fn config_defaults_to_no_unsigned_packs() {
+        assert!(!*RuntimePackConfig::default().get_allow_unsigned());
+    }
+
+    #[test]
+    fn config_set_allow_unsigned() {
+        let mut config = RuntimePackConfig::default();
+
+        config.set_allow_unsigned(true);
+        assert!(*config.get_allow_unsigned());
+
+        config.set_allow_unsigned(false);
+        assert!(!*config.get_allow_unsigned());
     }
 
     #[test]

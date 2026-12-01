@@ -27,17 +27,23 @@ together, see [ARCHITECTURE](docs/ARCHITECTURE.md).
 Roughly in the order they depend on each other.
 
 - [ ] **F1. Read `.tbpk` archives.**
-  Follow "reading a pack" in [tbpk v1](docs/formats/tbpk/v1.md#reading-a-pack): common
-  header (`HeaderReader::read_header` is an empty stub), table of contents and its limits,
-  manifest and signature, index hash, then chunk reads that check the hash before
-  decompressing.
-  - Needs: `Deserialize` on every format type (they only derive `Serialize` now).
-  - Test: a round trip, `cargo xtask pkgen` on `basic1`, read every file back, compare bytes. Then
-    add the golden files [VERSIONING](docs/formats/common/VERSIONING.md#golden-files)
-    describes.
+  Follow "reading a pack" in [tbpk v1](docs/formats/tbpk/v1.md#reading-a-pack).
   - Step 0 is done: `Deserialize` on the manifest, index and signature types (variant
     order pinned by tests), `TableOfContents::from_bytes`, `CommonHeader::read_checked` for
     the HEADER.md reading rules, and the `PackReadError` variants step 1 returns.
+  - Step 1 is done: `TbpkArchive` (`readers/archive.rs`) opens a pack and checks the
+    header, table of contents layout and limits, the manifest's common header and every
+    tbman v1 rule except `realm_id`, then the index length, hash and every index rule.
+    `read_file` and `read_range` read chunks with positional reads, hash them before
+    decompressing, and decompress to exactly `raw_len`. Unsigned packs need the new
+    `RuntimePackConfig::allow_unsigned` (dev builds and tests only). `read_pack` opens
+    the archive and logs a summary. Tested by round trips of `basic1` and a fixture with
+    every file shape through the real writer, a test per rejection, and random corruption.
+  - Left: verify the signature section (step 3, F2); it's read and kept but **not
+    checked**, so until then any non-empty signature section is accepted even with
+    `allow_unsigned` off. Hand the archive to `PackRegistry` so the asset reader serves
+    from it (step 2). Check `realm_id` once realms exist. Golden files from
+    [VERSIONING](docs/formats/common/VERSIONING.md#golden-files).
 
 - [ ] **F2. Signing keys and signature checks.**
   `PackSigner` can sign, but nothing loads a key (`xtask/src/pkgen.rs` has a TODO for it),

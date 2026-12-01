@@ -7,8 +7,8 @@ edition = "2024"
 [dependencies]
 runtime_consts.workspace = true
 bevy = { workspace = true, features=["std", "bevy_asset"]}
-zstd = { workspace = true, optional = true }
-zstd-sys = { workspace = true, optional = true }
+zstd.workspace = true
+zstd-sys.workspace = true
 postcard.workspace = true
 serde.workspace = true
 tracing.workspace = true
@@ -22,6 +22,6 @@ wasmparser.workspace = true
 [features]
 default = []
 # the pack writer (`pack::writers`). off so the client doesn't ship it
-# zstd and ed25519 are only used to write packs for now. the reader needs
-# zstd from step 1 and ed25519 from F2, which make them non optional again
-writer = ["dep:zstd", "dep:zstd-sys", "dep:ed25519-dalek"]
+# ed25519 is only used to sign packs for now. the reader needs it once it
+# verifies signatures (pack loading step 3), which makes it non optional again
+writer = ["dep:ed25519-dalek"]

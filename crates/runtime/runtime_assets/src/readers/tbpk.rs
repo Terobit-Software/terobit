@@ -1,13 +1,13 @@
 use runtime_consts::pack::{
-    DEV_MANIFEST_FILE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
-    MIN_CHUNK_SIZE, MODULE_EXTENSION,
+    DEV_MANIFEST_FILE, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN, MIN_CHUNK_SIZE,
+    MODULE_EXTENSION, TOC_LEN,
 };
 use snafu::{ResultExt, Snafu, ensure};
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use tracing::info;
 
 use crate::HeaderReadError;
+use crate::TbpkArchive;
 use crate::pack::{PathError, Target};
 use crate::registry::{PackRegistry, TbpkSource};
 use crate::{ManifestLoadError, ManifestSource, RuntimePackConfig};
@@ -41,22 +41,42 @@ pub enum PackReadError {
         source: std::io::Error,
     },
 
-    #[snafu(display(
-        "pack file `{}` is {len} bytes, too short to hold the {HEADER_LEN} byte common header, it is truncated or not a pack",
-        path.display()
-    ))]
-    TooShort { path: PathBuf, len: u64 },
-
-    // the variants below are the rejections from tbpk v1 "readers must
-    // reject", the table of contents limits and tbman v1 "rules". the step 1
-    // read pipeline (TODO.md F1) returns them; until then they are unused.
-    // no `allow(dead_code)` is needed: the enum is public, so rustc doesn't
-    // warn about variants nothing constructs
+    // the variants below are what `TbpkArchive` rejects: tbpk v1 "readers
+    // must reject", the table of contents limits and layout, tbman v1
+    // "rules", and the checks on every chunk read
     #[snafu(display("pack file `{}` has an invalid common header", path.display()))]
     Header {
         path: PathBuf,
         source: HeaderReadError,
     },
+
+    #[snafu(display(
+        "pack file is {file_len} bytes, too short for the {TOC_LEN} byte table of contents, which ends at {toc_end}"
+    ))]
+    TocTruncated { file_len: u64, toc_end: u64 },
+
+    #[snafu(display("failed to read the {section} section, {len} bytes at offset {offset}"))]
+    ReadSection {
+        section: &'static str,
+        offset: u64,
+        len: u64,
+        source: std::io::Error,
+    },
+
+    #[snafu(display("{what} needs {len} bytes, more than this platform can address"))]
+    TooLargeForMemory { what: &'static str, len: u64 },
+
+    #[snafu(display("failed to allocate {len} bytes for {what}"))]
+    Allocate {
+        what: &'static str,
+        len: u64,
+        source: std::collections::TryReserveError,
+    },
+
+    #[snafu(display(
+        "pack has no signature section (signature_len is 0), but unsigned packs are off (`allow_unsigned` is false, only dev builds and tests turn it on)"
+    ))]
+    UnsignedNotAllowed,
 
     #[snafu(display("the {section} section has an invalid common header"))]
     SectionHeader {
@@ -227,6 +247,85 @@ pub enum PackReadError {
         first_chunk: u32,
         offset_in_chunk: u32,
     },
+
+    #[snafu(display(
+        "file `{path}` is empty, so its location must be first_chunk 0, offset_in_chunk 0, but it is {first_chunk}, {offset_in_chunk}"
+    ))]
+    EmptyFileLocation {
+        path: String,
+        first_chunk: u32,
+        offset_in_chunk: u32,
+    },
+
+    #[snafu(display(
+        "file `{path}` starts at offset_in_chunk {offset_in_chunk}, but its first_chunk {first_chunk} only has raw_len {raw_len} bytes"
+    ))]
+    FileStartOutsideChunk {
+        path: String,
+        first_chunk: u32,
+        offset_in_chunk: u32,
+        raw_len: u32,
+    },
+
+    #[snafu(display("failed to read chunks[{chunk}], {len} stored bytes at file offset {offset}"))]
+    ReadChunk {
+        chunk: usize,
+        offset: u64,
+        len: u32,
+        source: std::io::Error,
+    },
+
+    #[snafu(display(
+        "chunks[{chunk}] stored bytes hash to {actual}, but the index says {expected}, the pack is corrupt or was tampered with"
+    ))]
+    ChunkHashMismatch {
+        chunk: usize,
+        expected: String,
+        actual: String,
+    },
+
+    #[snafu(display("failed to zstd decompress chunks[{chunk}] into its raw_len {raw_len} bytes"))]
+    Decompress {
+        chunk: usize,
+        raw_len: u32,
+        source: std::io::Error,
+    },
+
+    #[snafu(display(
+        "chunks[{chunk}] decompressed to {}, but its raw_len is {raw_len}, a chunk must decompress to exactly raw_len bytes",
+        decompressed_len(*raw_len, *actual)
+    ))]
+    DecompressedLen {
+        chunk: usize,
+        raw_len: u32,
+        actual: usize,
+    },
+
+    #[snafu(display("pack has no file at path `{path}`"))]
+    FileNotFound { path: String },
+
+    #[snafu(display("file index {file} is out of range, the pack has {files} files"))]
+    NoSuchFile { file: usize, files: usize },
+
+    #[snafu(display(
+        "range at offset {offset} with len {len} doesn't fit in file `{path}`, which is {size} bytes"
+    ))]
+    RangeOutOfFile {
+        path: String,
+        offset: u64,
+        len: u64,
+        size: u64,
+    },
+}
+
+/// `DecompressedLen` decompresses into a buffer one byte longer than
+/// `raw_len`, so filling it means "more than raw_len", not an exact count
+fn decompressed_len(raw_len: u32, actual: usize) -> String {
+    if actual as u64 > u64::from(raw_len) {
+        format!("more than {raw_len} bytes")
+    } else {
+        format!("{actual} bytes")
+    }
 }
 
 pub struct PackReader {}
@@ -256,13 +355,22 @@ impl PackReader {
             return Ok(());
         }
 
-        info!("path is not directory, assuming is of type file");
+        info!("Path is a file, reading it as a .tbpk archive");
 
-        let file = File::open(path).context(OpenSnafu { path })?;
-        let len = file.metadata().context(MetadataSnafu { path })?.len();
-        ensure!(len >= HEADER_LEN as u64, TooShortSnafu { path, len });
-        info!("Pack file is {len} bytes");
+        let archive = TbpkArchive::open(path, target, config)?;
+        info!(
+            "Opened {target:?} pack: {} files, {} chunks, {}",
+            archive.manifest().files.len(),
+            archive.index().chunks.len(),
+            if archive.signature_raw().is_some() {
+                "signed (signature not checked yet)"
+            } else {
+                "unsigned"
+            }
+        );
 
+        // TODO(pack loading step 2): hand the archive to the registry, so the
+        // asset reader serves files from it
         Ok(())
     }
 }

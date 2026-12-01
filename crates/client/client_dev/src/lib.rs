@@ -96,9 +96,20 @@ mod plugin_tests {
         assert!(!dev_status(&[]));
     }
 
+    fn allows_unsigned(app: &App) -> bool {
+        *app.world()
+            .resource::<RuntimePackConfig>()
+            .get_allow_unsigned()
+    }
+
     #[test]
     fn normal_mode_does_not_allow_dir_read() {
         assert!(!allows_dir_read(&app_with_pack_config(&[])));
+    }
+
+    #[test]
+    fn normal_mode_does_not_allow_unsigned() {
+        assert!(!allows_unsigned(&app_with_pack_config(&[])));
     }
 
     #[test]
@@ -116,6 +127,7 @@ mod plugin_tests {
 
         assert!(!*app.world().resource::<DeveloperModeStatus>().get_value());
         assert!(!allows_dir_read(&app));
+        assert!(!allows_unsigned(&app));
         assert!(app.world().resource::<LoadedPacks>().0.is_empty());
     }
 
@@ -131,6 +143,11 @@ mod plugin_tests {
         #[test]
         fn dev_mode_allows_dir_read() {
             assert!(allows_dir_read(&app_with_pack_config(&["--dev"])));
+        }
+
+        #[test]
+        fn dev_mode_allows_unsigned() {
+            assert!(allows_unsigned(&app_with_pack_config(&["--dev"])));
         }
 
         #[test]

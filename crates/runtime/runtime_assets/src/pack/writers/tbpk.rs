@@ -9,8 +9,8 @@ use crate::{ManifestLoadError, ManifestSideError, ManifestSource};
 use ed25519_dalek::{Signer, SigningKey};
 use runtime_consts::integrity::INDEX;
 use runtime_consts::pack::{
-    DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN, TBPK_CURRENT_VERSION,
-    TOC_LEN, ZSTD_LEVEL,
+    DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
+    MIN_CHUNK_SIZE, TBPK_CURRENT_VERSION, TOC_LEN, ZSTD_LEVEL,
 };
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use std::fs::File;
@@ -43,6 +43,11 @@ pub enum PackSignerError {
 pub enum PackWriterError {
     #[snafu(display("zstd level {level} is out of the range zstd supports, {min}..={max}"))]
     ZstdLevelOutOfRange { level: i32, min: i32, max: i32 },
+
+    #[snafu(display(
+        "chunk size {chunk_size} isn't a power of two from {MIN_CHUNK_SIZE} to {MAX_CHUNK_SIZE}, readers would reject the pack"
+    ))]
+    InvalidChunkSize { chunk_size: u32 },
 
     #[snafu(display("pack writer couldn't load its source manifest"))]
     LoadManifest {
@@ -306,6 +311,24 @@ impl PackWriter {
             }
         }
         self.zstd_level = level;
+        Ok(self)
+    }
+
+    /// overrides the chunk size. anything other than `DEFAULT_CHUNK_SIZE` makes
+    /// chunk bytes and hashes differ from what the v1 pack tool writes, so
+    /// it's for tests that need files to span chunks
+    pub fn with_chunk_size(mut self, chunk_size: u32) -> Result<Self, PackWriterError> {
+        ensure!(
+            chunk_size.is_power_of_two() && (MIN_CHUNK_SIZE..=MAX_CHUNK_SIZE).contains(&chunk_size),
+            InvalidChunkSizeSnafu { chunk_size }
+        );
+        if chunk_size != DEFAULT_CHUNK_SIZE {
+            warn!(
+                "Pack writer chunk size is {chunk_size}, not the {DEFAULT_CHUNK_SIZE} the v1 pack tool writes. \
+                 Chunk bytes and hashes will differ from a release build of the same content"
+            );
+        }
+        self.chunk_size = chunk_size;
         Ok(self)
     }
 

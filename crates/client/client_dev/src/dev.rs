@@ -16,12 +16,13 @@ pub(crate) fn enable(app: &mut App) {
     app.world_mut()
         .insert_resource(DeveloperModeStatus { value: true });
 
-    // get the pack config, and allow dev dirs
+    // get the pack config, and allow dev dirs and unsigned packs
     if let Some(mut config) = app.world_mut().get_resource_mut::<RuntimePackConfig>() {
         config.set_allow_dir_read(true);
+        config.set_allow_unsigned(true);
     } else {
         warn!(
-            "Developer mode couldn't allow reading dev directories as packs, the RuntimePackConfig resource doesn't exist. Is RuntimePackReaderPlugin added before ClientDevPlugin?"
+            "Developer mode couldn't allow reading dev directories or unsigned packs, the RuntimePackConfig resource doesn't exist. Is RuntimePackReaderPlugin added before ClientDevPlugin?"
         )
     }
 
