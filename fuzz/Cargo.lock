@@ -4407,6 +4407,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "runtime_assets",
+ "runtime_physics",
  "runtime_sandbox",
 ]
 

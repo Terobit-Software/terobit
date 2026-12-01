@@ -8,15 +8,17 @@
 //! its results, is the same on every run of the same build. not `Entity`'s
 //! own `Ord`, which compares opaque bits that run against spawn order
 
+use std::time::Instant;
+
 use bevy_ecs::prelude::{
-    Added, Changed, DetectChanges, DetectChangesMut, Entity, On, Or, Query, Ref, Remove, Res,
-    ResMut, With, Without,
+    Added, Changed, Commands, DetectChanges, DetectChangesMut, Entity, On, Or, Query, Ref, Remove,
+    Res, ResMut, With, Without,
 };
 use bevy_time::{Fixed, Time};
 use bevy_transform::components::Transform;
 use rapier3d::math::{Pose, Vector};
 use rapier3d::prelude::{
-    ActiveEvents, ColliderBuilder, Group, InteractionGroups, InteractionTestMode,
+    ActiveEvents, ActiveHooks, ColliderBuilder, Group, InteractionGroups, InteractionTestMode,
     LockedAxes as RapierLocks, RigidBodyActivation, RigidBodyBuilder, RigidBodyType,
 };
 use runtime_assets::pack::PhysicsV1;
@@ -30,6 +32,7 @@ use crate::components::{
     PhysicsExternalImpulse, PhysicsVelocity,
 };
 use crate::contacts::{Collector, RemovedCollider, spawn_order};
+use crate::guard::{PairBudget, RemovalReason, pose_problem, remove_from_physics};
 use crate::world::{BodyEntry, PhysicsWorld, TickPose, user_data};
 
 fn body_type(kind: BodyKind) -> RigidBodyType {
@@ -93,13 +96,15 @@ fn collider_builder(collider: &PhysicsCollider) -> ColliderBuilder {
         .sensor(collider.sensor())
         .collision_groups(groups(collider))
         .active_events(active_events(collider))
+        // every pair goes through the pair budget
+        .active_hooks(ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::FILTER_INTERSECTION_PAIR)
 }
 
 /// the rapier pose of `transform`, or the origin with a warning if it isn't
-/// finite. host code wrote a bad `Transform`, and rapier must never see it
+/// finite or is past `MAX_POSITION`. rapier must never see it
 fn pose_or_origin(entity: Entity, transform: &Transform) -> Pose {
     TickPose::of(transform).to_rapier().unwrap_or_else(|| {
-        warn!("Physics entity {entity} has a Transform that isn't finite, using the origin");
+        warn!("Physics entity {entity} has a Transform that isn't finite or is out of bounds, using the origin");
         Pose::IDENTITY
     })
 }
@@ -153,6 +158,7 @@ pub(crate) fn sync_bodies(
     }
     changed.sort_unstable_by_key(|(entity, ..)| spawn_order(entity));
     let world = &mut *world;
+    world.crowd.dirty = true;
     for (entity, body, transform) in changed {
         match world.bodies.get_mut(&entity) {
             Some(entry) => update_body(&mut world.rapier, entry, body),
@@ -246,6 +252,7 @@ pub(crate) fn sync_colliders(
     }
     changed.sort_unstable_by_key(|(entity, ..)| spawn_order(entity));
     let world = &mut *world;
+    world.crowd.dirty = true;
     for (entity, collider, transform) in changed {
         let rapier = &mut world.rapier;
         match world.colliders.get(&entity) {
@@ -319,7 +326,9 @@ pub(crate) fn sync_transforms(
             continue;
         };
         let Some(pose) = TickPose::of(&transform).to_rapier() else {
-            warn!("Physics body {entity} was given a Transform that isn't finite, ignoring it");
+            warn!(
+                "Physics body {entity} was given a Transform that isn't finite or is out of bounds, ignoring it"
+            );
             entry.written = TickPose::of(&transform);
             continue;
         };
@@ -328,7 +337,10 @@ pub(crate) fn sync_transforms(
         };
         match entry.kind {
             BodyKind::KinematicPosition => rb.set_next_kinematic_position(pose),
-            BodyKind::Fixed => rb.set_position(pose, true),
+            BodyKind::Fixed => {
+                rb.set_position(pose, true);
+                world.crowd.dirty = true;
+            }
             BodyKind::Dynamic | BodyKind::KinematicVelocity => {
                 debug!("Physics body {entity} teleported");
                 rb.set_position(pose, true);
@@ -352,11 +364,14 @@ pub(crate) fn sync_transforms(
             continue;
         };
         let Some(pose) = TickPose::of(transform).to_rapier() else {
-            warn!("Physics collider {entity} was given a Transform that isn't finite, ignoring it");
+            warn!(
+                "Physics collider {entity} was given a Transform that isn't finite or is out of bounds, ignoring it"
+            );
             continue;
         };
         if let Some(rc) = world.rapier.colliders.get_mut(handle) {
             rc.set_position(pose);
+            world.crowd.dirty = true;
         }
     }
 }
@@ -468,11 +483,39 @@ pub(crate) fn sync_impulses(impulses: WrittenImpulses, mut world: ResMut<Physics
 }
 
 /// one rapier step. its length was set by [`apply_settings`]. the last
-/// tick's contact events are replaced by this one's
-pub(crate) fn step(mut world: ResMut<PhysicsWorld>) {
+/// tick's contact events are replaced by this one's. every pair goes
+/// through the pair budget, and colliders charged past it are removed from
+/// physics after the step
+pub(crate) fn step(mut world: ResMut<PhysicsWorld>, mut commands: Commands) {
     let world = &mut *world;
+    // a crowd never reaches the broad phase
+    let crowds = if world.no_removals {
+        Vec::new()
+    } else {
+        world.crowds()
+    };
+    let mut crowded: Vec<_> = crowds
+        .into_iter()
+        .filter_map(|(handle, pairs)| {
+            let collider = world.rapier.colliders.get(handle)?;
+            Some((PhysicsWorld::entity_of(collider.user_data)?, pairs))
+        })
+        .collect();
+    crowded.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    for (entity, pairs) in crowded {
+        remove_from_physics(
+            world,
+            &mut commands,
+            entity,
+            RemovalReason::Crowded { pairs },
+        );
+    }
+    world.reset_charges();
     let collector = Collector::new(&world.removed_colliders);
-    world.rapier.step_with_events(&(), &collector);
+    let budget = PairBudget::new(&world.charges);
+    let started = Instant::now();
+    world.rapier.step_with_events(&budget, &collector);
+    world.last_step = started.elapsed();
     let (events, dropped) = collector.finish();
     // their stops were reported in this step
     world.removed_colliders.clear();
@@ -485,14 +528,22 @@ pub(crate) fn step(mut world: ResMut<PhysicsWorld>) {
     world.contact_events = events;
     world.contact_events_dropped = dropped;
     world.steps = world.steps.wrapping_add(1);
+    if world.no_removals {
+        return;
+    }
+    for (entity, pairs) in world.crowded() {
+        remove_from_physics(
+            world,
+            &mut commands,
+            entity,
+            RemovalReason::Crowded { pairs },
+        );
+    }
 }
 
-/// `v` with its length at most `max`, or zero if it isn't finite. scaled a
-/// hair under `max`, so rounding never leaves it just over
+/// `v` with its length at most `max`. scaled a hair under `max`, so
+/// rounding never leaves it just over. `v` is finite
 fn clamp_length(v: Vector, max: f32) -> Vector {
-    if !v.is_finite() {
-        return Vector::ZERO;
-    }
     let length = v.length();
     if length <= max {
         v
@@ -504,12 +555,18 @@ fn clamp_length(v: Vector, max: f32) -> Vector {
 /// after the step: every body's speed clamped to the limits, the poses of
 /// bodies physics owns into their `Transform`s, and every body's velocity
 /// into its `PhysicsVelocity`. a `Transform` that changed since physics last
-/// wrote it is left alone: that write is a teleport the next tick applies
+/// wrote it is left alone: that write is a teleport the next tick applies.
+///
+/// a body whose pose or velocity isn't finite, or whose pose is past
+/// `MAX_POSITION`, is removed from physics instead, and nothing of it is
+/// written
 pub(crate) fn sync_out(
     mut bodies: Query<(Entity, &mut Transform, Option<&mut PhysicsVelocity>), With<PhysicsBody>>,
     mut world: ResMut<PhysicsWorld>,
+    mut commands: Commands,
 ) {
     let world = &mut *world;
+    let mut broken = Vec::new();
     for (entity, mut transform, velocity) in &mut bodies {
         let Some(entry) = world.bodies.get_mut(&entity) else {
             continue;
@@ -517,6 +574,16 @@ pub(crate) fn sync_out(
         let Some(rb) = world.rapier.bodies.get_mut(entry.handle) else {
             continue;
         };
+        let pose = TickPose::from_rapier(rb.position());
+        let problem =
+            pose_problem(pose.translation.to_array(), pose.rotation.to_array()).or_else(|| {
+                (!rb.linvel().is_finite() || !rb.angvel().is_finite())
+                    .then_some(RemovalReason::NotFinite)
+            });
+        if let Some(problem) = problem {
+            broken.push((entity, problem));
+            continue;
+        }
         // rapier has no speed limit; a body past ours is slowed to it, so
         // every velocity a module reads is one it could write back
         let linear = clamp_length(rb.linvel(), MAX_LINEAR_SPEED);
@@ -539,7 +606,6 @@ pub(crate) fn sync_out(
         if !entry.kind.physics_owns_transform() {
             continue;
         }
-        let pose = TickPose::from_rapier(rb.position());
         entry.previous = entry.current;
         entry.current = pose;
         if !entry.written.is_in(&transform) {
@@ -551,6 +617,11 @@ pub(crate) fn sync_out(
             pose.write(&mut transform);
         }
         entry.written = pose;
+    }
+    // in spawn order, so the warnings and events come out the same each run
+    broken.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    for (entity, reason) in broken {
+        remove_from_physics(world, &mut commands, entity, reason);
     }
 }
 
@@ -573,6 +644,7 @@ pub(crate) fn on_body_removed(event: On<Remove<PhysicsBody>>, world: Option<ResM
         return;
     };
     world.rapier.remove_body_with_colliders(entry.handle, false);
+    world.crowd.dirty = true;
 }
 
 /// a `PhysicsCollider` was removed or its entity despawned: its rapier
@@ -588,6 +660,7 @@ pub(crate) fn on_collider_removed(
     let Some(handle) = world.colliders.remove(&entity) else {
         return;
     };
+    world.crowd.dirty = true;
     // the stop for anything it was touching comes in the next step, when it
     // is gone from rapier
     if let Some(removed) = world.rapier.remove_collider(handle) {

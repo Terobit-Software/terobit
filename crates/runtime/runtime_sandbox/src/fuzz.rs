@@ -49,6 +49,7 @@ use terobit_v1_abi::ecs::components::{
 use crate::commands::util::decode_components::ComponentKind;
 
 mod model;
+pub mod seed;
 mod side;
 
 /// Caps on the shape of one case, so each runs in a few milliseconds.

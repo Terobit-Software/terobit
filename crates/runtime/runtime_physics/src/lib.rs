@@ -22,6 +22,8 @@ use tracing::info;
 
 mod components;
 mod contacts;
+mod crowd;
+mod guard;
 mod interpolate;
 mod query;
 mod sync;
@@ -33,14 +35,19 @@ mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+#[cfg(any(test, feature = "fuzzing"))]
+#[doc(hidden)]
+pub mod fuzz;
+
 pub use components::{
     BodyKind, ColliderShape, CollisionGroups, LockedAxes, PhysicsBody, PhysicsCollider,
     PhysicsExternalForce, PhysicsExternalImpulse, PhysicsValueError, PhysicsVelocity,
 };
 pub use contacts::{ContactEvent, ContactKind, ContactPoint};
+pub use guard::{PhysicsRemoved, RemovalReason};
 pub use query::{
-    OverlapRequest, QueryFilterSpec, QueryHit, QueryRequestError, QueryShape, RayRequest,
-    ShapeCastRequest,
+    OverlapRequest, QueryBudget, QueryBudgetExhausted, QueryFilterSpec, QueryHit,
+    QueryRequestError, QueryShape, RayRequest, ShapeCastRequest,
 };
 pub use world::PhysicsWorld;
 

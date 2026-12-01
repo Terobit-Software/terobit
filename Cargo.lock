@@ -2349,6 +2349,7 @@ dependencies = [
  "ed25519-dalek",
  "runtime_assets",
  "runtime_consts",
+ "runtime_physics",
  "runtime_run_flags",
  "tracing",
 ]
@@ -6071,6 +6072,7 @@ name = "runtime_core"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "blake3",
  "bytemuck",
  "runtime_assets",
  "runtime_consts",
@@ -6101,6 +6103,7 @@ dependencies = [
  "bevy_time",
  "bevy_transform",
  "blake3",
+ "criterion",
  "rapier3d",
  "runtime_assets",
  "runtime_consts",

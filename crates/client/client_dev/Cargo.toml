@@ -11,6 +11,8 @@ runtime_run_flags.workspace = true
 tracing.workspace = true
 runtime_assets.workspace = true
 runtime_consts.workspace = true
+# --physics-debug's collider wireframes, dev builds only
+runtime_physics = { workspace = true, optional = true }
 
 [dev-dependencies]
 # the pack writer and a signing key, to build the packs the loading tests read
@@ -19,5 +21,5 @@ ed25519-dalek.workspace = true
 
 [features]
 # --dev: read dev directories and unsigned packs, and trust the insecure dev
-# root. never on in release builds
-dev = ["runtime_assets/dev"]
+# root; --physics-debug: collider wireframes. never on in release builds
+dev = ["runtime_assets/dev", "dep:runtime_physics", "bevy/bevy_gizmos", "bevy/keyboard"]

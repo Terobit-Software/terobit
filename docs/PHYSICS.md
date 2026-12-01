@@ -3,7 +3,7 @@
 How physics works in terobit, what's built, and what's still to come. Open work is
 tracked as [F12](../TODO.md) in the TODO.
 
-**State:** step 5 (contact notices). Modules make and drive bodies with the `RigidBody`,
+**State:** step 8 (hardening). Modules make and drive bodies with the `RigidBody`,
 `Collider`, `Velocity`, `ExternalForce` and `ExternalImpulse` components, decoded into the
 host components `PhysicsBody`, `PhysicsCollider`, `PhysicsVelocity`,
 `PhysicsExternalForce` and `PhysicsExternalImpulse`. They are synced into rapier, stepped
@@ -12,7 +12,8 @@ ticks a frame, with the client drawing between ticks. Modules' pre-physics and
 post-physics stages run once per tick around the step. Modules can raycast, shape cast
 and overlap against every collider, and get read-only handles to entities they don't
 own. Colliders that ask for it send their module contact notices when they start or
-stop touching something. Mesh colliders come next.
+stop touching something. A hostile module can't take the host down through physics (see
+[Hostile load](#hostile-load)). Mesh colliders come next.
 
 ## Engine
 
@@ -184,9 +185,12 @@ and the sync never checks again. `PhysicsBody` and `PhysicsCollider` require a
 - `PhysicsExternalImpulse` is applied on the next tick, then `SyncOut` sets every impulse
   back to zero, on any entity. Two writes before a tick push once, with the last
 - forces and impulses only act on dynamic bodies, through the center of mass
-- rapier has no speed limit. `SyncOut` slows a body past `MAX_LINEAR_SPEED` or
-  `MAX_ANGULAR_SPEED` to just under it (a non-finite velocity becomes zero) with a
-  warning, so every velocity a module reads is one it may write back
+- `SyncOut` slows a body past `MAX_LINEAR_SPEED` or `MAX_ANGULAR_SPEED` to just under it
+  with a warning, so every velocity a module reads is one it may write back. rapier caps
+  linear speed itself at 400 m/s (`normalized_max_linear_velocity`), so in practice only
+  the angular clamp ever fires. A body whose pose or velocity comes out of the step not
+  finite, or whose pose is past `MAX_POSITION`, is removed from physics instead (see
+  [Hostile load](#hostile-load))
 
 ### ABI components (step 3)
 
@@ -261,7 +265,10 @@ over the entities with that component), then follows the buffer record by record
 (replacing one adds none), and a `REMOVE` or `DESPAWN` takes one away for each it had. The
 record that takes the count past `MAX_MODULE_BODIES` or `MAX_MODULE_COLLIDERS` rejects the
 whole buffer with `LIMIT_REACHED` (status 10). The count is a running one, so at the cap a
-buffer must despawn before it spawns. Host entities and other modules' don't count.
+buffer must despawn before it spawns. Host entities and other modules' don't count toward
+the module's cap. The same pass counts every module's, and a record that takes all
+modules together past `MAX_WORLD_MODULE_BODIES` or `MAX_WORLD_MODULE_COLLIDERS` is
+refused the same way; host entities don't count there either.
 
 ## The sync
 
@@ -326,8 +333,12 @@ Host calls `raycast`, `raycast_all`, `shapecast` and `overlap` in the `terobit_v
 module, each taking a `QueryRequest` pointer and a `QueryHit` buffer and returning the
 hits written or a negative `QUERY_*` code (`terobit_v1_abi::ecs::physics`). Only the hits
 that fit in the buffer are written, nearest first, and only those get handles. Each
-module call (a stage, or `main`) may make `MAX_PHYSICS_QUERIES_PER_STAGE` queries; past
-that every query returns `QUERY_LIMIT_REACHED` until the next call. Errors never trap or
+module call (a stage, or `main`) may make `MAX_PHYSICS_QUERIES_PER_STAGE` queries, and
+all of them together may reach `MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE` colliders: each
+collider whose bounding box the ray or shape crosses costs one, hit or not, filtered out
+or not, since that is what rapier tests (`QueryBudget`, the `_within` forms of the
+queries). The query that passes the budget returns `QUERY_LIMIT_REACHED` and spends the
+rest; past either cap every query returns it until the next call. Errors never trap or
 poison: a bad pointer or negative length is `OUT_OF_BOUNDS`, any value the request
 checks refuse, an unknown flag or shape, a non-zero unused size, or an exclude handle
 that names nothing is `BAD_REQUEST`, and a buffer under one hit is `BUFFER_TOO_SMALL`.
@@ -510,38 +521,46 @@ The SDK's `terobit_v1::physics::contacts()` iterates this stage's events as
 
 ## Limits
 
-In `runtime_consts::physics`, each with its reason in its doc comment:
+Every limit, in `runtime_consts::physics` unless it says otherwise, each with its reason
+in its doc comment too.
 
-| constant                      | value          |
-|-------------------------------|----------------|
-| `DEFAULT_TICK_RATE`           | 60 Hz          |
-| `MIN_TICK_RATE`               | 10 Hz          |
-| `MAX_TICK_RATE`               | 240 Hz         |
-| `MAX_PHYSICS_TICKS_PER_FRAME` | 4              |
-| `DEFAULT_GRAVITY`             | (0, -9.81, 0) m/s² |
-| `MAX_GRAVITY`                 | 100 m/s², as a magnitude |
-| `MAX_GRAVITY_SCALE`           | 10, either way |
-| `MAX_DAMPING`                 | 100            |
-| `MIN_DENSITY`                 | 0.001 kg/m³    |
-| `MAX_DENSITY`                 | 100,000 kg/m³  |
-| `DEFAULT_DENSITY`             | 1 kg/m³        |
-| `MAX_FRICTION`                | 10             |
-| `DEFAULT_FRICTION`            | 0.5            |
-| `MAX_RESTITUTION`             | 1              |
-| `MAX_LINEAR_SPEED`            | 1,000 m/s      |
-| `MAX_ANGULAR_SPEED`           | 1,000 rad/s    |
-| `MAX_FORCE`                   | 1e9 N or N·m   |
-| `MAX_IMPULSE`                 | 1e8 N·s or N·m·s |
-| `MAX_MODULE_BODIES`           | 4,096 per module |
-| `MAX_MODULE_COLLIDERS`        | 8,192 per module |
-| `MIN_SHAPE_SIZE`              | 0.01 m (radius, half extent or half height) |
-| `MAX_SHAPE_SIZE`              | 1,000 m        |
-| `MAX_RAY_LENGTH`              | 10,000 m       |
-| `MAX_QUERY_HITS`              | 256 per query  |
-| `MAX_PHYSICS_QUERIES_PER_STAGE` | 1,024 per module per stage call |
-| `MAX_MODULE_FOREIGN_HANDLES` (`runtime_consts::sandbox`) | 8,192 per module |
-| `MAX_CONTACT_EVENTS_PER_TICK` | 1,024 per tick, across the world |
-| `MAX_MODULE_CONTACT_NOTICES` (`runtime_consts::sandbox`) | 4,096 queued per module |
+| constant | value | why | past it |
+|----------|-------|-----|---------|
+| `DEFAULT_TICK_RATE` | 60 Hz | matches most displays | (a default) |
+| `MIN_TICK_RATE` | 10 Hz | slower and ordinary speeds pass through thin colliders | the manifest is refused; the resource is clamped |
+| `MAX_TICK_RATE` | 240 Hz | cost grows with the rate, and a server runs every realm | as `MIN_TICK_RATE` |
+| `MAX_PHYSICS_TICKS_PER_FRAME` | 4 | the spiral of death after a stall | the rest of the frame's ticks are dropped: the game slows down |
+| `DEFAULT_GRAVITY` | (0, -9.81, 0) m/s² | earth's, down -Y | (a default) |
+| `MAX_GRAVITY` | 100 m/s² | about 10 g, keeps falling bodies within f32 and solver range | the manifest is refused; a bad resource value is kept out of rapier with a warning |
+| `MAX_GRAVITY_SCALE` | 10, either way | a body's gravity stays under 10 x `MAX_GRAVITY` | the component is refused |
+| `MAX_DAMPING` | 100 | stops a body within a few ticks; more fights the solver | refused |
+| `MIN_DENSITY` / `MAX_DENSITY` | 0.001 / 100,000 kg/m³ | masses rapier can invert; mass and inertia stay inside f32 | refused |
+| `DEFAULT_DENSITY` | 1 kg/m³ | rapier's default | (a default) |
+| `MAX_FRICTION` / `DEFAULT_FRICTION` | 10 / 0.5 | past 10 everything already grips | refused |
+| `MAX_RESTITUTION` | 1 | more adds energy every bounce | refused |
+| `MIN_SHAPE_SIZE` | 0.01 m | under the solver's contact tolerances things jitter and tunnel | refused |
+| `MAX_SHAPE_SIZE` | 1,000 m | f32 precision, and one shape can't cover the broad phase | refused |
+| `MAX_LINEAR_SPEED` | 1,000 m/s | crosses a 1 m shape in under a tick even at 240 Hz | a component is refused; `SyncOut` slows a body to it (rapier's own cap is 400 m/s) |
+| `MAX_ANGULAR_SPEED` | 1,000 rad/s | a tick would turn a body several times over | refused; slowed |
+| `MAX_FORCE` | 1e9 N or N·m | throws 1 t to the speed limit in a tick; sums stay far from f32's range | refused |
+| `MAX_IMPULSE` | 1e8 N·s or N·m·s | `MAX_FORCE` for one tick at 10 Hz | refused |
+| `MAX_POSITION` | 100,000 m, each axis | f32 resolves about 8 mm there | a `Transform` past it never reaches rapier (a new body starts at the origin); a body the step takes past it is removed from physics |
+| `MAX_MODULE_BODIES` | 1,024 per module | 1,024 awake bodies packed against each other step in about 8 ms ([Hostile load](#hostile-load)) | the buffer is refused, `LIMIT_REACHED` |
+| `MAX_MODULE_COLLIDERS` | 2,048 per module | twice the bodies; fixed colliders never pair with each other | `LIMIT_REACHED` |
+| `MAX_WORLD_MODULE_BODIES` | 4,096, all modules | bounds memory however many modules load | `LIMIT_REACHED` |
+| `MAX_WORLD_MODULE_COLLIDERS` | 8,192, all modules | as above | `LIMIT_REACHED` |
+| `MAX_COLLIDER_PAIRS` | 32 per collider per tick | a box packed among equal boxes touches 26; a pile costs a pair for every two bodies | the crowd check removes the collider's body and collider before the step; the pair budget refuses pairs past it inside the step |
+| `MAX_CONTACT_EVENTS_PER_TICK` | 1,024 per tick, the world | only a burst reaches it; bounds routing | the rest are dropped (stops kept first) and counted, with a warning |
+| `MAX_RAY_LENGTH` | 10,000 m | past any scene that keeps f32 precision | the request is refused, `QUERY_BAD_REQUEST` |
+| `MAX_QUERY_HITS` | 256 per query | bounds one call's copy into guest memory | the farthest are dropped |
+| `MAX_PHYSICS_QUERIES_PER_STAGE` | 1,024 per module per stage call | bounds the calls | `QUERY_LIMIT_REACHED` until the next stage |
+| `MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE` | 16,384 per module per stage call | a query's cost is the colliders it reaches, about 2 ms here | the query that passes it and every later one: `QUERY_LIMIT_REACHED` |
+| `PHYSICS_TICK_BUDGET_MICROS` | 8,000 µs | half a 60 Hz frame; the rest is modules and rendering | the watchdog counts the tick as over |
+| `MAX_MODULE_FOREIGN_HANDLES` (`sandbox`) | 8,192 per module | read-only handles are slots | the hit has no handle, `HIT_HANDLE_REFUSED` |
+| `MAX_MODULE_CONTACT_NOTICES` (`sandbox`) | 4,096 queued per module | a module that never reads can't grow the queue | new events are dropped and counted |
+| `PHYSICS_WATCHDOG_WARN_TICKS` (`sandbox`) | 30 ticks over budget | half a second: past a burst | a warning naming the dominant module |
+| `PHYSICS_WATCHDOG_POISON_TICKS` (`sandbox`) | 180 ticks over budget | three seconds: a pile settling never lasts that long | the dominant module is poisoned and its physics removed |
+| `PHYSICS_WATCHDOG_BLAME_PERCENT` (`sandbox`) | 50% | a module under it shares the load | it is only warned about |
 
 ## Realm settings
 
@@ -560,16 +579,185 @@ can't stop the clock or panic, and reaches rapier on the next tick.
 The server is the authority: it runs the real simulation and clients show it (with
 prediction for the local player later). Clients never tell the server where bodies are.
 
-Cross-platform determinism isn't required, but two runs of the same build with the same
-inputs must reach the same state. Rapier is deterministic in that sense as long as bodies,
-colliders and joints are added in the same order with the same handles, so the sync must:
+**What is covered:** two runs of the same build on the same machine, with the same
+inputs, reach the same state, in one process or in two. Rapier is deterministic in that
+sense as long as bodies, colliders and joints are added in the same order with the same
+handles, so the sync:
 
-- create, change and remove rapier objects in a fixed order, never in hash map or query
-  iteration order. Step 1 sorts by spawn order, and module
-  bodies are still in spawn order; sorting by module load order, then handle slot, is
-  still open
-- step with the fixed `1 / tick_rate`, never the frame's delta
-- not use the `parallel` feature without checking it keeps this property
+- creates, changes and removes rapier objects in a fixed order, never in hash map or
+  query iteration order: every list is sorted by spawn order, and module bodies are in
+  spawn order. Sorting by module load order, then handle slot, is still open
+- steps with the fixed `1 / tick_rate`, never the frame's delta
+- refuses pairs, removes crowds and removes broken bodies in spawn order, from rapier's
+  state alone (never from wall clock time), so the guards decide the same way every run.
+  The watchdog is the exception: it reads the step time, so whether it trips depends on
+  the machine, though who it blames doesn't
+- doesn't use the `parallel` feature without checking it keeps this property
+
+Tested at three levels: `spike_scene_hash` (rapier and the sync, `tests/sim.rs`), the
+fuzz harness (every invariant after every tick), and a recorded scene through the whole
+stack (`runtime_core/src/determinism_tests.rs`). In the last, a wasm module plays a
+script: it spawns a fixed ground and 24 cubes that report contacts, pushes some with
+impulses on ticks 30, 120 and 170, despawns five on tick 90 and respawns them on 91, and
+raycasts down through the pile four times, logging every hit and every contact notice it
+is handed. The hash covers every module entity's `Transform` and `PhysicsVelocity` by
+handle, plus both logs. It is the same for two runs in one process, and for two child
+processes of the test binary run by `two_processes_hash_the_same`.
+
+**What isn't:** cross-platform determinism isn't a goal, since physics is server
+authoritative and clients only show the server's state. A different CPU, OS, compiler or
+build profile can round differently and diverge; nothing tests or promises otherwise.
+`rapier3d/enhanced-determinism` would cover it at a cost (see the spike), and is off.
+
+## Hostile load
+
+Modules are hostile: one will try to make the host slow, crash it, or grow its memory
+without bound. Per-module caps alone don't stop a module making the step slow, so step 8
+built the worst scenes one module can make within its caps, measured them, and added
+guards until none of them pushes a tick past the budget.
+
+**Budget:** `PHYSICS_TICK_BUDGET_MICROS`, 8 ms for a physics tick at 60 Hz, half the
+frame, leaving the rest for modules and rendering. **Reference machine:** an Apple M5
+(10 cores, 16 GB), single threaded physics, `release-dev` profile, rustc 1.100.1, rapier3d
+0.36.1.
+
+`crates/runtime/runtime_physics/examples/hostile.rs` builds each scene through
+`PhysicsPlugin` and prints the step time, rapier's active contact pairs and the memory the
+world holds (a counting allocator):
+
+```
+cargo run --profile release-dev -p runtime_physics --example hostile [scene] [bodies] [ticks]
+RUST_LOG=off cargo run --profile release-dev -p runtime_physics --example hostile queries
+```
+
+### What it found
+
+| scene (one module) | before | after |
+|--------------------|--------|-------|
+| `pile`: every body spawned at one point, all overlapping | 256 bodies: 80 ms first tick, 25 ms after, 97 MB. 512: 0.7 s, 520 MB. 1,024: **4.0 s and 2.4 GB in one tick**. 4,096 (the old cap) didn't finish in 10 minutes | 1,024: 1.7 ms, 3.4 MB, every body removed before rapier pairs it. 4,096 (four modules): 5.4 ms, 12 MB |
+| `pile-events`: the same, every collider reporting | 512 bodies: 0.43 s, 530 MB, 245,776 events | 4,096: 11.6 ms, 12 MB, no events: nothing ever touches |
+| `stack`: one tall stack | 4,096: 16 ms first tick, 3 ms after | 1,024: 3.4 ms first, 1.3 ms after |
+| `ccd`: fast CCD spheres fired at a wall | 4,096: 3.7 ms, 31 ms worst | 1,024: 1.4 ms, 2.4 ms worst |
+| `grid`: cubes packed so each touches its neighbours, never sleeping (the densest scene that isn't a pile) | 4,096: 31 ms a tick, 139 MB | 1,024 (the new cap): **7.7 ms** median, 15 ms on the first tick, 34 MB. 4,096 (four modules at their caps): 36 ms; the watchdog poisons the module with the most |
+| `queries`: 1,024 of each query in one stage, through a line of 1,024 bodies and 2,048 fixed colliders | `raycast_all`: 198 ms, `overlap` of a 2 km box: 361 ms, a stage. raycast and shapecast: under 1 ms | each query kind stops at 16,384 colliders reached, about 2 ms a stage |
+
+The pile is the one that kills the host, and it isn't rapier's solver: rapier makes a
+contact pair for every two overlapping colliders, and its contact graph finds an edge by
+walking a collider's edges, so a collider with d pairs costs d² to pair and to remove.
+1,024 bodies in one place is 523,776 pairs, each about 3 KB. Filtering those pairs out with
+collision groups left the broad phase fast (80 ms the first tick for 4,096, then about
+1 ms), so the pairs are what had to be stopped, before rapier makes them.
+
+### The guards
+
+- **Lower caps.** `MAX_MODULE_BODIES` 4,096 to 1,024 and `MAX_MODULE_COLLIDERS` 8,192 to
+  2,048: the densest legal scene, 1,024 awake bodies each touching its neighbours, is
+  7.7 ms a tick, under budget. 4,096 was 31 ms.
+- **World caps.** `MAX_WORLD_MODULE_BODIES` (4,096) and `MAX_WORLD_MODULE_COLLIDERS`
+  (8,192) across all modules, so loading more modules can't grow memory without bound.
+  Four modules at their caps can still be over the time budget together; the watchdog
+  handles that.
+- **The crowd check** (`crowd.rs`), before every step. Every collider is in a bounding
+  volume tree for its size level (bounding radius, levels a factor of 4 apart): bodies
+  that move rebuilt each tick, fixed colliders only when one changes. Each collider on an
+  awake body counts the colliders at least its size whose boxes overlap its own, from its
+  level up, stopping past `MAX_COLLIDER_PAIRS`. Only pairs rapier would make count
+  (collision groups, and body kinds whose collisions are active: two kinematic bodies
+  never pair). Counting only ones at least its size is what makes it hold for honest
+  scenes: a floor under a thousand boxes counts none, each box one, a raft carrying a
+  hundred crates none. It also bounds the work: a count visits at most `8 x
+  MAX_COLLIDER_PAIRS` overlapping leaves, and a query among many smaller colliders gives
+  up, since those are crowded themselves and counted from their own side. A collider
+  past the cap is removed (see below) before rapier's broad phase sees it. The boxes are
+  the poses after `SyncIn`, which the step's broad phase uses, so a pile spawned,
+  teleported or flown together on the last tick is caught before it is paired. It costs
+  about 0.1 ms for 1,000 awake bodies.
+- **The pair budget** (`guard::PairBudget`), inside the step: every collider turns on
+  rapier's pair filter hooks, which charge each contact or sensor pair to the smaller of
+  its two colliders (both when they are the same size) and refuse it, so rapier computes
+  no contacts for it, once a collider has been charged `MAX_COLLIDER_PAIRS` this step. A
+  collider charged past it is removed after the step. It returns rapier's own default
+  solver flags for every pair it allows, so honest scenes simulate exactly as before (the
+  spike's hash is unchanged); it is the second line, for anything the crowd check's boxes
+  miss (rapier pairs within a small skin the check doesn't add).
+- **Removal of broken bodies.** Every place rapier output reaches Bevy or a module is
+  checked: `SyncOut` poses and velocities, contact points and normals, and query hits.
+  - a body whose pose or velocity comes out of the step not finite, or whose pose is past
+    `MAX_POSITION`, is removed (below), and none of it is written to its `Transform` or
+    `PhysicsVelocity`, which keep the last good values
+  - a contact point that isn't finite or is out of bounds is dropped; the event still
+    arrives, without a point
+  - a query hit that isn't finite is dropped
+  - a `Transform` that isn't finite or is past `MAX_POSITION` never reaches rapier
+- **Removing an entity from physics** (`guard::remove_from_physics`): its body and
+  collider leave rapier at once, so no query or routing reads them again; its
+  `PhysicsBody`, `PhysicsCollider`, `PhysicsVelocity` and force components are removed;
+  a collider that was touching something gives a removed stop next step; physics logs a
+  warning and triggers `PhysicsRemoved { entity, reason }`, and the sandbox's observer
+  logs the owning module. The entity itself stays.
+- **The query budget.** A query costs one for every collider whose box its ray or shape
+  reaches, hit or not, filtered or not (counted in rapier's filter predicate, which runs
+  before every shape test). A stage's queries may reach
+  `MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE` together.
+- **The watchdog** (`runtime_sandbox::physics_guard`), after every step: it smooths the
+  step time over about ten ticks. Once the average has been over budget for
+  `PHYSICS_WATCHDOG_WARN_TICKS` ticks in a row it warns which module owns most of the
+  awake bodies and active contact pairs; after `PHYSICS_WATCHDOG_POISON_TICKS` it poisons
+  that module and removes its physics, if it owns at least
+  `PHYSICS_WATCHDOG_BLAME_PERCENT` of them, and starts counting again. Blame is counted
+  from rapier's state, so it's the same every run; only when it trips depends on the
+  machine, and the average and the long run of ticks keep a burst from tripping it, so it
+  doesn't flap.
+
+Not chosen: a cap on solver iterations (rapier's defaults are already low, and honest
+stacks need them) and a global contact pair cap (it would let one module's pairs starve
+another's; the per-collider budget charges each crowd to itself).
+
+**What a module learns.** Nothing new: its components are simply gone the next time it
+reads them (DIRECT, MIRROR or `handle_get`), and if the collider was touching something
+that reported events, the contact stop carries the removed flag. A notice would only say
+the same thing later, and the only modules that hit this are ones building piles or
+blowing up the solver, which are bugs or attacks. The host log names the module, entity,
+handle and reason.
+
+**rapier panics.** Can anything that passes validation make rapier panic? Not in this
+step's testing. Degenerate shapes at the size limits, extreme mass ratios (a 1 cm sphere
+at the lowest density against a 1 km box at the highest), zero gravity scale, every
+locked axis and the force and impulse limits all ran through the `physics_ops` fuzzer
+(below) and the tests without a panic. Rapier handles bad numbers itself in places: a
+velocity that isn't finite is zeroed and linear speed is capped at 400 m/s. So the
+inputs stay validated, and the step isn't wrapped in `catch_unwind`: a Bevy system that
+panics brings the app down anyway, `PhysicsWorld` isn't `UnwindSafe`, and rebuilding the
+world from the components after an unwind would hide the bug the fuzzer exists to find.
+If one turns up, the input that causes it gets validated away.
+
+### Fuzzing
+
+`physics_ops` drives `runtime_physics` directly, no wasm: spawns and despawns; adds,
+changes and removes every component; `Transform` writes (teleports, finite or not, in
+bounds or not); ticks with tick rate and gravity changes; piles at one point; and every
+query against a budget, all through the validated constructors with floats that lean
+towards the limits. After every tick it checks the entity and handle maps against
+rapier's sets, that nothing rapier holds or physics wrote is non-finite or out of bounds,
+that contact lists are within their cap with finite points, and that no collider rapier
+kept has far more pairs than the cap. See [fuzz/README](../fuzz/README.md) for runs and
+seeds.
+
+## Debug drawing
+
+`--physics-debug` (dev builds only, like `--dev`) draws every collider as a wireframe
+with Bevy gizmos (`client_dev::physics_debug`), in its pose, ignoring scale like physics
+does: dynamic bodies green, fixed bodies and colliders without a body grey, position
+kinematic blue, velocity kinematic violet; sensors dashed and tinted yellow; sleeping
+bodies dimmed. F9 turns it off and on. The flag is read through `RuntimeFlags`; without
+the `dev` feature it is ignored with a warning, and the module, `runtime_physics` and the
+gizmo feature aren't compiled into `client_dev` at all, so neither a release client nor
+the server has it.
+
+```
+cargo build --profile release-dev -p terobit_client --features dev
+target/release-dev/terobit_client --dev --pack-file tests/examples/source_to_tbpk/physics_cubes1 --physics-debug
+```
 
 ## Spike
 

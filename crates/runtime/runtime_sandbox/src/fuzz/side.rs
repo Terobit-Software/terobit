@@ -934,7 +934,19 @@ impl Shared {
                         (code, out[..len].to_vec())
                     })
                     .collect();
-                assert_eq!(results[0], results[1], "handle_get differs between sides");
+                // a cell written this segment differs until MIRROR's
+                // writeback lands it at the flush or stage end, where the
+                // sides are compared; DIRECT's write landed already
+                let pending =
+                    kind_of(*kind).is_some_and(|k| self.seg.written.contains(&(handle, index(k))));
+                if pending {
+                    assert_eq!(
+                        results[0].0, results[1].0,
+                        "handle_get codes differ between sides"
+                    );
+                } else {
+                    assert_eq!(results[0], results[1], "handle_get differs between sides");
+                }
             }
             Op::Release(target) => {
                 let Some(handle) = self.any_handle(*target) else {
@@ -1071,6 +1083,7 @@ impl Shared {
             let HostState {
                 handles,
                 physics_queries,
+                physics_query_budget,
                 ..
             } = &mut *c.state;
             let code = physics_query::query_code(
@@ -1082,6 +1095,7 @@ impl Shared {
                         module,
                         table: handles,
                         queries: physics_queries,
+                        budget: physics_query_budget,
                     },
                     memory,
                     0,

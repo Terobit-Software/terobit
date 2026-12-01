@@ -38,3 +38,7 @@ harness = false
 [[bench]]
 name = "stages"
 harness = false
+
+[[bench]]
+name = "physics_tick"
+harness = false

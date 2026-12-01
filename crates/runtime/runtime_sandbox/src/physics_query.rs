@@ -12,9 +12,11 @@
 //! `i32` the guest sees. Guest memory is only written on success.
 
 use bevy::ecs::{entity::Entity, world::World};
-use runtime_consts::physics::MAX_PHYSICS_QUERIES_PER_STAGE;
+use runtime_consts::physics::{
+    MAX_PHYSICS_QUERIES_PER_STAGE, MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE,
+};
 use runtime_physics::{
-    ColliderShape, CollisionGroups, OverlapRequest, PhysicsWorld, QueryFilterSpec,
+    ColliderShape, CollisionGroups, OverlapRequest, PhysicsWorld, QueryBudget, QueryFilterSpec,
     QueryHit as PhysicsHit, QueryRequestError, QueryShape, RayRequest, ShapeCastRequest,
 };
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
@@ -98,6 +100,11 @@ pub enum QueryError {
     #[snafu(display("the module already made {MAX_PHYSICS_QUERIES_PER_STAGE} queries this stage"))]
     LimitReached,
 
+    #[snafu(display(
+        "the module's queries this stage reached more than {MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE} colliders"
+    ))]
+    BudgetSpent,
+
     #[snafu(display("there is no physics, or the world isn't reachable outside a module call"))]
     Unavailable,
 }
@@ -113,7 +120,7 @@ impl QueryError {
             | QueryError::BadRequest { .. }
             | QueryError::BadExclude { .. } => QUERY_BAD_REQUEST,
             QueryError::BufferTooSmall { .. } => QUERY_BUFFER_TOO_SMALL,
-            QueryError::LimitReached => QUERY_LIMIT_REACHED,
+            QueryError::LimitReached | QueryError::BudgetSpent => QUERY_LIMIT_REACHED,
             QueryError::Unavailable => QUERY_UNAVAILABLE,
         }
     }
@@ -188,6 +195,8 @@ pub struct Caller<'a> {
     pub table: &'a mut HandleTable,
     /// queries made this stage
     pub queries: &'a mut u32,
+    /// colliders this stage's queries may still reach
+    pub budget: &'a mut QueryBudget,
 }
 
 /// Runs one query: checks the call count, reads and checks the request,
@@ -207,6 +216,7 @@ pub fn run(
         *caller.queries < MAX_PHYSICS_QUERIES_PER_STAGE,
         LimitReachedSnafu
     );
+    ensure!(caller.budget.remaining() > 0, BudgetSpentSnafu);
     *caller.queries += 1;
 
     let memory_len = memory.len();
@@ -277,9 +287,11 @@ pub fn run(
                 )
                 .context(BadRequestSnafu)?;
                 if kind == QueryKind::Raycast {
-                    physics.raycast(&ray).into_iter().collect()
+                    physics
+                        .raycast_within(&ray, caller.budget)
+                        .map(|hit| hit.into_iter().collect())
                 } else {
-                    physics.raycast_all(&ray)
+                    physics.raycast_all_within(&ray, caller.budget)
                 }
             }
             QueryKind::Shapecast => {
@@ -290,12 +302,18 @@ pub fn run(
                     filter,
                 )
                 .context(BadRequestSnafu)?;
-                physics.shapecast(&cast).into_iter().collect::<Vec<_>>()
+                physics
+                    .shapecast_within(&cast, caller.budget)
+                    .map(|hit| hit.into_iter().collect::<Vec<_>>())
             }
-            QueryKind::Overlap => {
-                physics.overlap(&OverlapRequest::new(query_shape(&request)?, filter))
-            }
+            QueryKind::Overlap => physics.overlap_within(
+                &OverlapRequest::new(query_shape(&request)?, filter),
+                caller.budget,
+            ),
         }
+        // a query that ran out of budget returns nothing; later ones fail
+        // before they run
+        .map_err(|_| QueryError::BudgetSpent)?
     };
 
     // the nearest that fit; only these get handles

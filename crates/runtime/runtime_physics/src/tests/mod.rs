@@ -3,6 +3,8 @@
 
 mod components;
 mod contacts;
+mod fuzz;
+mod guard;
 mod motion;
 mod query;
 mod settings;

@@ -175,10 +175,11 @@ pub fn pre_physics_update(world: &mut World) {
     call_entrypoint(world, Stage::PrePhysics);
 }
 
-/// the post-physics stage, once per tick in `FixedUpdate`. the tick's
-/// contact events are queued for their modules first, so they arrive in
-/// this stage
+/// the post-physics stage, once per tick in `FixedUpdate`. the physics
+/// watchdog looks at the step first, then the tick's contact events are
+/// queued for their modules, so they arrive in this stage
 pub fn post_physics_update(world: &mut World) {
+    crate::physics_guard::watch(world);
     route_contacts(world);
     call_entrypoint(world, Stage::PostPhysics);
 }

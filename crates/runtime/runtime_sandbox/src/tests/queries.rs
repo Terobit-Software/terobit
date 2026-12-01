@@ -104,6 +104,7 @@ fn raw_query(
         id,
         handles,
         physics_queries,
+        physics_query_budget,
         ..
     } = &mut h.state;
     physics_query::run(
@@ -113,6 +114,7 @@ fn raw_query(
             module: *id,
             table: handles,
             queries: physics_queries,
+            budget: physics_query_budget,
         },
         memory,
         request_ptr,
@@ -516,6 +518,32 @@ fn the_per_stage_query_cap() {
     // the next stage starts again
     h.state.physics_queries = 0;
     assert!(query(&mut h, QueryKind::Raycast, down_from(0.0), 1).is_ok());
+}
+
+#[test]
+fn queries_share_a_budget_of_colliders_reached_each_stage() {
+    let World3 { mut h, .. } = world3();
+    // a ray along x reaches all three blocks
+    let along = ray([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0);
+    h.state.physics_query_budget = runtime_physics::QueryBudget::new(5);
+    assert_eq!(
+        query(&mut h, QueryKind::RaycastAll, along, 8).map(|hits| hits.len()),
+        Ok(3)
+    );
+    assert_eq!(h.state.physics_query_budget.remaining(), 2);
+    // the next one reaches more than is left: it fails and spends the rest
+    assert_eq!(
+        query(&mut h, QueryKind::RaycastAll, along, 8),
+        Err(QUERY_LIMIT_REACHED)
+    );
+    assert_eq!(h.state.physics_query_budget.remaining(), 0);
+    // and every later one fails before it runs, whatever it is
+    assert_eq!(
+        query(&mut h, QueryKind::Raycast, down_from(0.0), 1),
+        Err(QUERY_LIMIT_REACHED)
+    );
+    // the refused one isn't counted against the call cap
+    assert_eq!(h.state.physics_queries, 2);
 }
 
 #[test]

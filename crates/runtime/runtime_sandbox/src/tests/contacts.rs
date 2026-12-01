@@ -242,6 +242,7 @@ fn raycast(h: &mut Harness, from: [f32; 3], direction: [f32; 3]) -> QueryHit {
         id,
         handles,
         physics_queries,
+        physics_query_budget,
         ..
     } = &mut h.state;
     let n = physics_query::run(
@@ -251,6 +252,7 @@ fn raycast(h: &mut Harness, from: [f32; 3], direction: [f32; 3]) -> QueryHit {
             module: *id,
             table: handles,
             queries: physics_queries,
+            budget: physics_query_budget,
         },
         &mut memory,
         1024,

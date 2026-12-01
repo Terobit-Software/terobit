@@ -16,3 +16,5 @@ runtime_physics.workspace = true
 terobit_v1_abi.workspace = true
 runtime_consts.workspace = true
 bytemuck.workspace = true
+# the recorded scene's state hash
+blake3.workspace = true

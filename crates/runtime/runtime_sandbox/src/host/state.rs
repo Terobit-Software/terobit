@@ -35,6 +35,9 @@ pub struct HostState {
     pub(crate) in_reserve: bool,
     /// physics queries made in this stage call, reset by `with_world`
     pub(crate) physics_queries: u32,
+    /// colliders this stage call's physics queries may still reach, reset
+    /// by `with_world`
+    pub(crate) physics_query_budget: runtime_physics::QueryBudget,
 }
 
 impl HostState {
@@ -52,6 +55,7 @@ impl HostState {
             mirrors: MirrorRegistry::default(),
             in_reserve: false,
             physics_queries: 0,
+            physics_query_budget: stage_query_budget(),
         }
     }
 }
@@ -129,10 +133,18 @@ pub(crate) fn with_world<R>(
     let state = store.data_mut();
     state.queries.clear_views();
     state.physics_queries = 0;
+    state.physics_query_budget = stage_query_budget();
     state.world = Some(NonNull::from(world));
     let result = f(store);
     let state = store.data_mut();
     state.world = None;
     state.queries.clear_views();
     result
+}
+
+/// what one stage call's physics queries may reach
+fn stage_query_budget() -> runtime_physics::QueryBudget {
+    runtime_physics::QueryBudget::new(
+        runtime_consts::physics::MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE,
+    )
 }

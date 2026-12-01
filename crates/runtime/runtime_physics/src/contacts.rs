@@ -26,7 +26,7 @@ use rapier3d::prelude::{
     ActiveEvents, ColliderHandle, ColliderSet, CollisionEvent, CollisionEventFlags, ContactPair,
     EventHandler, RigidBodySet, SoftBodySet, SoftBodyTearEvent,
 };
-use runtime_consts::physics::MAX_CONTACT_EVENTS_PER_TICK;
+use runtime_consts::physics::{MAX_CONTACT_EVENTS_PER_TICK, MAX_POSITION};
 
 use crate::world::PhysicsWorld;
 
@@ -116,8 +116,9 @@ fn side(
 }
 
 /// the deepest contact of a pair that just started touching, with the normal
-/// pointing from collider 1 toward collider 2. None if rapier has no contact
-/// or it isn't finite
+/// pointing from collider 1 toward collider 2. None if rapier has no contact,
+/// or it isn't finite or is past `MAX_POSITION`: the event still arrives,
+/// without a point
 fn contact_point(colliders: &ColliderSet, pair: &ContactPair) -> Option<ContactPoint> {
     let (manifold, contact) = pair.find_deepest_contact()?;
     let pose1 = colliders.get(pair.collider1)?.position();
@@ -127,6 +128,9 @@ fn contact_point(colliders: &ColliderSet, pair: &ContactPair) -> Option<ContactP
     let point = (p1 + p2) * 0.5;
     let normal = manifold.data.normal;
     if !point.is_finite() || !normal.is_finite() || normal.length() < 0.5 {
+        return None;
+    }
+    if point.to_array().iter().any(|v| v.abs() > MAX_POSITION) {
         return None;
     }
     Some(ContactPoint {

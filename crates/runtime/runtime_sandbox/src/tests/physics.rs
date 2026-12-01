@@ -3,7 +3,9 @@
 //! a world with physics
 
 use bevy::{math::Quat, transform::components::Transform};
-use runtime_consts::physics::{MAX_MODULE_BODIES, MAX_MODULE_COLLIDERS};
+use runtime_consts::physics::{
+    MAX_MODULE_BODIES, MAX_MODULE_COLLIDERS, MAX_WORLD_MODULE_BODIES, MAX_WORLD_MODULE_COLLIDERS,
+};
 use runtime_physics::{
     PhysicsBody, PhysicsCollider, PhysicsExternalForce, PhysicsExternalImpulse, PhysicsSettings,
     PhysicsVelocity, PhysicsWorld, test_support::assert_consistent,
@@ -516,6 +518,47 @@ fn a_buffer_crossing_the_body_cap_by_its_own_inserts_is_rejected_whole() {
     let status = h.apply(&records[..cap]);
     assert_eq!(status, CommandStatus::OK);
     assert_eq!(bodies.iter(&h.world).count(), cap);
+}
+
+#[test]
+fn all_modules_together_are_capped_too() {
+    let mut h = Harness::new();
+    // other modules own all but one body and one collider of the world's
+    // caps; the host's don't count
+    let other = |i: u32| ModuleOwned {
+        module: crate::owned::ModuleId::next(),
+        handle: Handle {
+            slot: i,
+            generation: 0,
+        },
+    };
+    for i in 0..MAX_WORLD_MODULE_BODIES - 1 {
+        h.world.spawn((PhysicsBody::dynamic(), other(i)));
+    }
+    for i in 0..MAX_WORLD_MODULE_COLLIDERS - 1 {
+        h.world
+            .spawn((PhysicsCollider::cuboid(0.5, 0.5, 0.5).unwrap(), other(i)));
+    }
+    h.world.spawn(PhysicsBody::dynamic());
+    h.world.spawn(PhysicsCollider::sphere(1.0).unwrap());
+
+    let (a, b) = (h.take(), h.take());
+    let status = h.apply(&[
+        spawn_record(a, &body_record()),
+        spawn_record(b, &body_record()),
+    ]);
+    assert_eq!((status.code, status.record), (STATUS_LIMIT_REACHED, 1));
+    let (a, b) = (h.take(), h.take());
+    let status = h.apply(&[
+        spawn_record(a, &collider_record()),
+        spawn_record(b, &collider_record()),
+    ]);
+    assert_eq!((status.code, status.record), (STATUS_LIMIT_REACHED, 1));
+    // one of each is the cap
+    let a = h.take();
+    let mut both = body_record();
+    both.extend(collider_record());
+    assert_eq!(h.apply(&[spawn_record(a, &both)]), CommandStatus::OK);
 }
 
 #[test]

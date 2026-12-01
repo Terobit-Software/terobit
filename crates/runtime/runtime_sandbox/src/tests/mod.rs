@@ -32,6 +32,7 @@ mod queries;
 mod render;
 mod stages;
 mod wasm;
+mod watchdog;
 
 const POOL_PTR: u32 = 0;
 

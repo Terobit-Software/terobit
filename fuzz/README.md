@@ -1,7 +1,7 @@
 # Fuzzing
 
-cargo-fuzz (libFuzzer) targets for `runtime_sandbox` and the `.tbpk` reader in
-`runtime_assets`. This crate is excluded from the workspace: it builds on
+cargo-fuzz (libFuzzer) targets for `runtime_sandbox`, `runtime_physics` and the `.tbpk`
+reader in `runtime_assets`. This crate is excluded from the workspace: it builds on
 nightly with fuzzer instrumentation.
 
 ## `sandbox_paths`
@@ -21,6 +21,53 @@ through MIRROR, next to a small model of what every entity should hold, and
 after every flush and stage checks that the sides and the model agree on
 components, handle tables, statuses and write outcomes, that no entity the
 module doesn't own changed, and that nothing is left bound after a stage.
+
+## `physics_ops`
+
+Drives `runtime_physics` on its own, no sandbox or wasm. The harness lives in
+`runtime_physics::fuzz` (behind the `fuzzing` feature), so its inputs also replay on
+stable. An input is a list of operations in a small byte format of the harness's own
+(`decode`/`encode`), so seeds encode exactly: spawn and despawn; add, change and remove
+`PhysicsBody`, `PhysicsCollider`, `PhysicsVelocity`, `PhysicsExternalForce` and
+`PhysicsExternalImpulse`; `Transform` writes (teleports, finite or not, in bounds or
+not); 1 to 4 ticks; tick rate and gravity changes; piles of up to 95 bodies at one point;
+and every query against a collider budget. Values go through the validated
+constructors, and floats lean towards the limits (the smallest and largest shape, the
+speed, force and impulse caps, the edge of the world, NaN and infinities). A case is
+capped at 256 entities, 512 ops and 240 ticks.
+
+After every tick it checks that the entity and handle maps agree with rapier's sets
+(step 1's `assert_consistent`), that no rapier body has a non-finite or out of bounds
+pose or a non-finite velocity, that no `Transform` of a body or `PhysicsVelocity` is
+non-finite unless the harness itself wrote that `Transform`, that the contact events are
+within `MAX_CONTACT_EVENTS_PER_TICK` with finite, in bounds points, and that no collider
+rapier kept has more than a few times `MAX_COLLIDER_PAIRS` pairs with colliders its size
+or larger; and after every query, that every hit is finite. Any panic, rapier's
+included, is a crash.
+
+```bash
+cd fuzz
+cargo +nightly fuzz run -s none physics_ops -- -max_len=4096 -timeout=20
+```
+
+Crashes go in `regressions/physics_ops/`; `cargo nextest run -p runtime_physics fuzz`
+replays them.
+
+## Seeds
+
+Both physics targets start from the `physics_cubes1` scene: the module's fixed ground,
+its stack of cubes, the hopper that reports contacts, the sensor zone, the kinematic
+platform (`physics_ops` only) and the neighbor's row, then ticks with the hopper's hops
+and the module's raycasts. `sandbox_paths`'s seed holds as much of it as its input does
+(24 entities, a 3 x 3 x 2 stack, bodies that never sleep), written in `arbitrary`'s own
+byte format (`runtime_sandbox::fuzz::seed`); a test checks it decodes back to exactly the
+case it was built from. The corpus folders are ignored by git, so write the seeds before
+fuzzing:
+
+```bash
+cargo nextest run --cargo-profile ci -p runtime_physics --features fuzzing --run-ignored only write_fuzz_seeds
+cargo nextest run --cargo-profile ci -p runtime_sandbox --features fuzzing --run-ignored only write_fuzz_seeds
+```
 
 ## Running
 
@@ -54,6 +101,7 @@ cargo +nightly fuzz coverage -s none sandbox_paths
 | `light_requires_transform` | adding a `DirectionalLight` (or `Camera`) gives the entity an identity `Transform`, a Bevy required component. Expected, but undocumented; now documented in the ABI, and in the model |
 | `scribbled_mirror_len_overflow` | harness bug: the test guest's helpers trusted the `len` and pointers in a mirror header the module had scribbled on, and overflowed. The host was never at fault; the helpers now clamp and saturate |
 | `scribbled_mirror_len_oom` | the same harness bug, reached as an out-of-memory: a scribbled `len` of billions of rows made the helper allocate before it overflowed |
+| `handle_get_before_mirror_writeback` | harness bug: a `handle_get` on a component written earlier in the same segment compared the two sides, but DIRECT's write lands at once and MIRROR's only at the writeback, so they differ until the segment ends. The host was never at fault; the check now compares only the codes for a cell written this segment (found in step 8's run, with the `physics_cubes1` seed) |
 
 # Pack reader fuzzing
 

@@ -35,6 +35,7 @@ mod host;
 mod loader;
 pub mod mirror;
 pub mod owned;
+pub mod physics_guard;
 pub mod physics_query;
 pub mod render;
 #[cfg(test)]
@@ -45,6 +46,8 @@ pub use loader::*;
 
 /// A loaded module and the per-module state the host tracks for it.
 pub struct ModuleInstance {
+    /// What the module was loaded as, for logs
+    pub name: String,
     /// The actual instance
     pub instance: wasmtime::Instance,
     /// This module's store
@@ -153,6 +156,8 @@ impl Plugin for RuntimeSandboxPlugin {
         app.add_observer(owned::on_foreign_held_removed);
         app.init_resource::<contacts::ContactRouting>();
         app.add_observer(contacts::on_owned_collider_removed);
+        app.add_observer(physics_guard::on_physics_removed);
+        app.init_resource::<physics_guard::PhysicsWatchdog>();
         mirror::journal::observe_structure(app.world_mut());
         app.add_observer(observe_load_module_event);
         app.add_observer(observe_pack_read_event);

@@ -59,6 +59,7 @@ fn query(
                 id,
                 handles,
                 physics_queries,
+                physics_query_budget,
                 ..
             } = state;
             physics_query::run(
@@ -68,6 +69,7 @@ fn query(
                     module: *id,
                     table: handles,
                     queries: physics_queries,
+                    budget: physics_query_budget,
                 },
                 data,
                 request_ptr,

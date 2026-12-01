@@ -133,6 +133,7 @@ pub(crate) fn load_module(world: &mut World, handle: impl std::fmt::Display, byt
 
         tracing::info!("Loaded module `{}`", handle);
         let mut module = crate::ModuleInstance {
+            name: handle.to_string(),
             instance: v,
             store,
             loaded_at,

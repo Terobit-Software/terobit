@@ -159,8 +159,18 @@ Roughly in the order they depend on each other.
     fuzzer routing them, and a sensor zone and hopper contacts in `physics_cubes1`.
   - Step 6: mesh colliders (convex hulls and triangle meshes from pack assets).
   - Step 7: joints and character controllers.
-  - Step 8: hardening: fuzzing the new components and host calls, limits under load, SDK
-    support in `terobit_v1` and an example realm.
+  - Step 8 is done: hardening. A crowd check before every step (no collider reaches
+    rapier's broad phase overlapping more than `MAX_COLLIDER_PAIRS` colliders its size or
+    larger) and a pair budget in rapier's hooks; bodies that come out of the step not
+    finite or past `MAX_POSITION` removed instead of written; per-module caps lowered to
+    1,024 bodies and 2,048 colliders with world caps four times that; a per-stage budget
+    of colliders queries may reach; a step-time watchdog in the sandbox that warns, then
+    poisons the dominant module. The `physics_ops` fuzz target, seed corpora from
+    `physics_cubes1` for both physics targets, criterion benches (`runtime_physics`
+    `physics`, `runtime_sandbox` `physics_tick`), the `hostile` example, a recorded
+    full-stack scene that hashes the same in two runs and two processes, and
+    `--physics-debug` collider wireframes in dev builds. See
+    [PHYSICS](docs/PHYSICS.md#hostile-load).
   - Step 9: networking: the server running physics (F5) and clients showing its state.
 
 ## 2. Cleanup

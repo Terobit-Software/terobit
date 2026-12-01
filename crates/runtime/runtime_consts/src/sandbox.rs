@@ -88,3 +88,19 @@ pub const MAX_MIRROR_JOURNAL: usize = 16_384;
 pub const MAX_MODULE_CONTACT_NOTICES: u32 = 4_096;
 
 const _: () = assert!(MAX_MODULE_FOREIGN_HANDLES <= MAX_MODULE_HANDLES);
+
+/// physics ticks in a row over `PHYSICS_TICK_BUDGET_MICROS` (on average,
+/// see the watchdog) before the sandbox warns which module owns most of
+/// the awake bodies and contact pairs. half a second at 60 Hz
+pub const PHYSICS_WATCHDOG_WARN_TICKS: u32 = 30;
+
+/// physics ticks in a row over budget before the sandbox poisons the module
+/// that owns most of the awake bodies and contact pairs and removes its
+/// physics. three seconds at 60 Hz: long past a burst, so a scene that is
+/// briefly slow (a pile settling) never trips it
+pub const PHYSICS_WATCHDOG_POISON_TICKS: u32 = 180;
+
+/// how much of the awake bodies and contact pairs a module must own to be
+/// blamed for a slow tick, in percent. a module under it shares the cost
+/// with others, and the watchdog only warns
+pub const PHYSICS_WATCHDOG_BLAME_PERCENT: u32 = 50;

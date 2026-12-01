@@ -6,14 +6,17 @@
 //! out. Nothing in the world or the table changes while planning. If every
 //! record checks out, [`apply`] runs the steps in order.
 //!
-//! It also counts the rigid bodies and colliders the module would own after
-//! each record, and rejects the record that crosses `MAX_MODULE_BODIES` or
-//! `MAX_MODULE_COLLIDERS`.
+//! It also counts the rigid bodies and colliders the module, and all modules
+//! together, would own after each record, and rejects the record that
+//! crosses `MAX_MODULE_BODIES` or `MAX_MODULE_COLLIDERS`, or
+//! `MAX_WORLD_MODULE_BODIES` or `MAX_WORLD_MODULE_COLLIDERS`.
 
 use std::collections::HashMap;
 
 use bevy::ecs::{component::Component, entity::Entity, query::With, world::World};
-use runtime_consts::physics::{MAX_MODULE_BODIES, MAX_MODULE_COLLIDERS};
+use runtime_consts::physics::{
+    MAX_MODULE_BODIES, MAX_MODULE_COLLIDERS, MAX_WORLD_MODULE_BODIES, MAX_WORLD_MODULE_COLLIDERS,
+};
 use runtime_physics::{PhysicsBody, PhysicsCollider};
 use snafu::Snafu;
 use terobit_v1_abi::{
@@ -110,6 +113,16 @@ pub enum RecordError {
         had: u32,
         more: i64,
     },
+
+    #[snafu(display(
+        "all modules together would own more than {cap} {what}: {had} before this buffer, {more} more by this record"
+    ))]
+    WorldLimitReached {
+        what: &'static str,
+        cap: u32,
+        had: u32,
+        more: i64,
+    },
 }
 
 impl RecordError {
@@ -131,7 +144,9 @@ impl RecordError {
             RecordError::WrongState { .. } => STATUS_WRONG_HANDLE_STATE,
             RecordError::ReadOnly { .. } => STATUS_READ_ONLY_HANDLE,
             RecordError::EntityGone { .. } => STATUS_ENTITY_GONE,
-            RecordError::LimitReached { .. } => STATUS_LIMIT_REACHED,
+            RecordError::LimitReached { .. } | RecordError::WorldLimitReached { .. } => {
+                STATUS_LIMIT_REACHED
+            }
             RecordError::BadComponents { source } => match source {
                 DecodeComponentsError::UnknownComponent { .. } => STATUS_UNKNOWN_COMPONENT,
                 DecodeComponentsError::MalformedIds { .. } => STATUS_BAD_PAYLOAD,
@@ -178,32 +193,49 @@ struct Physics {
     collider: bool,
 }
 
-/// One per-module cap: what the module had before the buffer (counted the
-/// first time the buffer adds one) and how the buffer changes it.
+/// One capped component: what the module, and all modules, had before the
+/// buffer (counted the first time the buffer adds one) and how the buffer
+/// changes it. A buffer only changes its own module's count, so the world's
+/// changes by the same amount.
 #[derive(Debug, Default)]
 struct Count {
-    had: Option<u32>,
+    had: Option<(u32, u32)>,
     change: i64,
 }
 
+/// What a [`Count`] counts and its caps.
+struct Cap {
+    what: &'static str,
+    module: u32,
+    world: u32,
+}
+
 impl Count {
-    /// One more, unless that crosses `cap`.
+    /// One more, unless that crosses the module's or the world's cap.
     fn add<C: Component>(
         &mut self,
         world: &World,
         module: ModuleId,
-        what: &'static str,
-        cap: u32,
+        cap: Cap,
     ) -> Result<(), RecordError> {
-        let had = *self
+        let (had, all) = *self
             .had
             .get_or_insert_with(|| owned_with::<C>(world, module));
         self.change += 1;
-        if i64::from(had) + self.change > i64::from(cap) {
+        if i64::from(had) + self.change > i64::from(cap.module) {
             return LimitReachedSnafu {
-                what,
-                cap,
+                what: cap.what,
+                cap: cap.module,
                 had,
+                more: self.change,
+            }
+            .fail();
+        }
+        if i64::from(all) + self.change > i64::from(cap.world) {
+            return WorldLimitReachedSnafu {
+                what: cap.what,
+                cap: cap.world,
+                had: all,
                 more: self.change,
             }
             .fail();
@@ -212,17 +244,22 @@ impl Count {
     }
 }
 
-/// How many of `module`'s entities have a `C`. One pass over the entities
-/// with `C`, only when a buffer adds one.
-fn owned_with<C: Component>(world: &World, module: ModuleId) -> u32 {
+/// How many of `module`'s entities have a `C`, and how many of every
+/// module's do. One pass over the entities with `C`, only when a buffer adds
+/// one.
+fn owned_with<C: Component>(world: &World, module: ModuleId) -> (u32, u32) {
     let Some(mut query) = world.try_query_filtered::<&ModuleOwned, With<C>>() else {
-        return 0;
+        return (0, 0);
     };
-    let count = query
-        .iter(world)
-        .filter(|owned| owned.module == module)
-        .count();
-    u32::try_from(count).unwrap_or(u32::MAX)
+    let (mut mine, mut all) = (0usize, 0usize);
+    for owned in query.iter(world) {
+        all += 1;
+        if owned.module == module {
+            mine += 1;
+        }
+    }
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    (count(mine), count(all))
 }
 
 /// Checks records against the table and the world without changing either.
@@ -286,8 +323,11 @@ impl<'a> Planner<'a> {
                     self.bodies.add::<PhysicsBody>(
                         self.world,
                         self.module,
-                        "rigid bodies",
-                        MAX_MODULE_BODIES,
+                        Cap {
+                            what: "rigid bodies",
+                            module: MAX_MODULE_BODIES,
+                            world: MAX_WORLD_MODULE_BODIES,
+                        },
                     )?;
                     physics.body = true;
                 }
@@ -295,8 +335,11 @@ impl<'a> Planner<'a> {
                     self.colliders.add::<PhysicsCollider>(
                         self.world,
                         self.module,
-                        "colliders",
-                        MAX_MODULE_COLLIDERS,
+                        Cap {
+                            what: "colliders",
+                            module: MAX_MODULE_COLLIDERS,
+                            world: MAX_WORLD_MODULE_COLLIDERS,
+                        },
                     )?;
                     physics.collider = true;
                 }

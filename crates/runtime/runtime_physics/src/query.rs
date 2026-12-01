@@ -8,8 +8,14 @@
 //! moment the component does.
 //!
 //! every request is checked when it is built, like the components, so a
-//! query never hands rapier a value it can't take
+//! query never hands rapier a value it can't take.
+//!
+//! a query costs one for every collider whose bounding box it reaches, hit
+//! or not, filtered out or not: that is what rapier tests. the `_within`
+//! forms take a [`QueryBudget`] and fail once it runs out, so a module
+//! can't make one stage look at every collider in the world a thousand times
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 
 use bevy_ecs::entity::Entity;
@@ -17,7 +23,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use rapier3d::parry::query::{Ray, ShapeCastOptions};
 use rapier3d::prelude::{
     Collider, ColliderHandle, Group, InteractionGroups, InteractionTestMode, QueryFilter,
-    QueryFilterFlags, SharedShape,
+    SharedShape,
 };
 use runtime_consts::physics::{MAX_QUERY_HITS, MAX_RAY_LENGTH};
 use snafu::{ResultExt, Snafu, ensure};
@@ -43,6 +49,52 @@ pub enum QueryRequestError {
 
     #[snafu(display("the query shape isn't allowed"))]
     BadShape { source: PhysicsValueError },
+}
+
+/// a query reached more colliders than its [`QueryBudget`] had left
+#[derive(Debug, Snafu, PartialEq, Eq)]
+#[snafu(display("the query reached more than the {remaining} colliders its budget had left"))]
+pub struct QueryBudgetExhausted {
+    pub remaining: u32,
+}
+
+/// how many more colliders queries may reach. each collider a query's
+/// bounding volume walk reaches costs one, whether it is hit, missed or
+/// filtered out
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueryBudget {
+    remaining: u32,
+}
+
+impl QueryBudget {
+    /// no limit, for host code
+    pub fn unlimited() -> Self {
+        Self {
+            remaining: u32::MAX,
+        }
+    }
+
+    pub fn new(colliders: u32) -> Self {
+        Self {
+            remaining: colliders,
+        }
+    }
+
+    pub fn remaining(&self) -> u32 {
+        self.remaining
+    }
+
+    /// charges what a query reached. past what was left, the budget is
+    /// empty and the query failed
+    fn charge(&mut self, reached: u32) -> Result<(), QueryBudgetExhausted> {
+        let remaining = self.remaining;
+        self.remaining = remaining.saturating_sub(reached);
+        ensure!(
+            reached <= remaining,
+            QueryBudgetExhaustedSnafu { remaining }
+        );
+        Ok(())
+    }
 }
 
 fn finite(field: &'static str, value: &[f32]) -> Result<(), QueryRequestError> {
@@ -277,8 +329,25 @@ fn hit_order(a: &QueryHit, b: &QueryHit) -> Ordering {
     })
 }
 
-/// sorts `hits` and keeps the first `MAX_QUERY_HITS`
+/// whether every number in a hit is finite. rapier's output never reaches a
+/// module otherwise: a hit that isn't is dropped
+fn finite_hit(hit: &QueryHit) -> bool {
+    hit.point
+        .iter()
+        .chain(&hit.normal)
+        .chain([&hit.distance])
+        .all(|v| v.is_finite())
+}
+
+/// `hit` if it is finite
+fn checked(hit: QueryHit) -> Option<QueryHit> {
+    finite_hit(&hit).then_some(hit)
+}
+
+/// drops hits that aren't finite, sorts the rest and keeps the first
+/// `MAX_QUERY_HITS`
 fn finish(mut hits: Vec<QueryHit>) -> Vec<QueryHit> {
+    hits.retain(finite_hit);
     hits.sort_unstable_by(hit_order);
     hits.truncate(MAX_QUERY_HITS as usize);
     hits
@@ -289,23 +358,45 @@ fn entity_of(collider: &Collider) -> Option<Entity> {
 }
 
 impl PhysicsWorld {
-    /// runs `f` with rapier's filter for `spec`
-    fn with_filter<R>(&self, spec: &QueryFilterSpec, f: impl FnOnce(QueryFilter<'_>) -> R) -> R {
-        let exclude = spec.exclude;
-        let not_excluded =
-            move |_: ColliderHandle, collider: &Collider| entity_of(collider) != exclude;
-        let mut filter = QueryFilter::default().groups(InteractionGroups::new(
+    /// runs `f` with a rapier filter that counts every collider it is asked
+    /// about into `reached`, and lets through those `spec` allows until
+    /// `reached` passes `limit`. groups and sensors are checked here, not by
+    /// rapier, so filtered out colliders are counted too
+    fn with_filter<R>(
+        &self,
+        spec: &QueryFilterSpec,
+        reached: &Cell<u32>,
+        limit: u32,
+        f: impl FnOnce(QueryFilter<'_>) -> R,
+    ) -> R {
+        let groups = InteractionGroups::new(
             Group::from_bits_retain(spec.groups.memberships),
             Group::from_bits_retain(spec.groups.filter),
             InteractionTestMode::And,
-        ));
-        if !spec.sensors {
-            filter.flags |= QueryFilterFlags::EXCLUDE_SENSORS;
-        }
-        if exclude.is_some() {
-            filter = filter.predicate(&not_excluded);
-        }
-        f(filter)
+        );
+        let (exclude, sensors) = (spec.exclude, spec.sensors);
+        let allowed = move |_: ColliderHandle, collider: &Collider| {
+            let seen = reached.get().saturating_add(1);
+            reached.set(seen);
+            seen <= limit
+                && collider.collision_groups().test(groups)
+                && (sensors || !collider.is_sensor())
+                && (exclude.is_none() || entity_of(collider) != exclude)
+        };
+        f(QueryFilter::default().predicate(&allowed))
+    }
+
+    /// runs `query` against `budget`: what it reached is charged, and past
+    /// what was left it fails
+    fn budgeted<R>(
+        &self,
+        budget: &mut QueryBudget,
+        query: impl FnOnce(&Cell<u32>, u32) -> R,
+    ) -> Result<R, QueryBudgetExhausted> {
+        let reached = Cell::new(0);
+        let result = query(&reached, budget.remaining);
+        budget.charge(reached.get())?;
+        Ok(result)
     }
 
     fn collider_entity(&self, handle: ColliderHandle) -> Option<Entity> {
@@ -314,42 +405,82 @@ impl PhysicsWorld {
 
     /// the nearest collider the ray hits, if any
     pub fn raycast(&self, request: &RayRequest) -> Option<QueryHit> {
+        self.raycast_within(request, &mut QueryBudget::unlimited())
+            .ok()
+            .flatten()
+    }
+
+    /// [`raycast`](Self::raycast) against `budget`
+    pub fn raycast_within(
+        &self,
+        request: &RayRequest,
+        budget: &mut QueryBudget,
+    ) -> Result<Option<QueryHit>, QueryBudgetExhausted> {
         let ray = request.ray();
-        let (handle, hit) = self.with_filter(&request.filter, |filter| {
-            self.rapier
-                .cast_ray_and_get_normal(&ray, request.max_distance, request.solid, filter)
-        })?;
-        Some(QueryHit {
-            entity: self.collider_entity(handle)?,
-            point: ray.point_at(hit.time_of_impact).to_array(),
-            normal: hit.normal.to_array(),
-            distance: hit.time_of_impact,
+        self.budgeted(budget, |reached, limit| {
+            let (handle, hit) = self.with_filter(&request.filter, reached, limit, |filter| {
+                self.rapier.cast_ray_and_get_normal(
+                    &ray,
+                    request.max_distance,
+                    request.solid,
+                    filter,
+                )
+            })?;
+            checked(QueryHit {
+                entity: self.collider_entity(handle)?,
+                point: ray.point_at(hit.time_of_impact).to_array(),
+                normal: hit.normal.to_array(),
+                distance: hit.time_of_impact,
+            })
         })
     }
 
     /// every collider the ray passes through, nearest first, at most
     /// `MAX_QUERY_HITS`
     pub fn raycast_all(&self, request: &RayRequest) -> Vec<QueryHit> {
+        self.raycast_all_within(request, &mut QueryBudget::unlimited())
+            .unwrap_or_default()
+    }
+
+    /// [`raycast_all`](Self::raycast_all) against `budget`
+    pub fn raycast_all_within(
+        &self,
+        request: &RayRequest,
+        budget: &mut QueryBudget,
+    ) -> Result<Vec<QueryHit>, QueryBudgetExhausted> {
         let ray = request.ray();
-        let hits = self.with_filter(&request.filter, |filter| {
-            self.rapier
-                .intersect_ray(ray, request.max_distance, request.solid, filter)
-                .filter_map(|(_, collider, hit)| {
-                    Some(QueryHit {
-                        entity: entity_of(collider)?,
-                        point: ray.point_at(hit.time_of_impact).to_array(),
-                        normal: hit.normal.to_array(),
-                        distance: hit.time_of_impact,
+        self.budgeted(budget, |reached, limit| {
+            let hits = self.with_filter(&request.filter, reached, limit, |filter| {
+                self.rapier
+                    .intersect_ray(ray, request.max_distance, request.solid, filter)
+                    .filter_map(|(_, collider, hit)| {
+                        Some(QueryHit {
+                            entity: entity_of(collider)?,
+                            point: ray.point_at(hit.time_of_impact).to_array(),
+                            normal: hit.normal.to_array(),
+                            distance: hit.time_of_impact,
+                        })
                     })
-                })
-                .collect()
-        });
-        finish(hits)
+                    .collect()
+            });
+            finish(hits)
+        })
     }
 
     /// the first collider the shape hits as it sweeps, if any. a shape that
     /// starts touching something hits it at distance 0
     pub fn shapecast(&self, request: &ShapeCastRequest) -> Option<QueryHit> {
+        self.shapecast_within(request, &mut QueryBudget::unlimited())
+            .ok()
+            .flatten()
+    }
+
+    /// [`shapecast`](Self::shapecast) against `budget`
+    pub fn shapecast_within(
+        &self,
+        request: &ShapeCastRequest,
+        budget: &mut QueryBudget,
+    ) -> Result<Option<QueryHit>, QueryBudgetExhausted> {
         let shape = shared_shape(request.shape.shape);
         let pose = request.shape.pose();
         let options = ShapeCastOptions {
@@ -358,41 +489,55 @@ impl PhysicsWorld {
             stop_at_penetration: true,
             compute_impact_geometry_on_penetration: true,
         };
-        let (handle, hit) = self.with_filter(&request.filter, |filter| {
-            self.rapier.cast_shape(
-                &pose,
-                Vector::from_array(request.direction),
-                &*shape,
-                options,
-                filter,
-            )
-        })?;
-        Some(QueryHit {
-            entity: self.collider_entity(handle)?,
-            point: hit.witness1.to_array(),
-            normal: hit.normal1.to_array(),
-            distance: hit.time_of_impact,
+        self.budgeted(budget, |reached, limit| {
+            let (handle, hit) = self.with_filter(&request.filter, reached, limit, |filter| {
+                self.rapier.cast_shape(
+                    &pose,
+                    Vector::from_array(request.direction),
+                    &*shape,
+                    options,
+                    filter,
+                )
+            })?;
+            checked(QueryHit {
+                entity: self.collider_entity(handle)?,
+                point: hit.witness1.to_array(),
+                normal: hit.normal1.to_array(),
+                distance: hit.time_of_impact,
+            })
         })
     }
 
     /// every collider touching the shape, ordered by spawn order, at most
     /// `MAX_QUERY_HITS`
     pub fn overlap(&self, request: &OverlapRequest) -> Vec<QueryHit> {
+        self.overlap_within(request, &mut QueryBudget::unlimited())
+            .unwrap_or_default()
+    }
+
+    /// [`overlap`](Self::overlap) against `budget`
+    pub fn overlap_within(
+        &self,
+        request: &OverlapRequest,
+        budget: &mut QueryBudget,
+    ) -> Result<Vec<QueryHit>, QueryBudgetExhausted> {
         let shape = shared_shape(request.shape.shape);
         let pose = request.shape.pose();
-        let hits = self.with_filter(&request.filter, |filter| {
-            self.rapier
-                .intersect_shape(pose, &*shape, filter)
-                .filter_map(|(_, collider)| {
-                    Some(QueryHit {
-                        entity: entity_of(collider)?,
-                        point: collider.position().translation.to_array(),
-                        normal: [0.0; 3],
-                        distance: 0.0,
+        self.budgeted(budget, |reached, limit| {
+            let hits = self.with_filter(&request.filter, reached, limit, |filter| {
+                self.rapier
+                    .intersect_shape(pose, &*shape, filter)
+                    .filter_map(|(_, collider)| {
+                        Some(QueryHit {
+                            entity: entity_of(collider)?,
+                            point: collider.position().translation.to_array(),
+                            normal: [0.0; 3],
+                            distance: 0.0,
+                        })
                     })
-                })
-                .collect()
-        });
-        finish(hits)
+                    .collect()
+            });
+            finish(hits)
+        })
     }
 }

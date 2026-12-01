@@ -123,7 +123,9 @@ pub const QUERY_BAD_REQUEST: i32 = -2;
 /// The output buffer can't hold even one [`QueryHit`].
 pub const QUERY_BUFFER_TOO_SMALL: i32 = -3;
 /// The module already made [`MAX_PHYSICS_QUERIES_PER_STAGE`] queries this
-/// stage. Calls fail until the next stage.
+/// stage, or its queries this stage reached more than 16,384 colliders
+/// (every collider whose bounding box a ray or shape crosses counts, hit or
+/// not). Calls fail until the next stage.
 pub const QUERY_LIMIT_REACHED: i32 = -4;
 /// There is no physics in this runtime, or the call came from outside a
 /// stage.

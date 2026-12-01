@@ -1,6 +1,8 @@
 //! the rapier world and which entity is which rapier object
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicU32;
+use std::time::Duration;
 
 use bevy_ecs::entity::{Entity, EntityHashMap};
 use bevy_ecs::resource::Resource;
@@ -38,15 +40,18 @@ impl TickPose {
         transform.rotation = self.rotation;
     }
 
-    /// rapier's pose. None if anything isn't finite or the rotation can't be
-    /// normalized, so a bad `Transform` never reaches rapier. rapier and Bevy
-    /// use different glam versions, so it goes through arrays
+    /// rapier's pose. None if anything isn't finite, the translation is
+    /// past `MAX_POSITION`, or the rotation can't be normalized, so a bad
+    /// `Transform` never reaches rapier. rapier and Bevy use different glam
+    /// versions, so it goes through arrays
     pub fn to_rapier(self) -> Option<Pose> {
-        let translation = Vector::from_array(self.translation.to_array());
-        let rotation = Rotation::from_array(self.rotation.to_array());
-        if !translation.is_finite() || !rotation.is_finite() {
+        if crate::guard::pose_problem(self.translation.to_array(), self.rotation.to_array())
+            .is_some()
+        {
             return None;
         }
+        let translation = Vector::from_array(self.translation.to_array());
+        let rotation = Rotation::from_array(self.rotation.to_array());
         // a zero or tiny quaternion has no direction to normalize to
         if rotation.length() < 1e-6 {
             return None;
@@ -107,6 +112,21 @@ pub struct PhysicsWorld {
     pub(crate) contact_events_dropped: u32,
     /// steps run since the world was made
     pub(crate) steps: u64,
+    /// pairs each collider slot was charged for in the last step, see
+    /// `guard::PairBudget`
+    pub(crate) charges: Vec<AtomicU32>,
+    /// entities physics removed for being crowded, non-finite or out of
+    /// bounds, since the world was made
+    pub(crate) removals: u64,
+    /// how long the last rapier step took
+    pub(crate) last_step: Duration,
+    /// the fixed colliders' trees for the crowd check
+    pub(crate) crowd: crate::crowd::CrowdIndex,
+    /// set by a harness that runs without `SyncOut`
+    /// (`test_support::add_physics` without write back): the crowd check
+    /// and removals are off, since they change components the harness
+    /// predicts. the pair budget still holds
+    pub(crate) no_removals: bool,
     /// teleports applied, for tests
     #[cfg(test)]
     pub(crate) teleports: u32,
@@ -155,6 +175,18 @@ impl PhysicsWorld {
     /// tick's [`contact_events`](Self::contact_events) from ones it saw
     pub fn steps(&self) -> u64 {
         self.steps
+    }
+
+    /// entities physics has removed from itself for being crowded,
+    /// non-finite or out of bounds since the world was made
+    pub fn removals(&self) -> u64 {
+        self.removals
+    }
+
+    /// how long the last rapier step took, wall clock. not deterministic:
+    /// for watchdogs and benches, never for simulation
+    pub fn last_step_duration(&self) -> Duration {
+        self.last_step
     }
 
     /// the entity a rapier body or collider belongs to, from its `user_data`

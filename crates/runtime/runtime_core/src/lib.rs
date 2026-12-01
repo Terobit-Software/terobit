@@ -19,6 +19,9 @@ use runtime_sandbox::{RuntimeSandboxPlugin, SandboxSystems};
 #[cfg(test)]
 mod stage_tests;
 
+#[cfg(test)]
+mod determinism_tests;
+
 mod animation;
 mod audio;
 mod input;

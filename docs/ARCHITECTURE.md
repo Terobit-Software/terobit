@@ -25,7 +25,8 @@ terobit_server loads the server pack                        F5
 
 During development the client skips packing and reads the dev directory directly with
 `--dev --pack-file <dir>`. `--dev` only exists in builds with the `dev` cargo feature, so a
-release build can't read a dev directory.
+release build can't read a dev directory. The same goes for `--physics-debug`, which draws
+every collider as a wireframe.
 
 ## Binaries
 
@@ -51,7 +52,7 @@ client uses (`crates/server` and `crates/editor` will follow the same pattern).
 | `runtime_sandbox`   | runs wasm modules: loading, update stages, the command buffer and per-module entity handles. See [Modules](#modules) (F6) |
 | `runtime_physics`   | physics with `rapier3d`: `PhysicsBody` and `PhysicsCollider` synced into rapier and stepped at the realm's fixed rate in `FixedUpdate`, poses written back to `Transform`s. No render dependencies. See [PHYSICS](PHYSICS.md) (F12) |
 | `client_consts`     | dependency free, `no_std` client constants: run flag names, the client's log names, binary name and output folder |
-| `client_dev`        | the client's `--pack-file` handling in both modes, and `--dev`, which is compiled only with its `dev` feature (which also turns on `runtime_assets/dev`, the only way to trust the dev root) |
+| `client_dev`        | the client's `--pack-file` handling in both modes, and `--dev` and `--physics-debug` (collider wireframes with gizmos, F9 toggles them), which are compiled only with its `dev` feature (which also turns on `runtime_assets/dev`, the only way to trust the dev root, and pulls in `runtime_physics` and Bevy's gizmos) |
 
 ### Why the plugin groups share a crate
 
@@ -515,7 +516,21 @@ holds the host side, `host/physics.rs` links them, and `terobit_v1_abi::ecs::phy
 
 Every argument is checked and nothing is written unless the call succeeds; no argument
 traps. A module call (a stage or `main`) may make `MAX_PHYSICS_QUERIES_PER_STAGE` (1,024)
-queries; the count resets in `with_world`.
+queries, which together may reach `MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE` (16,384)
+colliders: every collider whose bounding box a ray or shape crosses costs one, hit or not
+(`QueryBudget`). Past either, calls return `QUERY_LIMIT_REACHED`; both reset in
+`with_world`.
+
+### Physics guards
+
+`physics_guard.rs` is the sandbox's half of the hostile-load guards
+([PHYSICS](PHYSICS.md#hostile-load)). `on_physics_removed` logs which module owned an
+entity physics took out (crowded, not finite or out of bounds); the module sees only its
+components gone. `watch` runs first in the post-physics system: it smooths each step's
+time and, when it stays over `PHYSICS_TICK_BUDGET_MICROS`, warns, then poisons the module
+that owns most of the awake bodies and contact pairs and takes its physics away. The
+planner also caps bodies and colliders across all modules together
+(`MAX_WORLD_MODULE_BODIES`, `MAX_WORLD_MODULE_COLLIDERS`).
 
 ### Components
 
