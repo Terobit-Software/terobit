@@ -2,7 +2,7 @@
 
 use core::cell::RefCell;
 
-use terobit_v1_abi::notices::{DESPAWN_NOTICE_CAPACITY, DespawnNotices};
+use terobit_v1_abi::notices::{DespawnNotices, DESPAWN_NOTICE_CAPACITY};
 
 use crate::ecs::Entity;
 

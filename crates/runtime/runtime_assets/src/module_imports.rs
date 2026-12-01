@@ -6,7 +6,7 @@
 //! so a bad import is caught with a clear error instead of a link failure
 
 use runtime_consts::sandbox::HOST_MODULES;
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ensure, ResultExt, Snafu};
 
 /// a module's imports couldn't be read, or it imports something the host
 /// doesn't provide
@@ -81,8 +81,9 @@ pub fn check_module_imports(wasm: &[u8]) -> Result<(), ModuleImportError> {
     reason = "test values are small, fixed fixtures"
 )]
 mod tests {
-    use super::*;
     use std::fmt::Write as _;
+
+    use super::*;
 
     /// a module importing one `fn()` from each `(module, name)`
     fn module_importing(imports: &[(&str, &str)]) -> Vec<u8> {

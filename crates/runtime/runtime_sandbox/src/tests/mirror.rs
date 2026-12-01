@@ -14,17 +14,18 @@
 #![allow(clippy::type_complexity, reason = "one-off tables of test cases")]
 
 use bevy::ecs::world::World;
+use runtime_consts::sandbox::MAX_MIRROR_JOURNAL;
 use terobit_v1_abi::ecs::{
     components::{
         color::{self, COLOR_COMPONENT_ID},
         mesh::{self, MESH_COMPONENT_ID, MESH_SHAPE_CUBOID},
     },
     direct::{
-        ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_ROW_GONE, QueryTerm,
+        QueryTerm, ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_ROW_GONE,
     },
     mirror::{
-        MIRROR_BAD_HEADER, MIRROR_FLAG_RESYNCED, MIRROR_NO_ROW, MIRROR_RESERVE_FAILED,
-        MIRROR_TOO_MANY_BYTES, MIRROR_TOO_MANY_ROWS, MirrorColumn, MirrorHeader,
+        MirrorColumn, MirrorHeader, MIRROR_BAD_HEADER, MIRROR_FLAG_RESYNCED, MIRROR_NO_ROW,
+        MIRROR_RESERVE_FAILED, MIRROR_TOO_MANY_BYTES, MIRROR_TOO_MANY_ROWS,
     },
 };
 
@@ -33,15 +34,13 @@ use crate::{
     commands::util::decode_components::ComponentKind,
     direct::{self, Access},
     mirror::{
-        MirrorRegistry, ModuleView, ReserveTrapped,
         journal::ModuleStructureLog,
         layout::mirror_bytes,
         sync_mirror, sync_mirrors,
         vec_guest::{ReserveMode, VecGuest},
-        writeback_mirrors,
+        writeback_mirrors, MirrorRegistry, ModuleView, ReserveTrapped,
     },
 };
-use runtime_consts::sandbox::MAX_MIRROR_JOURNAL;
 
 /// Guest memory below this is left alone by the mirrors.
 pub(super) const START: usize = 256;

@@ -20,18 +20,18 @@
 
 use std::fmt;
 
-use bevy_ecs::entity::Entity;
-use bevy_ecs::event::EntityEvent;
-use bevy_ecs::system::Commands;
+use bevy_ecs::{entity::Entity, event::EntityEvent, system::Commands};
 use rapier3d::prelude::{ActiveEvents, ColliderHandle, ColliderSet};
 use runtime_consts::physics::{MAX_COLLIDER_PAIRS, MAX_POSITION};
 use tracing::warn;
 
-use crate::components::{
-    PhysicsBody, PhysicsCollider, PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity,
+use crate::{
+    components::{
+        PhysicsBody, PhysicsCollider, PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity,
+    },
+    contacts::RemovedCollider,
+    world::PhysicsWorld,
 };
-use crate::contacts::RemovedCollider;
-use crate::world::PhysicsWorld;
 
 /// why physics removed an entity's body and collider
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,15 +1,18 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
 use runtime_consts::pack::MODULE_EXTENSION;
 use serde::Deserialize;
 #[cfg(feature = "writer")]
 use snafu::OptionExt;
-use snafu::{ResultExt, Snafu, ensure};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use snafu::{ensure, ResultExt, Snafu};
 use tracing::{debug, warn};
 
 use crate::pack::{
-    Access, AssetHandle, HandleError, PathError, PhysicsSettingsError, PhysicsV1, Target,
-    validate_path,
+    validate_path, Access, AssetHandle, HandleError, PathError, PhysicsSettingsError, PhysicsV1,
+    Target,
 };
 #[cfg(feature = "writer")]
 use crate::pack::{AssetEntry, FileEntry, IndexRef, ManifestV1, ModuleEntry};
@@ -526,9 +529,12 @@ impl ManifestSource {
 
 #[cfg(test)]
 mod struct_tests {
+    use std::{
+        fmt::Write as _,
+        path::{Path, PathBuf},
+    };
+
     use super::*;
-    use std::fmt::Write as _;
-    use std::path::{Path, PathBuf};
 
     fn example_manifest() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -624,13 +630,11 @@ mod struct_tests {
 
     #[test]
     fn rejects_unknown_top_level_field() {
-        assert!(
-            parse(
-                "unknown_field",
-                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\nextra = 1\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "unknown_field",
+            "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\nextra = 1\n",
+        )
+        .is_err());
     }
 
     #[test]
@@ -646,46 +650,38 @@ mod struct_tests {
 
     #[test]
     fn rejects_unknown_access_level() {
-        assert!(
-            parse(
-                "bad_access",
-                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"paid\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "bad_access",
+            "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"paid\"\n",
+        )
+        .is_err());
     }
 
     #[test]
     fn access_level_is_lowercase_only() {
-        assert!(
-            parse(
-                "uppercase_access",
-                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"Free\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "uppercase_access",
+            "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"Free\"\n",
+        )
+        .is_err());
     }
 
     #[test]
     fn rejects_missing_required_field() {
-        assert!(
-            parse(
-                "missing_field",
-                "realm_id = 1\nowner_id = 1\naccess = \"free\"\n"
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "missing_field",
+            "realm_id = 1\nowner_id = 1\naccess = \"free\"\n"
+        )
+        .is_err());
     }
 
     #[test]
     fn rejects_negative_id() {
-        assert!(
-            parse(
-                "negative_id",
-                "realm_id = -1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "negative_id",
+            "realm_id = -1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
+        )
+        .is_err());
     }
 
     #[test]
@@ -710,31 +706,25 @@ mod struct_tests {
 
     #[test]
     fn rejects_zero_id() {
-        assert!(
-            parse(
-                "zero_realm_id",
-                "realm_id = 0\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
-            )
-            .is_err()
-        );
-        assert!(
-            parse(
-                "zero_owner_id",
-                "realm_id = 1\nowner_id = 0\npack_version = 1\naccess = \"free\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "zero_realm_id",
+            "realm_id = 0\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
+        )
+        .is_err());
+        assert!(parse(
+            "zero_owner_id",
+            "realm_id = 1\nowner_id = 0\npack_version = 1\naccess = \"free\"\n",
+        )
+        .is_err());
     }
 
     #[test]
     fn rejects_pack_version_over_u32() {
-        assert!(
-            parse(
-                "big_pack_version",
-                "realm_id = 1\nowner_id = 1\npack_version = 4294967296\naccess = \"free\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "big_pack_version",
+            "realm_id = 1\nowner_id = 1\npack_version = 4294967296\naccess = \"free\"\n",
+        )
+        .is_err());
     }
 
     #[test]

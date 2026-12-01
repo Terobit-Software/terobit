@@ -8,45 +8,54 @@
 //! exactly as it will be used, before it is decompressed. nothing is memory
 //! mapped and nothing is read from disk twice
 
-use std::collections::HashSet;
-use std::fmt::Write as _;
-use std::fs::File;
-use std::ops::RangeInclusive;
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-use runtime_consts::integrity::{CHUNK, INDEX};
-use runtime_consts::pack::{
-    CHUNK_CACHE_BYTES, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
-    MODULE_EXTENSION, TBMAN_CURRENT_VERSION, TBPK_CURRENT_VERSION, TOC_LEN, is_valid_chunk_size,
+use std::{
+    collections::HashSet,
+    fmt::Write as _,
+    fs::File,
+    ops::RangeInclusive,
+    path::Path,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+    },
 };
-use serde::Serialize;
-use serde::de::DeserializeOwned;
-use snafu::{OptionExt, ResultExt, ensure};
+
+use runtime_consts::{
+    integrity::{CHUNK, INDEX},
+    pack::{
+        is_valid_chunk_size, CHUNK_CACHE_BYTES, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN,
+        MAX_SIGNATURE_LEN, MODULE_EXTENSION, TBMAN_CURRENT_VERSION, TBPK_CURRENT_VERSION, TOC_LEN,
+    },
+};
+use serde::{de::DeserializeOwned, Serialize};
+use snafu::{ensure, OptionExt, ResultExt};
 use tracing::{debug, warn};
 
-use super::chunk_cache::ChunkCache;
-use super::pread::PackSource;
-use crate::pack::{
-    CommonHeader, Compression, IndexV1, MagicValue, ManifestV1, SignatureV1, TableOfContents,
-    Target, validate_path,
+use super::{chunk_cache::ChunkCache, pread::PackSource};
+use crate::{
+    pack::{
+        validate_path, CommonHeader, Compression, IndexV1, MagicValue, ManifestV1, SignatureV1,
+        TableOfContents, Target,
+    },
+    readers::{
+        signature::verify_pack_signature,
+        tbpk::{
+            AllocateSnafu, ChunkHashMismatchSnafu, ChunkOutOfOrderSnafu, ChunkPastDataSnafu,
+            ChunkRawLenSnafu, CompressedNotSmallerSnafu, DecodeSectionSnafu, DecompressSnafu,
+            DecompressedLenSnafu, DuplicateIdSnafu, EmptyFileLocationSnafu, FileCountMismatchSnafu,
+            FileIndexOutOfRangeSnafu, FileNotFoundSnafu, FilePastChunksSnafu,
+            FileStartOutsideChunkSnafu, FilesNotSortedSnafu, HeaderSnafu, IndexHashMismatchSnafu,
+            IndexLenMismatchSnafu, InvalidChunkSizeSnafu, InvalidFilePathSnafu,
+            InvalidPhysicsSnafu, ManifestTooLargeSnafu, MetadataSnafu, ModuleNotWasmSnafu,
+            NoSuchFileSnafu, NonCanonicalSnafu, NotAFileSnafu, OpenSnafu, PackReadError,
+            RangeOutOfFileSnafu, ReadChunkSnafu, ReadSectionSnafu, SectionHeaderSnafu,
+            SectionOutOfPlaceSnafu, SectionOverflowSnafu, SectionsDontFillFileSnafu,
+            SignatureTooLargeSnafu, TocTruncatedSnafu, TooLargeForMemorySnafu, TrailingBytesSnafu,
+            UncompressedLenMismatchSnafu, UnsignedNotAllowedSnafu, WrongTargetSnafu,
+        },
+    },
+    HeaderReadError, RuntimePackConfig,
 };
-use crate::readers::signature::verify_pack_signature;
-use crate::readers::tbpk::{
-    AllocateSnafu, ChunkHashMismatchSnafu, ChunkOutOfOrderSnafu, ChunkPastDataSnafu,
-    ChunkRawLenSnafu, CompressedNotSmallerSnafu, DecodeSectionSnafu, DecompressSnafu,
-    DecompressedLenSnafu, DuplicateIdSnafu, EmptyFileLocationSnafu, FileCountMismatchSnafu,
-    FileIndexOutOfRangeSnafu, FileNotFoundSnafu, FilePastChunksSnafu, FileStartOutsideChunkSnafu,
-    FilesNotSortedSnafu, HeaderSnafu, IndexHashMismatchSnafu, IndexLenMismatchSnafu,
-    InvalidChunkSizeSnafu, InvalidFilePathSnafu, InvalidPhysicsSnafu, ManifestTooLargeSnafu,
-    MetadataSnafu, ModuleNotWasmSnafu, NoSuchFileSnafu, NonCanonicalSnafu, NotAFileSnafu,
-    OpenSnafu, PackReadError, RangeOutOfFileSnafu, ReadChunkSnafu, ReadSectionSnafu,
-    SectionHeaderSnafu, SectionOutOfPlaceSnafu, SectionOverflowSnafu, SectionsDontFillFileSnafu,
-    SignatureTooLargeSnafu, TocTruncatedSnafu, TooLargeForMemorySnafu, TrailingBytesSnafu,
-    UncompressedLenMismatchSnafu, UnsignedNotAllowedSnafu, WrongTargetSnafu,
-};
-use crate::{HeaderReadError, RuntimePackConfig};
 
 /// `.tbpk` versions this build reads
 const TBPK_VERSIONS: RangeInclusive<u16> = 1..=TBPK_CURRENT_VERSION;

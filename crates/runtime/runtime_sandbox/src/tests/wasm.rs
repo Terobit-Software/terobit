@@ -9,10 +9,10 @@
 
 use terobit_v1_abi::{
     commands::{CommandStatus, DESPAWN, STATUS_UNKNOWN_HANDLE, STATUS_UNKNOWN_OPCODE},
-    handles::{HANDLE_POOL_CAPACITY, Handle, NULL_HANDLE},
+    handles::{Handle, HANDLE_POOL_CAPACITY, NULL_HANDLE},
     notices::{
-        CONTACT_NOTICE_CAPACITY, CONTACT_NOTICES_LEN, CONTACT_REMOVED, CONTACT_STOPPED,
-        ContactEvent, ContactNotices, DESPAWN_NOTICE_CAPACITY, DESPAWN_NOTICES_LEN, DespawnNotices,
+        ContactEvent, ContactNotices, DespawnNotices, CONTACT_NOTICES_LEN, CONTACT_NOTICE_CAPACITY,
+        CONTACT_REMOVED, CONTACT_STOPPED, DESPAWN_NOTICES_LEN, DESPAWN_NOTICE_CAPACITY,
     },
 };
 
@@ -21,7 +21,7 @@ use crate::{
     commands::read_and_apply_commands,
     handles::init_pool,
     host::{flush, mirror, query, state::with_world},
-    owned::{ModuleDespawnLog, on_module_owned_removed},
+    owned::{on_module_owned_removed, ModuleDespawnLog},
     update::deliver_notices,
 };
 

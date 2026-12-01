@@ -17,12 +17,12 @@ use bevy::{
 };
 
 use crate::{
-    RuntimeSandboxPlugin,
     bench_support::{
         self, is_poisoned, load_module, module_memory,
-        probe::{self, POST_PHYSICS, POST_RENDER, PRE_PHYSICS, PRE_RENDER, Record},
+        probe::{self, Record, POST_PHYSICS, POST_RENDER, PRE_PHYSICS, PRE_RENDER},
         with_module_state, write_module_memory,
     },
+    RuntimeSandboxPlugin,
 };
 
 const STEP: Duration = Duration::from_millis(10);

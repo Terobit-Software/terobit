@@ -18,11 +18,10 @@ use bevy_time::TimePlugin;
 use bevy_transform::components::Transform;
 use runtime_consts::physics::{MAX_COLLIDER_PAIRS, MAX_POSITION, MAX_RAY_LENGTH};
 
-use crate::guard::pose_problem;
 use crate::{
-    CollisionGroups, PhysicsBody, PhysicsCollider, PhysicsPlugin, PhysicsRemoved, PhysicsSettings,
-    PhysicsVelocity, PhysicsWorld, QueryBudget, QueryBudgetExhausted, QueryFilterSpec, RayRequest,
-    RemovalReason,
+    guard::pose_problem, CollisionGroups, PhysicsBody, PhysicsCollider, PhysicsPlugin,
+    PhysicsRemoved, PhysicsSettings, PhysicsVelocity, PhysicsWorld, QueryBudget,
+    QueryBudgetExhausted, QueryFilterSpec, RayRequest, RemovalReason,
 };
 
 /// every `PhysicsRemoved`, in order

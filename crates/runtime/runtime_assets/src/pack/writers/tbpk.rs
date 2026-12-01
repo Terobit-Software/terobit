@@ -1,23 +1,32 @@
-use crate::module_imports::{ModuleImportError, check_module_imports};
-use crate::pack::writers::chunker::{ChunkError, SideChunks, chunk_files};
-use crate::pack::{
-    Certificate, CommonHeader, EncodeError, FileEntry, IndexRef, IndexV1, MagicValue, ManifestV1,
-    Purpose, SignatureV1, Signed, TableOfContents, Target, TbManifest, TbPack, TbSignature,
-    pack_digest,
+use std::{
+    fmt::Write as _,
+    fs::File,
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
 };
-use crate::{ManifestLoadError, ManifestSideError, ManifestSource};
+
 use ed25519_dalek::{Signer, SigningKey};
-use runtime_consts::integrity::INDEX;
-use runtime_consts::pack::{
-    DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
-    MIN_CHUNK_SIZE, TBPK_CURRENT_VERSION, TOC_LEN, ZSTD_LEVEL, is_valid_chunk_size,
+use runtime_consts::{
+    integrity::INDEX,
+    pack::{
+        is_valid_chunk_size, DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN,
+        MAX_SIGNATURE_LEN, MIN_CHUNK_SIZE, TBPK_CURRENT_VERSION, TOC_LEN, ZSTD_LEVEL,
+    },
 };
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
-use std::fmt::Write as _;
-use std::fs::File;
-use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use tracing::{debug, info, warn};
+
+use crate::{
+    module_imports::{check_module_imports, ModuleImportError},
+    pack::{
+        pack_digest,
+        writers::chunker::{chunk_files, ChunkError, SideChunks},
+        Certificate, CommonHeader, EncodeError, FileEntry, IndexRef, IndexV1, MagicValue,
+        ManifestV1, Purpose, SignatureV1, Signed, TableOfContents, Target, TbManifest, TbPack,
+        TbSignature,
+    },
+    ManifestLoadError, ManifestSideError, ManifestSource,
+};
 
 /// a signing key and certificate that can't be used together to sign packs
 #[derive(Debug, Snafu)]
@@ -806,10 +815,11 @@ fn hex(bytes: &[u8]) -> String {
     reason = "test values are small, fixed fixtures"
 )]
 mod tests {
-    use super::*;
-    use crate::pack::IndexV1;
     use runtime_consts::pack::{TBMAN_CURRENT_VERSION, TBSIG_CURRENT_VERSION};
     use serde::de::DeserializeOwned;
+
+    use super::*;
+    use crate::pack::IndexV1;
 
     fn basic1() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))

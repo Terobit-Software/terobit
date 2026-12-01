@@ -26,7 +26,7 @@ use terobit_v1_abi::{
         STATUS_UNKNOWN_COMPONENT, STATUS_UNKNOWN_HANDLE, STATUS_UNKNOWN_OPCODE,
         STATUS_WRONG_HANDLE_STATE,
     },
-    handles::{HANDLE_LEN, Handle},
+    handles::{Handle, HANDLE_LEN},
 };
 
 use crate::{

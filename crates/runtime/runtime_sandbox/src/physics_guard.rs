@@ -19,8 +19,7 @@
 //! ticks keep a burst (a pile settling, a frame the OS took) from tripping
 //! it, and the count starts over after it acts
 
-use std::collections::BTreeMap;
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use bevy::ecs::{
     entity::Entity,
@@ -43,8 +42,8 @@ use runtime_physics::{
 use tracing::{error, warn};
 
 use crate::{
-    RuntimeSandboxResource,
     owned::{ModuleId, ModuleOwned},
+    RuntimeSandboxResource,
 };
 
 /// the name of the module with `id`, or a placeholder
@@ -152,7 +151,7 @@ fn blame(world: &World, physics: &PhysicsWorld) -> (Vec<(ModuleId, u64)>, u64) {
         .into_iter()
         .map(|(id, cost)| (ModuleId(id), cost))
         .collect();
-    costs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.0.cmp(&b.0.0)));
+    costs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0 .0.cmp(&b.0 .0)));
     (costs, total)
 }
 

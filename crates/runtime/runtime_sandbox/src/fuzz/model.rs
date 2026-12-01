@@ -21,9 +21,9 @@ use terobit_v1_abi::handles::Handle;
 
 use crate::{
     commands::util::decode_components::{
-        ComponentKind, Decoded, decode_component, encode_body, encode_camera, encode_collider,
-        encode_color, encode_force, encode_impulse, encode_light, encode_mesh, encode_transform,
-        encode_velocity,
+        decode_component, encode_body, encode_camera, encode_collider, encode_color, encode_force,
+        encode_impulse, encode_light, encode_mesh, encode_transform, encode_velocity,
+        ComponentKind, Decoded,
     },
     handles::HandleTable,
     render::{ModuleColor, ModuleMesh},

@@ -1,10 +1,11 @@
-use bevy::asset::{Asset, AssetServer, Handle};
-use bevy::ecs::system::{Res, SystemParam};
+use bevy::{
+    asset::{Asset, AssetServer, Handle},
+    ecs::system::{Res, SystemParam},
+};
 use runtime_consts::pack::PACK_ASSET_SOURCE;
 use snafu::{OptionExt, Snafu};
 
-use crate::pack::AssetHandle;
-use crate::registry::PackRegistry;
+use crate::{pack::AssetHandle, registry::PackRegistry};
 
 /// a handle that no loaded pack declares for this side
 #[derive(Debug, Snafu)]

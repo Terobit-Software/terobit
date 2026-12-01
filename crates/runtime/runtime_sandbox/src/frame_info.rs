@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use crate::HostState;
 use bevy::{
     ecs::system::{Res, ResMut},
     time::{Fixed, Time},
@@ -11,7 +10,7 @@ use runtime_consts::sandbox::WASM_CYCLE_TICKS;
 use snafu::{OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{endpoints, frame_info::FrameInfo};
 
-use crate::{ModuleInstance, RuntimeSandboxResource};
+use crate::{HostState, ModuleInstance, RuntimeSandboxResource};
 
 /// frame info that couldn't be written into a guest
 #[derive(Debug, Snafu)]

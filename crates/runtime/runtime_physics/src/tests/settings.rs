@@ -1,14 +1,12 @@
 //! the realm's settings and the fixed clock: only the time, pack reader and
 //! physics plugins
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::{ResMut, Resource};
 use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy, Virtual};
-use runtime_assets::pack::Target;
-use runtime_assets::{LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
+use runtime_assets::{pack::Target, LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
 use runtime_consts::physics::{DEFAULT_GRAVITY, DEFAULT_TICK_RATE, MAX_TICK_RATE, MIN_TICK_RATE};
 
 use crate::{PhysicsPlugin, PhysicsSettings};

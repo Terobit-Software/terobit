@@ -17,7 +17,7 @@
 
 use terobit_v1_abi::ecs::components::body::BODY_KIND_DYNAMIC;
 
-use super::{Comp, F, FuzzInput, Op, Seed, Stage};
+use super::{Comp, FuzzInput, Op, Seed, Stage, F};
 
 /// Writes `arbitrary`'s format.
 #[derive(Default)]

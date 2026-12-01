@@ -32,9 +32,10 @@ pub const DEV_ROOT_SEED: [u8; 32] = [
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use ed25519_dalek::SigningKey;
     use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
+
+    use super::*;
 
     #[test]
     fn seed_matches_the_public_key() {

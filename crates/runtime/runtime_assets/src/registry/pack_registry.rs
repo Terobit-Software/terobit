@@ -1,8 +1,11 @@
-use bevy::ecs::resource::Resource;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use crate::pack::AssetHandle;
-use crate::registry::{PackFileError, TbpkSource};
+use bevy::ecs::resource::Resource;
+
+use crate::{
+    pack::AssetHandle,
+    registry::{PackFileError, TbpkSource},
+};
 
 /// the loaded pack, shared by `PackAssets`, the `pack://` asset source and the
 /// module loader. cheap to clone, every clone sees the same pack

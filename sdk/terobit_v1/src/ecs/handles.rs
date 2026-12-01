@@ -2,7 +2,7 @@
 
 use core::cell::RefCell;
 
-use terobit_v1_abi::handles::{HANDLE_POOL_CAPACITY, Handle, HandlePool};
+use terobit_v1_abi::handles::{Handle, HandlePool, HANDLE_POOL_CAPACITY};
 
 thread_local! {
     /// Drop spot the host fills with reserved handles.

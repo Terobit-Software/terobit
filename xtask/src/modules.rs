@@ -8,15 +8,15 @@
 //! which is then copied over `main.wasm`. without the folder, the `.wasm`
 //! already there is used as is
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus},
+};
 
-use runtime_assets::ManifestSource;
-use runtime_assets::pack::Target;
+use runtime_assets::{pack::Target, ManifestSource};
 use runtime_consts::pack::MODULE_EXTENSION;
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ensure, ResultExt, Snafu};
 use tracing::{info, warn};
 
 /// module that builds a module's source folder

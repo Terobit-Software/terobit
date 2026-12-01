@@ -20,9 +20,8 @@ mod common;
 
 use std::time::Instant;
 
+use common::{Shape, BODIES, GROUND_HALF_EXTENTS, GROUND_Y, STEPS};
 use rapier3d::prelude::*;
-
-use common::{BODIES, GROUND_HALF_EXTENTS, GROUND_Y, STEPS, Shape};
 
 fn build_world() -> PhysicsWorld {
     let mut world = PhysicsWorld::default();

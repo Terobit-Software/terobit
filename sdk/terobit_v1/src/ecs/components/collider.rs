@@ -4,7 +4,7 @@ use terobit_v1_abi::ecs::components::collider::{
     MAX_RESTITUTION, MAX_SHAPE_SIZE, MIN_DENSITY, MIN_SHAPE_SIZE,
 };
 
-use crate::ecs::components::{Component, ComponentId, physics_math::clamp};
+use crate::ecs::components::{physics_math::clamp, Component, ComponentId};
 
 /// A collision shape centered on the entity.
 ///

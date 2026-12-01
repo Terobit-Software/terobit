@@ -14,18 +14,18 @@ type WritableColumn<'a> = (usize, &'a mut [u32], &'a mut [u64], usize);
 
 use terobit_v1_abi::{
     ecs::{
-        direct::{ACCESS_WRITE, QueryTerm as AbiTerm},
+        direct::{QueryTerm as AbiTerm, ACCESS_WRITE},
         mirror::{
-            MIRROR_BAD_HEADER, MIRROR_BUSY, MIRROR_FLAG_RESYNCED, MIRROR_HEADER_LEN, MIRROR_NO_ROW,
-            MIRROR_RESERVE_FAILED, MIRROR_TOO_MANY_BYTES, MIRROR_TOO_MANY_ROWS, component_size,
-            dirty_words,
+            component_size, dirty_words, MIRROR_BAD_HEADER, MIRROR_BUSY, MIRROR_FLAG_RESYNCED,
+            MIRROR_HEADER_LEN, MIRROR_NO_ROW, MIRROR_RESERVE_FAILED, MIRROR_TOO_MANY_BYTES,
+            MIRROR_TOO_MANY_ROWS,
         },
     },
     handles::Handle,
 };
 
-use super::{Query, QueryError, QueryFilter, encode_terms, host, query_id};
-use crate::ecs::{Entity, components::Component};
+use super::{encode_terms, host, query_id, Query, QueryError, QueryFilter};
+use crate::ecs::{components::Component, Entity};
 
 /// Word index of each header field; see the ABI's header table.
 mod word {
@@ -547,8 +547,8 @@ mod tests {
 
     use super::*;
     use crate::ecs::{
-        Read, Write,
         components::{Mesh, Transform},
+        Read, Write,
     };
 
     type Cubes = (Read<Mesh>, Write<Transform>);

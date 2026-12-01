@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use terobit_v1_abi::{
     ecs::mirror::{
-        MIRROR_COLUMN_LEN, MIRROR_HEADER_LEN, MirrorColumn, MirrorHeader, dirty_words,
-        mirror_header_len,
+        dirty_words, mirror_header_len, MirrorColumn, MirrorHeader, MIRROR_COLUMN_LEN,
+        MIRROR_HEADER_LEN,
     },
-    handles::{HANDLE_LEN, Handle},
+    handles::{Handle, HANDLE_LEN},
 };
 
 use super::{MirrorGuest, ReserveError};

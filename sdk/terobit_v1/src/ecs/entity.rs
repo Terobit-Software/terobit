@@ -2,12 +2,13 @@ use core::fmt;
 
 use terobit_v1_abi::handles::Handle;
 
-use crate::ecs::{
-    Commands, Despawn, Insert, Remove, Spawn,
-    components::{Component, ComponentId, Components},
-    handles,
+use crate::{
+    ecs::{
+        components::{Component, ComponentId, Components},
+        handles, Commands, Despawn, Insert, Remove, Spawn,
+    },
+    physics::HandleError,
 };
-use crate::physics::HandleError;
 
 /// A handle to an entity this module spawned, returned by
 /// [`EntityBuilder::spawn`].

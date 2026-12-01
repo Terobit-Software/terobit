@@ -1,10 +1,10 @@
 use terobit_v1_abi::{crosspoints::HOST_MODULE, endpoints};
-use wasmtime::{Caller, Linker, Result, bail};
+use wasmtime::{bail, Caller, Linker, Result};
 
 use crate::{
-    HostState,
     commands::{apply_buffer, parse_from_memory, write_status},
     host::mirror,
+    HostState,
 };
 
 /// links `terobit_v1::flush_commands` (see

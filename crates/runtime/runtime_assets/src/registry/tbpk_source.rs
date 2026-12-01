@@ -1,11 +1,15 @@
-use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use snafu::{OptionExt, ResultExt, Snafu};
 
-use crate::pack::{AssetHandle, PhysicsV1, Target};
-use crate::{ManifestSource, PackReadError, TbpkArchive};
+use crate::{
+    pack::{AssetHandle, PhysicsV1, Target},
+    ManifestSource, PackReadError, TbpkArchive,
+};
 
 /// a file the loaded pack couldn't give
 #[derive(Debug, Snafu)]

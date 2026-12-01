@@ -3,8 +3,8 @@ use core::cell::RefCell;
 use terobit_v1_abi::commands::HEADER_LEN;
 
 use crate::ecs::{
-    Command,
     commands::status::{self, CommandRejected},
+    Command,
 };
 
 thread_local! {

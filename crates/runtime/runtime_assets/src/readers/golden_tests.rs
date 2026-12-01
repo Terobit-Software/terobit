@@ -21,13 +21,17 @@
 
 use std::path::{Path, PathBuf};
 
+use runtime_consts::pack::{HEADER_LEN, TBMAN_CURRENT_VERSION, TBSIG_CURRENT_VERSION};
 use serde::{Deserialize, Serialize};
 
-use super::archive::{decode_exact, decode_manifest, hex, section_header};
-use super::signature::verify_pack_signature;
-use crate::pack::{CommonHeader, MagicValue, ManifestV1, SignatureV1, Target};
-use crate::{RuntimePackConfig, TbpkArchive};
-use runtime_consts::pack::{HEADER_LEN, TBMAN_CURRENT_VERSION, TBSIG_CURRENT_VERSION};
+use super::{
+    archive::{decode_exact, decode_manifest, hex, section_header},
+    signature::verify_pack_signature,
+};
+use crate::{
+    pack::{CommonHeader, MagicValue, ManifestV1, SignatureV1, Target},
+    RuntimePackConfig, TbpkArchive,
+};
 
 /// a golden `.tbpk`, which side it is, and whether it's signed
 const PACKS: [(&str, Target, bool); 2] = [
@@ -383,12 +387,15 @@ fn golden_files_stay_small() {
 /// writing the golden source again gives the same bytes, and regenerating
 #[cfg(feature = "writer")]
 mod regenerate {
-    use super::*;
-    use crate::pack::Purpose;
-    use crate::pack::insecure_dev_root::DEV_ROOT_SEED;
-    use crate::pack::writers::{PackSigner, PackWriter, certify};
     use ed25519_dalek::SigningKey;
     use runtime_consts::pack::MIN_CHUNK_SIZE;
+
+    use super::*;
+    use crate::pack::{
+        insecure_dev_root::DEV_ROOT_SEED,
+        writers::{certify, PackSigner, PackWriter},
+        Purpose,
+    };
 
     /// an empty wasm module
     const EMPTY_WASM: &[u8] = b"\0asm\x01\0\0\0";

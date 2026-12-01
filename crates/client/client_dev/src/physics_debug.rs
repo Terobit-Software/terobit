@@ -9,9 +9,13 @@
 //!
 //! F9 turns it off and on
 
-use bevy::gizmos::config::{GizmoConfig, GizmoConfigGroup, GizmoLineConfig, GizmoLineStyle};
-use bevy::gizmos::{AppGizmoBuilder, GizmoPlugin};
-use bevy::prelude::*;
+use bevy::{
+    gizmos::{
+        config::{GizmoConfig, GizmoConfigGroup, GizmoLineConfig, GizmoLineStyle},
+        AppGizmoBuilder, GizmoPlugin,
+    },
+    prelude::*,
+};
 use runtime_physics::{BodyKind, ColliderShape, PhysicsBody, PhysicsCollider, PhysicsWorld};
 use tracing::{info, warn};
 

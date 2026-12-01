@@ -136,15 +136,13 @@ fn a_collider_without_a_body_is_a_fixed_floor() {
     assert!((transform(&app, cube).translation.y - 2.5).abs() < 0.01);
     assert_eq!(transform(&app, floor).translation.y, 1.5);
     let handle = physics(&app).collider_handle(floor).unwrap();
-    assert!(
-        physics(&app)
-            .rapier()
-            .colliders
-            .get(handle)
-            .unwrap()
-            .parent()
-            .is_none()
-    );
+    assert!(physics(&app)
+        .rapier()
+        .colliders
+        .get(handle)
+        .unwrap()
+        .parent()
+        .is_none());
 
     // moving its Transform moves it; the cube falls with it once woken
     set_transform(&mut app, floor, |t| t.translation.y = 0.5);

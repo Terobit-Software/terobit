@@ -13,15 +13,17 @@ extern crate std;
 
 use std::collections::HashSet;
 
-use crate::commands::*;
-use crate::ecs::components::{
-    body, camera, collider, color, force, light, mesh, transform, velocity,
+use crate::{
+    commands::*,
+    ecs::{
+        components::{body, camera, collider, color, force, light, mesh, transform, velocity},
+        direct::*,
+        mirror::*,
+    },
+    endpoints::*,
+    handles::*,
+    notices::*,
 };
-use crate::ecs::direct::*;
-use crate::ecs::mirror::*;
-use crate::endpoints::*;
-use crate::handles::*;
-use crate::notices::*;
 
 #[test]
 fn entrypoint_names_never_change() {
@@ -178,8 +180,9 @@ fn physics_component_layouts_never_change() {
 
 #[test]
 fn query_layouts_flags_and_codes_never_change() {
-    use crate::ecs::physics::*;
     use core::mem::offset_of;
+
+    use crate::ecs::physics::*;
 
     assert_eq!(QUERY_REQUEST_LEN, 80);
     assert_eq!(offset_of!(QueryRequest, position), 0);
@@ -293,23 +296,17 @@ fn handles_round_trip_through_bytes_at_every_edge() {
 
 #[test]
 fn empty_pool_and_notices_are_all_zero() {
-    assert!(
-        bytemuck::bytes_of(&HandlePool::EMPTY)
-            .iter()
-            .all(|b| *b == 0)
-    );
-    assert!(
-        bytemuck::bytes_of(&DespawnNotices::EMPTY)
-            .iter()
-            .all(|b| *b == 0)
-    );
+    assert!(bytemuck::bytes_of(&HandlePool::EMPTY)
+        .iter()
+        .all(|b| *b == 0));
+    assert!(bytemuck::bytes_of(&DespawnNotices::EMPTY)
+        .iter()
+        .all(|b| *b == 0));
     assert_eq!(HANDLE_POOL_CAPACITY, 256);
     assert_eq!(DESPAWN_NOTICE_CAPACITY, 64);
-    assert!(
-        bytemuck::bytes_of(&ContactNotices::EMPTY)
-            .iter()
-            .all(|b| *b == 0)
-    );
+    assert!(bytemuck::bytes_of(&ContactNotices::EMPTY)
+        .iter()
+        .all(|b| *b == 0));
 }
 
 #[test]

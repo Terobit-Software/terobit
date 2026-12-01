@@ -18,8 +18,7 @@
 //!
 //! [`PhysicsCollider::with_report_events`]: crate::PhysicsCollider::with_report_events
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 
 use bevy_ecs::entity::Entity;
 use rapier3d::prelude::{

@@ -1,7 +1,8 @@
-use crate::HostState;
 use runtime_consts::sandbox::{MAIN_WASM_TICKS, WASM_CYCLE_TICKS};
 use snafu::{ResultExt, Snafu};
 use terobit_v1_abi::endpoints;
+
+use crate::HostState;
 
 #[derive(Debug, Snafu)]
 pub enum InstancePrepError {

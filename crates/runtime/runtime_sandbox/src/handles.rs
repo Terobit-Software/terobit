@@ -9,15 +9,17 @@
 //! entity gets at most one slot per module, so the same entity always comes
 //! back with the same handle until it despawns or the module releases it.
 
-use bevy::ecs::entity::{Entity, EntityHashMap};
-use bevy::ecs::world::World;
+use bevy::ecs::{
+    entity::{Entity, EntityHashMap},
+    world::World,
+};
 use runtime_consts::sandbox::{MAX_MODULE_FOREIGN_HANDLES, MAX_MODULE_HANDLES};
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{
     endpoints,
     handles::{
-        HANDLE_LEN, HANDLE_POOL_CAPACITY, HANDLE_POOL_COUNT_OFFSET, HANDLE_POOL_HANDLES_OFFSET,
-        HANDLE_POOL_LEN, Handle,
+        Handle, HANDLE_LEN, HANDLE_POOL_CAPACITY, HANDLE_POOL_COUNT_OFFSET,
+        HANDLE_POOL_HANDLES_OFFSET, HANDLE_POOL_LEN,
     },
 };
 

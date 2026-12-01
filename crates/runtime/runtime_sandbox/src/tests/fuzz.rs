@@ -9,7 +9,7 @@
 
 use arbitrary::{Arbitrary, Unstructured};
 
-use crate::fuzz::{FuzzInput, run, seed};
+use crate::fuzz::{run, seed, FuzzInput};
 
 /// Runs the harness on `bytes` the way the fuzz target does.
 fn run_bytes(bytes: &[u8]) {

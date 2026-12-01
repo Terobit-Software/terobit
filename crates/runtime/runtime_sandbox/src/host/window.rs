@@ -1,13 +1,14 @@
-use crate::HostState;
 use std::sync::{Arc, Mutex};
-use terobit_v1_abi::crosspoints::HOST_MODULE;
 
 use bevy::{
     ecs::{query::With, resource::Resource, system::Query},
     prelude::Res,
     window::{PrimaryWindow, Window},
 };
-use wasmtime::{Caller, Linker, Result, bail};
+use terobit_v1_abi::crosspoints::HOST_MODULE;
+use wasmtime::{bail, Caller, Linker, Result};
+
+use crate::HostState;
 
 /// The last title a guest asked for, waiting to be applied to the primary
 /// window.

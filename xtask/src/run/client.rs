@@ -4,24 +4,29 @@
 //! pack's client modules (and packs it with `--package`) first, then does the
 //! same
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus},
+};
 
 use clap::Args;
-use client_consts::flags::{DEV, PACK_FILE};
-use client_consts::paths::{CLIENT_BIN, CLIENT_OUT};
-use runtime_assets::ManifestSource;
-use runtime_assets::pack::Target;
-use runtime_consts::pack::{DEFAULT_CHUNK_SIZE, ZSTD_LEVEL};
-use runtime_consts::paths::TBPK_GENERATOR_OUT;
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use client_consts::{
+    flags::{DEV, PACK_FILE},
+    paths::{CLIENT_BIN, CLIENT_OUT},
+};
+use runtime_assets::{pack::Target, ManifestLoadError, ManifestSource};
+use runtime_consts::{
+    pack::{DEFAULT_CHUNK_SIZE, ZSTD_LEVEL},
+    paths::TBPK_GENERATOR_OUT,
+};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use tracing::{info, warn};
 
-use crate::modules::{self, ModuleError};
-use crate::pkgen::{self, PkgenArgs, PkgenError, TargetArg, ZstdLevel};
-use runtime_assets::ManifestLoadError;
+use crate::{
+    modules::{self, ModuleError},
+    pkgen::{self, PkgenArgs, PkgenError, TargetArg, ZstdLevel},
+};
 
 /// pack loaded when `--pack-file` isn't given, relative to the workspace root
 const DEFAULT_PACK_FILE: &str = "tests/examples/source_to_tbpk/basic1";

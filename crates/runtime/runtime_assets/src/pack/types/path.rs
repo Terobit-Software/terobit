@@ -1,5 +1,5 @@
 use runtime_consts::pack::{MAX_PATH_LEN, MAX_PATH_SEGMENTS, MAX_SEGMENT_LEN, RESERVED_NAMES};
-use snafu::{Snafu, ensure};
+use snafu::{ensure, Snafu};
 
 /// why a path inside a pack broke the path rules in the conventions doc
 #[derive(Debug, Snafu)]

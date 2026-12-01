@@ -3,11 +3,11 @@
 
 use std::ops::Range;
 
-use snafu::{OptionExt, Snafu, ensure};
+use snafu::{ensure, OptionExt, Snafu};
 use terobit_v1_abi::{
     ecs::mirror::{
-        MIRROR_COLUMN_LEN, MIRROR_HEADER_LEN, MirrorColumn, MirrorHeader, dirty_words,
-        mirror_header_len,
+        dirty_words, mirror_header_len, MirrorColumn, MirrorHeader, MIRROR_COLUMN_LEN,
+        MIRROR_HEADER_LEN,
     },
     handles::HANDLE_LEN,
 };

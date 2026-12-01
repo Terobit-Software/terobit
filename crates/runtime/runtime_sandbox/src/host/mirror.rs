@@ -10,14 +10,14 @@ use terobit_v1_abi::{
     ecs::direct::{DIRECT_UNAVAILABLE, DIRECT_UNKNOWN_QUERY},
     endpoints,
 };
-use wasmtime::{AsContextMut, Caller, Linker, Memory, Result, TypedFunc, bail};
+use wasmtime::{bail, AsContextMut, Caller, Linker, Memory, Result, TypedFunc};
 
 use crate::{
-    HostState,
     mirror::{
-        MirrorGuest, MirrorRegistry, ModuleView, ReserveError, ReserveTrapped, sync_mirror,
-        sync_mirrors, writeback_mirrors,
+        sync_mirror, sync_mirrors, writeback_mirrors, MirrorGuest, MirrorRegistry, ModuleView,
+        ReserveError, ReserveTrapped,
     },
+    HostState,
 };
 
 type Reserve = TypedFunc<(i32, i32), i32>;

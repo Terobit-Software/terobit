@@ -1,8 +1,7 @@
 //! positional reads: each read names its own offset, so readers sharing one
 //! `File` never race on a cursor
 
-use std::fs::File;
-use std::io;
+use std::{fs::File, io};
 
 /// fills `buf` from `offset`, or fails. a file shorter than `offset +
 /// buf.len()` is `UnexpectedEof`

@@ -30,28 +30,37 @@
     reason = "a table-driven test reads best as one function"
 )]
 
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 use arbitrary::Arbitrary;
 use ed25519_dalek::{Signer, SigningKey};
-use runtime_consts::integrity::{CHUNK, INDEX};
-use runtime_consts::pack::{
-    DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE, TBMAN_CURRENT_VERSION,
-    TBPK_CURRENT_VERSION, TBSIG_CURRENT_VERSION, TOC_LEN,
+use runtime_consts::{
+    integrity::{CHUNK, INDEX},
+    pack::{
+        DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE, TBMAN_CURRENT_VERSION,
+        TBPK_CURRENT_VERSION, TBSIG_CURRENT_VERSION, TOC_LEN,
+    },
 };
 
-use super::archive::{
-    check_index, check_manifest, check_toc, decode_exact, decode_manifest, section_header,
+use super::{
+    archive::{
+        check_index, check_manifest, check_toc, decode_exact, decode_manifest, section_header,
+    },
+    signature::verify_pack_signature,
 };
-use super::signature::verify_pack_signature;
-use crate::pack::insecure_dev_root::DEV_ROOT_SEED;
-use crate::pack::writers::{PackSigner, PackWriter, certify};
-use crate::pack::{
-    CommonHeader, Compression, IndexRef, IndexV1, MagicValue, ManifestV1, Purpose, SignatureV1,
-    TableOfContents, Target, TbManifest, TbSignature, pack_digest,
+use crate::{
+    pack::{
+        insecure_dev_root::DEV_ROOT_SEED,
+        pack_digest,
+        writers::{certify, PackSigner, PackWriter},
+        CommonHeader, Compression, IndexRef, IndexV1, MagicValue, ManifestV1, Purpose, SignatureV1,
+        TableOfContents, Target, TbManifest, TbSignature,
+    },
+    PackReadError, RuntimePackConfig, TbpkArchive,
 };
-use crate::{PackReadError, RuntimePackConfig, TbpkArchive};
 
 /// the oracle only decompresses this many raw bytes per file, so a pack that
 /// claims huge chunks doesn't make the harness itself run out of memory

@@ -1,7 +1,7 @@
 use runtime_consts::physics::{
     DEFAULT_GRAVITY, DEFAULT_TICK_RATE, MAX_GRAVITY, MAX_TICK_RATE, MIN_TICK_RATE,
 };
-use snafu::{Snafu, ensure};
+use snafu::{ensure, Snafu};
 
 /// a realm's physics settings, from the `[physics]` table of `manifest.toml`.
 ///

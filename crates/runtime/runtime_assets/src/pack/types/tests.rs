@@ -1,10 +1,11 @@
 //! wire format tests: enum variant numbers, the table of contents layout, and
 //! round trips of every body through the same encoders the pack writer uses
 
-use runtime_consts::integrity::INDEX;
-use runtime_consts::pack::{HEADER_LEN, TBMAN_CURRENT_VERSION, TBSIG_CURRENT_VERSION, TOC_LEN};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use runtime_consts::{
+    integrity::INDEX,
+    pack::{HEADER_LEN, TBMAN_CURRENT_VERSION, TBSIG_CURRENT_VERSION, TOC_LEN},
+};
+use serde::{de::DeserializeOwned, Serialize};
 
 use crate::pack::{
     Access, AssetEntry, Certificate, ChunkEntry, CommonHeader, Compression, FileEntry,

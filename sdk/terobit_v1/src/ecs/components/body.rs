@@ -4,7 +4,7 @@ use terobit_v1_abi::ecs::components::body::{
     LOCK_TRANSLATION_Z, MAX_DAMPING, MAX_GRAVITY_SCALE, RIGID_BODY_COMPONENT_ID,
 };
 
-use crate::ecs::components::{Component, ComponentId, physics_math::clamp};
+use crate::ecs::components::{physics_math::clamp, Component, ComponentId};
 
 /// How a [`RigidBody`] moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -9,13 +9,15 @@
 //! checked with `symlink_metadata`, and the opened file must be the one that
 //! was checked
 
-use std::fs::{File, Metadata};
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::{
+    fs::{File, Metadata},
+    io::Read,
+    path::{Path, PathBuf},
+};
 
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ensure, ResultExt, Snafu};
 
-use crate::pack::{PathError, validate_path};
+use crate::pack::{validate_path, PathError};
 
 /// a dev directory file that can't be opened safely
 #[derive(Debug, Snafu)]

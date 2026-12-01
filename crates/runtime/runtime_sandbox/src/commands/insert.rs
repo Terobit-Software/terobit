@@ -3,7 +3,7 @@
 use snafu::ResultExt;
 
 use crate::commands::{
-    plan::{BadComponentsSnafu, Planner, RecordError, Step, split_handle},
+    plan::{split_handle, BadComponentsSnafu, Planner, RecordError, Step},
     util::decode_components::decode_components,
 };
 

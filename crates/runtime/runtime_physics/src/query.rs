@@ -15,21 +15,24 @@
 //! forms take a [`QueryBudget`] and fail once it runs out, so a module
 //! can't make one stage look at every collider in the world a thousand times
 
-use std::cell::Cell;
-use std::cmp::Ordering;
+use std::{cell::Cell, cmp::Ordering};
 
 use bevy_ecs::entity::Entity;
-use rapier3d::math::{Pose, Rotation, Vector};
-use rapier3d::parry::query::{Ray, ShapeCastOptions};
-use rapier3d::prelude::{
-    Collider, ColliderHandle, Group, InteractionGroups, InteractionTestMode, QueryFilter,
-    SharedShape,
+use rapier3d::{
+    math::{Pose, Rotation, Vector},
+    parry::query::{Ray, ShapeCastOptions},
+    prelude::{
+        Collider, ColliderHandle, Group, InteractionGroups, InteractionTestMode, QueryFilter,
+        SharedShape,
+    },
 };
 use runtime_consts::physics::{MAX_QUERY_HITS, MAX_RAY_LENGTH};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ensure, ResultExt, Snafu};
 
-use crate::components::{ColliderShape, CollisionGroups, PhysicsCollider, PhysicsValueError};
-use crate::world::PhysicsWorld;
+use crate::{
+    components::{ColliderShape, CollisionGroups, PhysicsCollider, PhysicsValueError},
+    world::PhysicsWorld,
+};
 
 /// a query request that isn't allowed
 #[derive(Debug, Snafu, PartialEq)]

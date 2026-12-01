@@ -44,10 +44,10 @@ use std::time::{Duration, Instant};
 
 use bevy_ecs::prelude::World;
 use bevy_transform::components::Transform;
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use runtime_physics::{
-    ColliderShape, OverlapRequest, PhysicsBody, PhysicsCollider, PhysicsVelocity, PhysicsWorld,
-    QueryFilterSpec, QueryShape, RayRequest, ShapeCastRequest, test_support,
+    test_support, ColliderShape, OverlapRequest, PhysicsBody, PhysicsCollider, PhysicsVelocity,
+    PhysicsWorld, QueryFilterSpec, QueryShape, RayRequest, ShapeCastRequest,
 };
 
 fn world() -> World {

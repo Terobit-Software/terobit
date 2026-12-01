@@ -6,24 +6,23 @@
 //! errors name what failed and the key id (a hash prefix, not key material),
 //! never a key itself
 
-use std::collections::HashSet;
-use std::ops::RangeInclusive;
+use std::{collections::HashSet, ops::RangeInclusive};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use runtime_consts::pack::TBSIG_CURRENT_VERSION;
-use snafu::{OptionExt, ResultExt, ensure};
+use snafu::{ensure, OptionExt, ResultExt};
 use tracing::debug;
 
 use super::archive::{decode_exact, hex, section_header};
-use crate::RuntimePackConfig;
-use crate::pack::{
-    Certificate, MagicValue, Purpose, SignatureV1, cert_digest, key_id, pack_digest,
-};
-use crate::readers::tbpk::{
-    CertificateSignatureInvalidSnafu, InvalidRootKeySnafu, InvalidSigningKeySnafu,
-    NoTrustedRootsSnafu, PackReadError, PackSignatureInvalidSnafu, RevokedRootSnafu,
-    RevokedSigningKeySnafu, SectionHeaderSnafu, UnknownRootSnafu, WeakSigningKeySnafu,
-    WrongCertificatePurposeSnafu,
+use crate::{
+    pack::{cert_digest, key_id, pack_digest, Certificate, MagicValue, Purpose, SignatureV1},
+    readers::tbpk::{
+        CertificateSignatureInvalidSnafu, InvalidRootKeySnafu, InvalidSigningKeySnafu,
+        NoTrustedRootsSnafu, PackReadError, PackSignatureInvalidSnafu, RevokedRootSnafu,
+        RevokedSigningKeySnafu, SectionHeaderSnafu, UnknownRootSnafu, WeakSigningKeySnafu,
+        WrongCertificatePurposeSnafu,
+    },
+    RuntimePackConfig,
 };
 
 /// `.tbsig` versions this build reads

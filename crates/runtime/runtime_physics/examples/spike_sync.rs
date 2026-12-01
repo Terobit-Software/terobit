@@ -24,11 +24,10 @@ use std::time::Instant;
 use bevy_app::{App, FixedUpdate};
 use bevy_time::TimePlugin;
 use bevy_transform::components::Transform;
+use common::{Shape, BODIES, GROUND_HALF_EXTENTS, GROUND_Y, STEPS};
 use runtime_physics::{
     PhysicsBody, PhysicsCollider, PhysicsPlugin, PhysicsValueError, PhysicsWorld,
 };
-
-use common::{BODIES, GROUND_HALF_EXTENTS, GROUND_Y, STEPS, Shape};
 
 fn main() -> Result<(), PhysicsValueError> {
     let mut app = App::new();

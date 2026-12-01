@@ -7,11 +7,13 @@ extern crate std;
 use core::time::Duration;
 use std::collections::HashSet;
 
-use crate::integrity::{CERT, CHUNK, INDEX, KEY_ID, LICENSE, PACK, ROOT_PUBLIC_KEYS};
-use crate::pack::*;
-use crate::physics::*;
-use crate::sandbox::*;
-use crate::units::{KIB, MIB};
+use crate::{
+    integrity::{CERT, CHUNK, INDEX, KEY_ID, LICENSE, PACK, ROOT_PUBLIC_KEYS},
+    pack::*,
+    physics::*,
+    sandbox::*,
+    units::{KIB, MIB},
+};
 
 #[test]
 fn hash_contexts_never_change() {

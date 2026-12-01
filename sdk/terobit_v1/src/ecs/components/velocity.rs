@@ -2,7 +2,7 @@ use terobit_v1_abi::ecs::components::velocity::{
     MAX_ANGULAR_SPEED, MAX_LINEAR_SPEED, VELOCITY_COMPONENT_ID,
 };
 
-use crate::ecs::components::{Component, ComponentId, physics_math::clamp_length};
+use crate::ecs::components::{physics_math::clamp_length, Component, ComponentId};
 
 /// A body's velocity: linear in m/s, angular in rad/s around each world axis.
 ///

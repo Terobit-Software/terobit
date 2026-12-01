@@ -28,23 +28,22 @@
 use core::fmt;
 
 mod contacts;
-pub use contacts::{ContactEvent, ContactKind, Contacts, contacts};
-
+pub use contacts::{contacts, ContactEvent, ContactKind, Contacts};
 use terobit_v1_abi::{
     ecs::physics::{
-        HIT_FOREIGN, HIT_HANDLE_REFUSED, MAX_QUERY_HITS, QUERY_BAD_REQUEST, QUERY_BUFFER_TOO_SMALL,
-        QUERY_FLAG_EXCLUDE, QUERY_FLAG_HOLLOW, QUERY_FLAG_SENSORS, QUERY_LIMIT_REACHED,
-        QUERY_OUT_OF_BOUNDS, QUERY_UNAVAILABLE, QueryHit, QueryRequest,
+        QueryHit, QueryRequest, HIT_FOREIGN, HIT_HANDLE_REFUSED, MAX_QUERY_HITS, QUERY_BAD_REQUEST,
+        QUERY_BUFFER_TOO_SMALL, QUERY_FLAG_EXCLUDE, QUERY_FLAG_HOLLOW, QUERY_FLAG_SENSORS,
+        QUERY_LIMIT_REACHED, QUERY_OUT_OF_BOUNDS, QUERY_UNAVAILABLE,
     },
     handles::{
-        HANDLE_BAD_LENGTH, HANDLE_NOT_FOREIGN, HANDLE_OUT_OF_BOUNDS, HANDLE_STALE,
-        HANDLE_UNAVAILABLE, HANDLE_UNKNOWN_COMPONENT, Handle, NULL_HANDLE,
+        Handle, HANDLE_BAD_LENGTH, HANDLE_NOT_FOREIGN, HANDLE_OUT_OF_BOUNDS, HANDLE_STALE,
+        HANDLE_UNAVAILABLE, HANDLE_UNKNOWN_COMPONENT, NULL_HANDLE,
     },
 };
 
 use crate::ecs::{
-    Entity,
     components::{Collider, Component},
+    Entity,
 };
 
 /// What a query may hit. The default hits every collision group, skips
@@ -119,7 +118,11 @@ impl QueryFilter {
 }
 
 const fn set(flags: u32, bit: u32, on: bool) -> u32 {
-    if on { flags | bit } else { flags & !bit }
+    if on {
+        flags | bit
+    } else {
+        flags & !bit
+    }
 }
 
 /// A read-only handle to an entity this module doesn't own, from a query hit.

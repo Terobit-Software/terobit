@@ -18,7 +18,7 @@ use terobit_v1_abi::{
 
 use super::*;
 use crate::{
-    commands::{ParsedBuffer, parse_from_memory, parse_prefix},
+    commands::{parse_from_memory, parse_prefix, ParsedBuffer},
     owned::ModuleDespawnLog,
 };
 

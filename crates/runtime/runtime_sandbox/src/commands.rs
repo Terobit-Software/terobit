@@ -5,19 +5,19 @@
 //! are the steps applied. Either way the guest gets a [`CommandStatus`].
 
 use bevy::ecs::world::World;
-
-use crate::{
-    HostState,
-    owned::{drain_despawns, notice_gone},
-};
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{
     commands::{
-        COMMAND_STATUS_LEN, CommandStatus, DESPAWN, HEADER_LEN, INSERT, MAX_COMMAND_BUFFER_SIZE,
-        NO_RECORD, Opcode, REMOVE, SPAWN, STATUS_MALFORMED_BUFFER,
+        CommandStatus, Opcode, COMMAND_STATUS_LEN, DESPAWN, HEADER_LEN, INSERT,
+        MAX_COMMAND_BUFFER_SIZE, NO_RECORD, REMOVE, SPAWN, STATUS_MALFORMED_BUFFER,
     },
     endpoints,
-    handles::{HANDLE_LEN, Handle},
+    handles::{Handle, HANDLE_LEN},
+};
+
+use crate::{
+    owned::{drain_despawns, notice_gone},
+    HostState,
 };
 
 pub(crate) mod despawn;
@@ -27,8 +27,9 @@ pub(crate) mod remove;
 pub(crate) mod spawn;
 pub(crate) mod util;
 
-use crate::handles::SlotState;
 use plan::{Planner, RecordError, Step};
+
+use crate::handles::SlotState;
 
 /// One record read out of a guest's command buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]

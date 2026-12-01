@@ -12,8 +12,7 @@ use bevy_ecs::prelude::{Entity, Query, Res, ResMut, With};
 use bevy_time::{Fixed, Time};
 use bevy_transform::components::Transform;
 
-use crate::components::PhysicsBody;
-use crate::world::PhysicsWorld;
+use crate::{components::PhysicsBody, world::PhysicsWorld};
 
 /// sets each body physics owns to `overstep_fraction` of the way from its
 /// previous tick pose to its current one. a `Transform` that something else

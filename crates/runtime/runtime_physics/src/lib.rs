@@ -10,13 +10,11 @@ use std::time::Duration;
 
 use bevy_app::{App, First, FixedUpdate, Plugin, PostUpdate};
 use bevy_ecs::prelude::{
-    IntoScheduleConfigs, On, Res, ResMut, Resource, SystemSet, resource_changed,
+    resource_changed, IntoScheduleConfigs, On, Res, ResMut, Resource, SystemSet,
 };
 use bevy_time::{Fixed, Time, TimeSystems, Virtual};
 use bevy_transform::TransformSystems;
-use runtime_assets::PackReadEvent;
-use runtime_assets::pack::PhysicsV1;
-use runtime_assets::registry::PackRegistry;
+use runtime_assets::{pack::PhysicsV1, registry::PackRegistry, PackReadEvent};
 use runtime_consts::physics::{MAX_PHYSICS_TICKS_PER_FRAME, MAX_TICK_RATE, MIN_TICK_RATE};
 use tracing::info;
 

@@ -7,18 +7,23 @@
 //! offline with the real root key, which never touches a networked machine
 //! (docs/formats/common/INTEGRITY.md#keys). seeds are never printed or logged
 
-use std::fmt::Write as _;
-use std::fs::{File, OpenOptions};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::{
+    fmt::Write as _,
+    fs::{File, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use clap::{Args, ValueEnum};
 use ed25519_dalek::SigningKey;
-use runtime_assets::pack::insecure_dev_root::{DEV_ROOT_PUBLIC_KEY, DEV_ROOT_SEED};
-use runtime_assets::pack::writers::{KeyFileError, certify, encode_certificate, read_signing_key};
-use runtime_assets::pack::{Purpose, key_id};
+use runtime_assets::pack::{
+    insecure_dev_root::{DEV_ROOT_PUBLIC_KEY, DEV_ROOT_SEED},
+    key_id,
+    writers::{certify, encode_certificate, read_signing_key, KeyFileError},
+    Purpose,
+};
 use runtime_consts::paths::DEV_KEYS_OUT;
-use snafu::{IntoError, ResultExt, Snafu, ensure};
+use snafu::{ensure, IntoError, ResultExt, Snafu};
 use tracing::{info, warn};
 
 #[derive(Debug, Args)]
@@ -394,13 +399,12 @@ mod fn_tests {
         // signed by the dev root over what INTEGRITY.md says
         let root = ed25519_dalek::VerifyingKey::from_bytes(&DEV_ROOT_PUBLIC_KEY).unwrap();
         let digest = runtime_assets::pack::cert_digest(cert.purpose(), cert.public_key());
-        assert!(
-            root.verify_strict(
+        assert!(root
+            .verify_strict(
                 &digest,
                 &ed25519_dalek::Signature::from_bytes(cert.root_signature())
             )
-            .is_ok()
-        );
+            .is_ok());
     }
 
     #[test]

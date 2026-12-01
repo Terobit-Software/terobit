@@ -29,11 +29,15 @@
 //! after `SyncIn`, so a pile spawned, teleported or flown together in the
 //! last step is found before rapier pairs it
 
-use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
-use rapier3d::parry::partitioning::{Bvh, BvhBuildStrategy, BvhWorkspace};
-use rapier3d::prelude::{
-    ActiveCollisionTypes, ColliderHandle, ColliderSet, InteractionGroups, RigidBodySet,
-    RigidBodyType,
+use rapier3d::{
+    parry::{
+        bounding_volume::{Aabb, BoundingVolume},
+        partitioning::{Bvh, BvhBuildStrategy, BvhWorkspace},
+    },
+    prelude::{
+        ActiveCollisionTypes, ColliderHandle, ColliderSet, InteractionGroups, RigidBodySet,
+        RigidBodyType,
+    },
 };
 use runtime_consts::physics::MAX_COLLIDER_PAIRS;
 

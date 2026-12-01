@@ -8,11 +8,11 @@ use std::ptr::NonNull;
 
 use bevy::ecs::world::World;
 use terobit_v1_abi::crosspoints::HOST_MODULE;
-use wasmtime::{Caller, Linker, Memory, Result, bail};
+use wasmtime::{bail, Caller, Linker, Memory, Result};
 
 use crate::{
-    HostState,
     direct::{self, DirectError},
+    HostState,
 };
 
 pub fn link(linker: &mut Linker<HostState>) -> Result<()> {

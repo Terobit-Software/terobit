@@ -30,8 +30,8 @@ use runtime_consts::physics::{
     MAX_MODULE_BODIES, MAX_MODULE_COLLIDERS, MAX_WORLD_MODULE_BODIES, MAX_WORLD_MODULE_COLLIDERS,
 };
 use runtime_physics::{
-    PhysicsBody, PhysicsCollider, PhysicsExternalForce, PhysicsExternalImpulse, PhysicsSettings,
-    PhysicsVelocity, PhysicsWorld, test_support::assert_consistent,
+    test_support::assert_consistent, PhysicsBody, PhysicsCollider, PhysicsExternalForce,
+    PhysicsExternalImpulse, PhysicsSettings, PhysicsVelocity, PhysicsWorld,
 };
 use terobit_v1_abi::{
     commands::{STATUS_BAD_COMPONENT, STATUS_LIMIT_REACHED},
@@ -54,7 +54,7 @@ use terobit_v1_abi::{
 
 use super::{
     direct::{bind, read, register as register_direct, write},
-    mirror::{START, mirror, row_of, sync, writeback},
+    mirror::{mirror, row_of, sync, writeback, START},
     *,
 };
 use crate::{bench_support::spawn_owned, mirror::vec_guest::VecGuest, owned::ModuleOwned};
@@ -941,17 +941,16 @@ fn removing_the_body_leaves_a_fixed_collider_and_rapier_stays_consistent() {
     assert_eq!(status, CommandStatus::OK);
     h.tick(5);
     assert_consistent(&mut h.world);
-    assert!(
-        h.world
-            .resource::<PhysicsWorld>()
-            .body_handle(entity)
-            .is_some()
-    );
+    assert!(h
+        .world
+        .resource::<PhysicsWorld>()
+        .body_handle(entity)
+        .is_some());
 }
 
 #[test]
 fn a_rotation_already_unit_length_is_decoded_bit_for_bit() {
-    use crate::commands::util::decode_components::{Decoded, decode_component};
+    use crate::commands::util::decode_components::{decode_component, Decoded};
 
     // a unit rotation that normalizing again would change in the last bits,
     // as many of rapier's are. physics compares bits, so the renormalized

@@ -99,9 +99,11 @@ impl Plugin for ClientDevPlugin {
 
 #[cfg(test)]
 mod plugin_tests {
-    use super::*;
-    use runtime_assets::{LoadPackFileEvent, RuntimePackConfig};
     use std::path::PathBuf;
+
+    use runtime_assets::{LoadPackFileEvent, RuntimePackConfig};
+
+    use super::*;
 
     fn dev_status(args: &[&str]) -> bool {
         let mut app = App::new();
@@ -229,11 +231,9 @@ mod plugin_tests {
             let app = app_with_pack_config(&["--dev"]);
             let config = app.world().resource::<RuntimePackConfig>();
             assert!(*config.get_trust_dev_root());
-            assert!(
-                config
-                    .trusted_roots()
-                    .contains(&runtime_assets::pack::insecure_dev_root::DEV_ROOT_PUBLIC_KEY)
-            );
+            assert!(config
+                .trusted_roots()
+                .contains(&runtime_assets::pack::insecure_dev_root::DEV_ROOT_PUBLIC_KEY));
         }
 
         #[test]
@@ -245,12 +245,10 @@ mod plugin_tests {
             config.set_trust_dev_root(true);
             app.insert_resource(config);
             app.add_plugins(ClientDevPlugin);
-            assert!(
-                !*app
-                    .world()
-                    .resource::<RuntimePackConfig>()
-                    .get_trust_dev_root()
-            );
+            assert!(!*app
+                .world()
+                .resource::<RuntimePackConfig>()
+                .get_trust_dev_root());
         }
 
         #[test]
@@ -302,14 +300,20 @@ mod plugin_tests {
 
     /// `--pack-file` run through the real pack reader
     mod pack_loading {
-        use super::*;
-        use ed25519_dalek::SigningKey;
-        use runtime_assets::pack::insecure_dev_root::DEV_ROOT_SEED;
-        use runtime_assets::pack::writers::{PackSigner, PackWriter, certify};
-        use runtime_assets::pack::{Certificate, Purpose, Target};
-        use runtime_assets::registry::PackRegistry;
-        use runtime_assets::{PackReadEvent, RuntimePackReaderPlugin};
         use std::path::Path;
+
+        use ed25519_dalek::SigningKey;
+        use runtime_assets::{
+            pack::{
+                insecure_dev_root::DEV_ROOT_SEED,
+                writers::{certify, PackSigner, PackWriter},
+                Certificate, Purpose, Target,
+            },
+            registry::PackRegistry,
+            PackReadEvent, RuntimePackReaderPlugin,
+        };
+
+        use super::*;
 
         fn basic1() -> PathBuf {
             Path::new(env!("CARGO_MANIFEST_DIR"))

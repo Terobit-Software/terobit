@@ -2,7 +2,7 @@
 
 use bevy::ecs::{bundle::Bundle, entity::Entity, world::World};
 
-use crate::{HostState, owned::ModuleOwned};
+use crate::{owned::ModuleOwned, HostState};
 
 /// A world set up like the plugin's: despawn log, despawn observer and the
 /// structure journal.

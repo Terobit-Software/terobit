@@ -34,23 +34,23 @@ use bevy::ecs::{
 };
 use runtime_consts::sandbox::MAX_MODULE_CONTACT_NOTICES;
 use runtime_physics::{ContactEvent, ContactKind, PhysicsCollider, PhysicsWorld};
-use snafu::{Snafu, ensure};
+use snafu::{ensure, Snafu};
 use terobit_v1_abi::{
     ecs::physics::HIT_HANDLE_REFUSED,
     endpoints,
     handles::{Handle, NULL_HANDLE},
     notices::{
-        CONTACT_HAS_POINT, CONTACT_NOTICE_CAPACITY, CONTACT_NOTICES_LEN, CONTACT_OTHER_FOREIGN,
-        CONTACT_OTHER_REFUSED, CONTACT_REMOVED, CONTACT_SENSOR, CONTACT_STARTED, CONTACT_STOPPED,
-        ContactEvent as AbiEvent, ContactNotices,
+        ContactEvent as AbiEvent, ContactNotices, CONTACT_HAS_POINT, CONTACT_NOTICES_LEN,
+        CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN, CONTACT_OTHER_REFUSED, CONTACT_REMOVED,
+        CONTACT_SENSOR, CONTACT_STARTED, CONTACT_STOPPED,
     },
 };
 
 use crate::{
-    HostState, RuntimeSandboxResource,
     handles::HandleTable,
     owned::{ModuleId, ModuleOwned},
     physics_query::handle_for,
+    HostState, RuntimeSandboxResource,
 };
 
 /// Contact events queued for one module, oldest first.

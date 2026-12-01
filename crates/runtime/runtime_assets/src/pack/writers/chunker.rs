@@ -1,14 +1,20 @@
-use crate::pack::{ChunkEntry, Compression, FileEntry, FileLocation};
-use runtime_consts::integrity::CHUNK;
-use runtime_consts::pack::{LARGE_FILE_THRESHOLD, MIN_COMPRESSION_SAVINGS_PERCENT};
-use runtime_consts::units::MIB;
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
-use std::fs::File;
-use std::io::{BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::{
+    fs::File,
+    io::{BufWriter, Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
+
+use runtime_consts::{
+    integrity::CHUNK,
+    pack::{LARGE_FILE_THRESHOLD, MIN_COMPRESSION_SAVINGS_PERCENT},
+    units::MIB,
+};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use tracing::{debug, trace};
+
+use crate::pack::{ChunkEntry, Compression, FileEntry, FileLocation};
 
 /// one side's files couldn't be chunked
 #[derive(Debug, Snafu)]
@@ -578,7 +584,8 @@ impl Chunker {
             Some(_) => {
                 trace!(
                     "Chunk {}: zstd saved less than {}%, storing uncompressed",
-                    index, MIN_COMPRESSION_SAVINGS_PERCENT
+                    index,
+                    MIN_COMPRESSION_SAVINGS_PERCENT
                 );
                 (raw, Compression::None)
             }
@@ -674,8 +681,9 @@ fn percent(part: usize, whole: usize) -> f64 {
     reason = "test values are small, fixed fixtures"
 )]
 mod chunker_tests {
-    use super::*;
     use runtime_consts::pack::ZSTD_LEVEL;
+
+    use super::*;
 
     const CHUNK_SIZE: u32 = 64 * 1024;
 

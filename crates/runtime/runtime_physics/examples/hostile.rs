@@ -23,9 +23,11 @@
     reason = "test/bench/fuzz values are small, fixed fixtures"
 )]
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 
 use bevy_app::{App, FixedUpdate};
 use bevy_time::TimePlugin;

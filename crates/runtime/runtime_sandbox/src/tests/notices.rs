@@ -9,13 +9,13 @@
 use bevy::ecs::hierarchy::ChildOf;
 use terobit_v1_abi::{
     commands::{CommandStatus, STATUS_ENTITY_GONE},
-    notices::{DESPAWN_NOTICE_CAPACITY, DESPAWN_NOTICES_LEN, DespawnNotices},
+    notices::{DespawnNotices, DESPAWN_NOTICES_LEN, DESPAWN_NOTICE_CAPACITY},
 };
 
 use super::*;
 use crate::{
     commands::write_status,
-    owned::{ModuleDespawnLog, ModuleOwned, NoticeQueue, drain_despawns, write_notices},
+    owned::{drain_despawns, write_notices, ModuleDespawnLog, ModuleOwned, NoticeQueue},
 };
 
 /// Runs what happens before a stage: the log is drained into the table.

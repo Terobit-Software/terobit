@@ -1,5 +1,6 @@
-use crate::pack::{CommonHeader, TbManifest, TbSignature};
 use runtime_consts::pack::TOC_LEN;
+
+use crate::pack::{CommonHeader, TbManifest, TbSignature};
 
 /// [`TOC_LEN`] as a byte array length
 #[allow(clippy::cast_possible_truncation, reason = "64 fits every usize")]

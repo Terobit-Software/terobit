@@ -220,13 +220,11 @@ fn spawn_epoch_ticker(engine: &wasmtime::Engine) {
     let weak = engine.weak();
     let spawned = std::thread::Builder::new()
         .name("wasm-epoch-ticker".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(WASM_EPOCH_TICK);
-                match weak.upgrade() {
-                    Some(engine) => engine.increment_epoch(),
-                    None => break,
-                }
+        .spawn(move || loop {
+            std::thread::sleep(WASM_EPOCH_TICK);
+            match weak.upgrade() {
+                Some(engine) => engine.increment_epoch(),
+                None => break,
             }
         });
 

@@ -1,11 +1,14 @@
-use crate::pack::Target;
-use crate::registry::{PackAssetReader, PackRegistry};
-use crate::{PackReader, RevokedKeys};
-use bevy::{asset::io::AssetSourceBuilder, prelude::*};
-use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
-use runtime_consts::pack::PACK_ASSET_SOURCE;
 use std::path::Path;
+
+use bevy::{asset::io::AssetSourceBuilder, prelude::*};
+use runtime_consts::{integrity::ROOT_PUBLIC_KEYS, pack::PACK_ASSET_SOURCE};
 use tracing::info;
+
+use crate::{
+    pack::Target,
+    registry::{PackAssetReader, PackRegistry},
+    PackReader, RevokedKeys,
+};
 
 /// reads packs into the `PackRegistry` and serves them as the `pack://` asset
 /// source. add it before `AssetPlugin`
@@ -234,14 +237,19 @@ mod struct_tests {
 
 #[cfg(test)]
 mod plugin_tests {
-    use super::*;
-    use crate::pack::AssetHandle;
-    use crate::registry::{PackAssets, UnknownHandle};
-    use bevy::asset::io::Reader;
-    use bevy::asset::{AssetLoader, LoadContext, LoadState};
-    use bevy::ecs::system::RunSystemOnce;
-    use bevy::reflect::TypePath;
     use std::path::PathBuf;
+
+    use bevy::{
+        asset::{io::Reader, AssetLoader, LoadContext, LoadState},
+        ecs::system::RunSystemOnce,
+        reflect::TypePath,
+    };
+
+    use super::*;
+    use crate::{
+        pack::AssetHandle,
+        registry::{PackAssets, UnknownHandle},
+    };
 
     fn app() -> App {
         let mut app = App::new();
@@ -278,11 +286,10 @@ mod plugin_tests {
         app.insert_resource(config);
         app.add_plugins(RuntimePackReaderPlugin);
 
-        assert!(
-            *app.world()
-                .resource::<RuntimePackConfig>()
-                .get_allow_dir_read()
-        );
+        assert!(*app
+            .world()
+            .resource::<RuntimePackConfig>()
+            .get_allow_dir_read());
     }
 
     #[test]

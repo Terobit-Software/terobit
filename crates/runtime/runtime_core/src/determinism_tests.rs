@@ -28,9 +28,9 @@ use bevy::{
 };
 use runtime_physics::PhysicsVelocity;
 use runtime_sandbox::{
-    RuntimeSandboxPlugin,
     bench_support::{is_poisoned, load_module, module_memory},
     owned::ModuleOwned,
+    RuntimeSandboxPlugin,
 };
 use terobit_v1_abi::{
     ecs::{
@@ -41,7 +41,7 @@ use terobit_v1_abi::{
             transform::{self, TRANSFORM_COMPONENT_ID},
             velocity::{self, VELOCITY_COMPONENT_ID},
         },
-        physics::{QUERY_HIT_LEN, QueryRequest},
+        physics::{QueryRequest, QUERY_HIT_LEN},
     },
     endpoints,
     handles::Handle,

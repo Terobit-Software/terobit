@@ -1,6 +1,7 @@
-use crate::pack::{Certificate, CommonHeader, EncodeError, MagicValue, encode_file};
 use runtime_consts::pack::TBSIG_CURRENT_VERSION;
-use serde_with::{Bytes, serde_as};
+use serde_with::{serde_as, Bytes};
+
+use crate::pack::{encode_file, Certificate, CommonHeader, EncodeError, MagicValue};
 
 /// a `.tbsig` file
 pub struct TbSignature {

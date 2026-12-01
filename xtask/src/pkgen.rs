@@ -2,18 +2,22 @@
 //! for the editor's publish step until the editor exists. each target's modules
 //! are built first, see [`crate::modules`]
 
-use std::fmt;
-use std::num::ParseIntError;
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    num::ParseIntError,
+    path::{Path, PathBuf},
+};
 
 use clap::{Args, ValueEnum};
-use runtime_assets::pack::Target;
-use runtime_assets::pack::writers::{KeyFileError, PackWriter, PackWriterError, load_pack_signer};
-use runtime_consts::pack::{
-    DEFAULT_CHUNK_SIZE, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE, ZSTD_LEVEL, is_valid_chunk_size,
+use runtime_assets::pack::{
+    writers::{load_pack_signer, KeyFileError, PackWriter, PackWriterError},
+    Target,
 };
-use runtime_consts::paths::TBPK_GENERATOR_OUT;
-use snafu::{Report, ResultExt, Snafu, ensure};
+use runtime_consts::{
+    pack::{is_valid_chunk_size, DEFAULT_CHUNK_SIZE, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE, ZSTD_LEVEL},
+    paths::TBPK_GENERATOR_OUT,
+};
+use snafu::{ensure, Report, ResultExt, Snafu};
 use tracing::{debug, error, info, warn};
 
 use crate::modules::{self, ModuleError};
@@ -412,9 +416,10 @@ mod fn_tests {
     /// pkgen and keygen run for real, then the packs opened with the real
     /// reader
     mod signing {
-        use runtime_assets::pack::insecure_dev_root::DEV_ROOT_PUBLIC_KEY;
-        use runtime_assets::pack::key_id;
-        use runtime_assets::{PackReadError, RuntimePackConfig, TbpkArchive};
+        use runtime_assets::{
+            pack::{insecure_dev_root::DEV_ROOT_PUBLIC_KEY, key_id},
+            PackReadError, RuntimePackConfig, TbpkArchive,
+        };
 
         use super::*;
         use crate::keygen::{self, KeygenArgs, PurposeArg};

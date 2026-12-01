@@ -22,10 +22,10 @@ use bevy::{
     app::App,
     time::{Fixed, Time, TimePlugin, TimeUpdateStrategy},
 };
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use runtime_sandbox::{
-    RuntimeSandboxPlugin,
     bench_support::{load_module, module_memory, probe},
+    RuntimeSandboxPlugin,
 };
 
 const STEP: Duration = Duration::from_millis(10);

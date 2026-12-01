@@ -1,11 +1,11 @@
 //! `--pack-file`, shared by normal and developer mode
 
+use std::path::{Path, PathBuf};
+
 use bevy::prelude::*;
 use client_consts::flags::PACK_FILE;
-use runtime_assets::LoadPackFileEvent;
-use runtime_assets::pack::Target;
+use runtime_assets::{pack::Target, LoadPackFileEvent};
 use runtime_run_flags::RuntimeFlags;
-use std::path::{Path, PathBuf};
 use tracing::{error, info, warn};
 
 /// the first `PACK_FILE` path, `None` if the flag wasn't given or had no path

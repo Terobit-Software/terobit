@@ -1,8 +1,10 @@
 //! a bounded LRU of an open pack's decompressed chunks. only chunks whose hash
 //! was checked go in, and they are never read from disk again while cached
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 /// chunk index to raw bytes, evicting the least recently used chunk once the
 /// cached bytes would pass `cap`

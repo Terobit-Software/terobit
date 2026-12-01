@@ -19,10 +19,10 @@ use runtime_consts::sandbox::{PHYSICS_WATCHDOG_POISON_TICKS, PHYSICS_WATCHDOG_WA
 use runtime_physics::{PhysicsBody, PhysicsCollider, PhysicsPlugin};
 
 use crate::{
-    RuntimeSandboxPlugin,
     bench_support::{is_poisoned, load_module, probe, spawn_owned, with_module_state},
     owned::ModuleOwned,
     physics_guard::PhysicsWatchdog,
+    RuntimeSandboxPlugin,
 };
 
 /// the sandbox with one probe module, physics, and a watchdog whose budget

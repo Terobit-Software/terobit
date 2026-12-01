@@ -13,14 +13,14 @@ use bevy::{
 use terobit_v1_abi::{
     commands::{CommandStatus, DESPAWN, INSERT, REMOVE, SPAWN},
     ecs::components::transform::{self, TRANSFORM_COMPONENT_ID},
-    handles::{HANDLE_POOL_CAPACITY, HANDLE_POOL_LEN, Handle},
+    handles::{Handle, HANDLE_POOL_CAPACITY, HANDLE_POOL_LEN},
 };
 
 use crate::{
-    HostState,
-    commands::{GuestCommand, ParsedBuffer, apply_buffer, sync_and_apply},
+    commands::{apply_buffer, sync_and_apply, GuestCommand, ParsedBuffer},
     handles::{HandleTable, SlotState},
-    owned::{ModuleDespawnLog, on_module_owned_removed},
+    owned::{on_module_owned_removed, ModuleDespawnLog},
+    HostState,
 };
 
 mod atomic;

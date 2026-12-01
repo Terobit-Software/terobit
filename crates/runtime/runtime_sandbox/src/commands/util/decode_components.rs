@@ -32,7 +32,7 @@ use runtime_physics::{
     BodyKind, ColliderShape, CollisionGroups, LockedAxes, PhysicsBody, PhysicsCollider,
     PhysicsExternalForce, PhysicsExternalImpulse, PhysicsValueError, PhysicsVelocity,
 };
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::ecs::components::{
     body::{
         self, BODY_KIND_DYNAMIC, BODY_KIND_FIXED, BODY_KIND_KINEMATIC_POSITION,

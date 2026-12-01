@@ -13,14 +13,18 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
-use runtime_assets::pack::insecure_dev_root::DEV_ROOT_PUBLIC_KEY;
-use runtime_assets::pack::writers::{KeyFileError, certify, encode_certificate, read_signing_key};
-use runtime_assets::pack::{Purpose, cert_digest, key_id};
+use runtime_assets::pack::{
+    cert_digest,
+    insecure_dev_root::DEV_ROOT_PUBLIC_KEY,
+    key_id,
+    writers::{certify, encode_certificate, read_signing_key, KeyFileError},
+    Purpose,
+};
 use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ensure, ResultExt, Snafu};
 use tracing::{info, warn};
 
-use crate::keygen::{PurposeArg, hex, write_new};
+use crate::keygen::{hex, write_new, PurposeArg};
 
 #[derive(Debug, Subcommand)]
 pub enum RootCommand {
@@ -284,8 +288,7 @@ fn log_public(public: &[u8; 32]) {
 
 #[cfg(test)]
 mod tests {
-    use runtime_assets::pack::insecure_dev_root::DEV_ROOT_SEED;
-    use runtime_assets::pack::writers::read_certificate;
+    use runtime_assets::pack::{insecure_dev_root::DEV_ROOT_SEED, writers::read_certificate};
 
     use super::*;
 
@@ -356,13 +359,12 @@ mod tests {
         assert_eq!(cert.public_key(), &public);
         assert_eq!(cert.root_key_id(), &key_id(&root_public));
         let root = VerifyingKey::from_bytes(&root_public).unwrap();
-        assert!(
-            root.verify_strict(
+        assert!(root
+            .verify_strict(
                 &cert_digest(Purpose::Pack, &public),
                 &Signature::from_bytes(cert.root_signature())
             )
-            .is_ok()
-        );
+            .is_ok());
         // and the signing key can sign packs with it
         let key_path = dir.0.join("signing.seed");
         std::fs::write(&key_path, signing.to_bytes()).unwrap();

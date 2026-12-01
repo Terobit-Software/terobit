@@ -27,14 +27,13 @@ use bevy::{
     time::TimePlugin,
     transform::components::Transform,
 };
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use runtime_physics::{
     PhysicsBody, PhysicsCollider, PhysicsPlugin, PhysicsSystems, PhysicsVelocity, PhysicsWorld,
 };
 use runtime_sandbox::{
-    HostState, RuntimeSandboxPlugin, SandboxSystems,
     bench_support::{self, load_module, module_memory, spawn_owned, with_module_state},
-    contacts,
+    contacts, HostState, RuntimeSandboxPlugin, SandboxSystems,
 };
 use terobit_v1_abi::{
     ecs::{

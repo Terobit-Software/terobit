@@ -21,8 +21,8 @@ use rapier3d::prelude::{
 };
 use runtime_consts::physics::MAX_CONTACT_EVENTS_PER_TICK;
 
-use crate::contacts::{Collector, RemovedCollider};
 use crate::{
+    contacts::{Collector, RemovedCollider},
     ContactEvent, ContactKind, PhysicsBody, PhysicsCollider, PhysicsExternalImpulse, PhysicsPlugin,
     PhysicsVelocity, PhysicsWorld,
 };

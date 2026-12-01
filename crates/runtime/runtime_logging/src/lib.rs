@@ -1,14 +1,11 @@
 //! Logging to the terminal and to a log file, set up once at startup with
 //! [`init_logging`].
 
-use snafu::{Report, ResultExt, Snafu};
 use std::path::PathBuf;
-use tracing_appender::non_blocking::WorkerGuard;
-use tracing_appender::rolling;
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::filter::LevelFilter;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::{Layer, fmt};
+
+use snafu::{Report, ResultExt, Snafu};
+use tracing_appender::{non_blocking::WorkerGuard, rolling};
+use tracing_subscriber::{filter::LevelFilter, fmt, layer::SubscriberExt, EnvFilter, Layer};
 
 /// the log file couldn't be set up, logging falls back to the terminal only
 #[derive(Debug, Snafu)]

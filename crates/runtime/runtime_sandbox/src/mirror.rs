@@ -33,20 +33,21 @@ use terobit_v1_abi::{
     ecs::{
         direct::DIRECT_ROW_GONE,
         mirror::{
-            MIRROR_BAD_HEADER, MIRROR_BUSY, MIRROR_FLAG_RESYNCED, MIRROR_HEADER_LEN, MIRROR_NO_ROW,
-            MIRROR_RESERVE_FAILED, MIRROR_TOO_MANY_BYTES, MIRROR_TOO_MANY_ROWS, MirrorHeader,
-            dirty_words,
+            dirty_words, MirrorHeader, MIRROR_BAD_HEADER, MIRROR_BUSY, MIRROR_FLAG_RESYNCED,
+            MIRROR_HEADER_LEN, MIRROR_NO_ROW, MIRROR_RESERVE_FAILED, MIRROR_TOO_MANY_BYTES,
+            MIRROR_TOO_MANY_ROWS,
         },
     },
-    handles::{HANDLE_LEN, Handle},
+    handles::{Handle, HANDLE_LEN},
 };
 
 use crate::{
     commands::util::decode_components::{
-        ComponentKind, decode_component, encode_body, encode_camera, encode_collider, encode_color,
-        encode_force, encode_impulse, encode_light, encode_mesh, encode_transform, encode_velocity,
+        decode_component, encode_body, encode_camera, encode_collider, encode_color, encode_force,
+        encode_impulse, encode_light, encode_mesh, encode_transform, encode_velocity,
+        ComponentKind,
     },
-    direct::{Access, DirectError, QueryRegistry, matching_rows},
+    direct::{matching_rows, Access, DirectError, QueryRegistry},
     handles::{HandleTable, SlotState},
     owned::{ModuleId, ModuleOwned},
     render::{ModuleColor, ModuleMesh},
@@ -58,7 +59,7 @@ pub mod layout;
 pub mod vec_guest;
 
 use journal::{Journal, ModuleStructureLog};
-use layout::{Layout, LayoutError, mirror_bytes, read_layout, span};
+use layout::{mirror_bytes, read_layout, span, Layout, LayoutError};
 
 /// Why a sync or writeback of one mirror didn't happen. Each maps to the
 /// `sync_code` or `writeback_code` the guest sees.

@@ -1,6 +1,7 @@
-use crate::HostState;
 use terobit_v1_abi::crosspoints::HOST_MODULE;
-use wasmtime::{Caller, Linker, Result, bail};
+use wasmtime::{bail, Caller, Linker, Result};
+
+use crate::HostState;
 
 /// links `terobit_v1::log` (see `terobit_v1_abi::crosspoints::log`).
 pub fn link(linker: &mut Linker<HostState>) -> Result<()> {

@@ -339,22 +339,18 @@ fn bad_requests_are_refused() {
             RayRequest::new(ok, DOWN, bad, true, filter),
             Err(QueryRequestError::BadDistance { .. })
         ));
-        assert!(
-            QueryShape::new(
-                ColliderShape::Sphere { radius: 1.0 },
-                [bad; 3],
-                [0.0, 0.0, 0.0, 1.0]
-            )
-            .is_err()
-        );
-        assert!(
-            QueryShape::new(
-                ColliderShape::Sphere { radius: 1.0 },
-                ok,
-                [bad, 0.0, 0.0, 1.0]
-            )
-            .is_err()
-        );
+        assert!(QueryShape::new(
+            ColliderShape::Sphere { radius: 1.0 },
+            [bad; 3],
+            [0.0, 0.0, 0.0, 1.0]
+        )
+        .is_err());
+        assert!(QueryShape::new(
+            ColliderShape::Sphere { radius: 1.0 },
+            ok,
+            [bad, 0.0, 0.0, 1.0]
+        )
+        .is_err());
     }
     for zero in [[0.0; 3], [1e-9, 0.0, 0.0]] {
         assert_eq!(

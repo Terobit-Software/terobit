@@ -1,17 +1,22 @@
 //! the rapier world and which entity is which rapier object
 
-use std::collections::HashMap;
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
-use bevy_ecs::entity::{Entity, EntityHashMap};
-use bevy_ecs::resource::Resource;
+use bevy_ecs::{
+    entity::{Entity, EntityHashMap},
+    resource::Resource,
+};
 use bevy_math::{Quat, Vec3};
 use bevy_transform::components::Transform;
-use rapier3d::math::{Pose, Rotation, Vector};
-use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
+use rapier3d::{
+    math::{Pose, Rotation, Vector},
+    prelude::{ColliderHandle, RigidBodyHandle},
+};
 
-use crate::components::{BodyKind, PhysicsVelocity};
-use crate::contacts::{ContactEvent, RemovedCollider};
+use crate::{
+    components::{BodyKind, PhysicsVelocity},
+    contacts::{ContactEvent, RemovedCollider},
+};
 
 /// a pose in Bevy's types: what physics writes to a `Transform`
 #[derive(Debug, Clone, Copy, PartialEq)]

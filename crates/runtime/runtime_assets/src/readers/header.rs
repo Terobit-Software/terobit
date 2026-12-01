@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 
 use runtime_consts::pack::{HEADER_LEN, KNOWN_HEADER_FLAGS};
-use snafu::{OptionExt, Snafu, ensure};
+use snafu::{ensure, OptionExt, Snafu};
 
 use crate::pack::{CommonHeader, MagicValue};
 

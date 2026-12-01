@@ -32,10 +32,10 @@ use bevy::ecs::{
     world::World,
 };
 use runtime_consts::sandbox::MAX_MODULE_HANDLES;
-use snafu::{Snafu, ensure};
+use snafu::{ensure, Snafu};
 use terobit_v1_abi::{
     handles::Handle,
-    notices::{DESPAWN_NOTICE_CAPACITY, DESPAWN_NOTICES_LEN, DespawnNotices},
+    notices::{DespawnNotices, DESPAWN_NOTICES_LEN, DESPAWN_NOTICE_CAPACITY},
 };
 
 use crate::handles::{HandleTable, SlotState};

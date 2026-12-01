@@ -5,10 +5,13 @@
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ensure, ResultExt, Snafu};
 
-use crate::pack::writers::{PackSigner, PackSignerError};
-use crate::pack::{Certificate, Purpose, cert_digest, key_id};
+use crate::pack::{
+    cert_digest, key_id,
+    writers::{PackSigner, PackSignerError},
+    Certificate, Purpose,
+};
 
 /// a signing key or certificate file that couldn't be read or used
 #[derive(Debug, Snafu)]
@@ -335,22 +338,20 @@ mod tests {
                 &key_id(&root.verifying_key().to_bytes())
             );
             let signature = ed25519_dalek::Signature::from_bytes(cert.root_signature());
-            assert!(
-                root.verifying_key()
-                    .verify(&cert_digest(purpose, &[7; 32]), &signature)
-                    .is_ok()
-            );
+            assert!(root
+                .verifying_key()
+                .verify(&cert_digest(purpose, &[7; 32]), &signature)
+                .is_ok());
             // and over nothing else: the other purpose doesn't verify
             let other = if purpose == Purpose::Pack {
                 Purpose::License
             } else {
                 Purpose::Pack
             };
-            assert!(
-                root.verifying_key()
-                    .verify(&cert_digest(other, &[7; 32]), &signature)
-                    .is_err()
-            );
+            assert!(root
+                .verifying_key()
+                .verify(&cert_digest(other, &[7; 32]), &signature)
+                .is_err());
         }
     }
 }

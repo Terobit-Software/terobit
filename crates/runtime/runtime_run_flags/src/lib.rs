@@ -1,7 +1,6 @@
 //! Command line flags, read once at startup into [`RuntimeFlags`].
 
-use std::collections::HashMap;
-use std::ffi::OsString;
+use std::{collections::HashMap, ffi::OsString};
 
 use bevy::prelude::*;
 

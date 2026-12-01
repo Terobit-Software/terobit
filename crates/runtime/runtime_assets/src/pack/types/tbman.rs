@@ -1,5 +1,6 @@
-use crate::pack::{CommonHeader, EncodeError, MagicValue, PhysicsV1, Signed, encode_file};
 use runtime_consts::pack::TBMAN_CURRENT_VERSION;
+
+use crate::pack::{encode_file, CommonHeader, EncodeError, MagicValue, PhysicsV1, Signed};
 
 /// a `.tbman` file. not serde, encode with `TbManifest::encode`
 pub struct TbManifest {

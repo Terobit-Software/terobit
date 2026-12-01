@@ -7,18 +7,22 @@
 //! so a side whose modules aren't built is skipped (and says so) rather than
 //! failed
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use ed25519_dalek::SigningKey;
 use runtime_consts::pack::{DEFAULT_CHUNK_SIZE, DEV_MANIFEST_FILE, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE};
 
-use crate::pack::insecure_dev_root::DEV_ROOT_SEED;
-use crate::pack::writers::{PackSigner, PackWriter, PackWriterError, certify};
-use crate::pack::{AssetHandle, Purpose, Target};
-use crate::readers::dev_files::DevFileError;
-use crate::registry::{PackFileError, TbpkSource};
 use crate::{
+    pack::{
+        insecure_dev_root::DEV_ROOT_SEED,
+        writers::{certify, PackSigner, PackWriter, PackWriterError},
+        AssetHandle, Purpose, Target,
+    },
+    readers::dev_files::DevFileError,
+    registry::{PackFileError, TbpkSource},
     ManifestLoadError, ManifestSource, ManifestValidateError, RuntimePackConfig, TbpkArchive,
 };
 

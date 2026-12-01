@@ -20,13 +20,13 @@ use runtime_physics::{
     PhysicsBody, PhysicsCollider, PhysicsSettings, PhysicsSystems, PhysicsWorld,
 };
 use runtime_sandbox::{
-    RuntimeSandboxPlugin, SandboxSystems,
     bench_support::{
         self, load_module, module_memory,
-        probe::{self, POST_RENDER, PRE_PHYSICS, PRE_RENDER, Record},
+        probe::{self, Record, POST_RENDER, PRE_PHYSICS, PRE_RENDER},
         with_module_state, write_module_memory,
     },
     owned::ModuleOwned,
+    RuntimeSandboxPlugin, SandboxSystems,
 };
 use terobit_v1_abi::{
     commands::{INSERT, SPAWN},
@@ -35,7 +35,7 @@ use terobit_v1_abi::{
         collider::{self, COLLIDER_COMPONENT_ID, COLLIDER_SHAPE_SPHERE},
         transform::{self, TRANSFORM_COMPONENT_ID},
     },
-    handles::{HANDLE_LEN, Handle},
+    handles::{Handle, HANDLE_LEN},
 };
 
 use crate::{PhysicsPlugin, RuntimeStageOrderPlugin};

@@ -26,33 +26,34 @@ use terobit_v1_abi::{
     commands::{CommandStatus, DESPAWN, INSERT, REMOVE, SPAWN},
     ecs::{
         direct::{
-            ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_OK,
-            MAX_RANGE_ROWS, QueryTerm,
+            QueryTerm, ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_OK,
+            MAX_RANGE_ROWS,
         },
-        physics::{HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_HIT_LEN, QueryHit, QueryRequest},
+        physics::{QueryHit, QueryRequest, HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_HIT_LEN},
     },
-    handles::{HANDLE_POOL_LEN, Handle, NULL_HANDLE},
+    handles::{Handle, HANDLE_POOL_LEN, NULL_HANDLE},
     notices::{
-        CONTACT_FLAG_ALL, CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN, CONTACT_STOPPED,
-        ContactNotices,
+        ContactNotices, CONTACT_FLAG_ALL, CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN,
+        CONTACT_STOPPED,
     },
 };
 
 use super::{
-    Comp, F, FuzzInput, HostOp, KNOWN_IDS, MAX_BYTES, MAX_COMPS, MAX_HOST_OPS, MAX_OPS, MAX_SEEDS,
-    MAX_STAGES, MAX_TERMS, Op, Stage, kind_of,
-    model::{Cells, Model, Rec, abi_bytes, cells_of, index, snapshot},
+    kind_of,
+    model::{abi_bytes, cells_of, index, snapshot, Cells, Model, Rec},
+    Comp, FuzzInput, HostOp, Op, Stage, F, KNOWN_IDS, MAX_BYTES, MAX_COMPS, MAX_HOST_OPS, MAX_OPS,
+    MAX_SEEDS, MAX_STAGES, MAX_TERMS,
 };
 use crate::{
-    HostState,
     commands::{apply_buffer, parse_prefix, util::decode_components::ComponentKind, write_status},
     contacts::{route_tick, write_contacts},
     direct::{self, Access},
     handles::SlotState,
     host::state::with_world,
-    mirror::{ModuleView, sync_mirror, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
-    owned::{ModuleId, ModuleOwned, drain_despawns, write_notices},
+    mirror::{sync_mirror, sync_mirrors, vec_guest::VecGuest, writeback_mirrors, ModuleView},
+    owned::{drain_despawns, write_notices, ModuleId, ModuleOwned},
     physics_query::{self, QueryKind},
+    HostState,
 };
 
 /// Bytes of the guest buffer that holds the handle pool (at 0) and takes

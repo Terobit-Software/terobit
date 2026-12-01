@@ -19,7 +19,7 @@ use terobit_v1_abi::{
 };
 
 use super::*;
-use crate::render::{MeshShape, ModuleColor, ModuleMesh, ModuleRenderCache, apply_module_render};
+use crate::render::{apply_module_render, MeshShape, ModuleColor, ModuleMesh, ModuleRenderCache};
 
 fn mesh_component(shape: u32, size: [f32; 3]) -> Vec<u8> {
     component(MESH_COMPONENT_ID, mesh::Mesh { shape, size })

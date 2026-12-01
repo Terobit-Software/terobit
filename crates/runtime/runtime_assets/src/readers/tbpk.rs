@@ -1,17 +1,20 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
 use runtime_consts::pack::{
     DEV_MANIFEST_FILE, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN, MIN_CHUNK_SIZE,
     MODULE_EXTENSION, TOC_LEN,
 };
-use snafu::{ResultExt, Snafu, ensure};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use snafu::{ensure, ResultExt, Snafu};
 use tracing::{debug, info};
 
-use crate::HeaderReadError;
-use crate::TbpkArchive;
-use crate::pack::{PathError, Purpose, Target};
-use crate::registry::{PackRegistry, TbpkSource};
-use crate::{ManifestLoadError, ManifestSource, RuntimePackConfig};
+use crate::{
+    pack::{PathError, Purpose, Target},
+    registry::{PackRegistry, TbpkSource},
+    HeaderReadError, ManifestLoadError, ManifestSource, RuntimePackConfig, TbpkArchive,
+};
 
 /// a pack, or a dev directory standing in for one, that couldn't be read
 #[derive(Debug, Snafu)]
@@ -370,7 +373,9 @@ pub enum PackReadError {
     },
 
     /// manifest files[`file`] has path `path`, which breaks the pack path rules
-    #[snafu(display("manifest files[{file}] has path `{path}`, which breaks the pack path rules"))]
+    #[snafu(display(
+        "manifest files[{file}] has path `{path}`, which breaks the pack path rules"
+    ))]
     InvalidFilePath {
         /// the file involved
         file: usize,
@@ -588,7 +593,9 @@ pub enum PackReadError {
 
     /// failed to read chunks\[`chunk`], `len` stored bytes at file offset
     /// `offset`
-    #[snafu(display("failed to read chunks[{chunk}], {len} stored bytes at file offset {offset}"))]
+    #[snafu(display(
+        "failed to read chunks[{chunk}], {len} stored bytes at file offset {offset}"
+    ))]
     ReadChunk {
         /// index of the chunk involved
         chunk: usize,
@@ -616,7 +623,9 @@ pub enum PackReadError {
 
     /// failed to zstd decompress chunks\[`chunk`] into its `raw_len`
     /// bytes
-    #[snafu(display("failed to zstd decompress chunks[{chunk}] into its raw_len {raw_len} bytes"))]
+    #[snafu(display(
+        "failed to zstd decompress chunks[{chunk}] into its raw_len {raw_len} bytes"
+    ))]
     Decompress {
         /// index of the chunk involved
         chunk: usize,

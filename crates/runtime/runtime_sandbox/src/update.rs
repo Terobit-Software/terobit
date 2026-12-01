@@ -1,17 +1,19 @@
-use bevy::ecs::world::{Mut, World};
-use bevy::time::{Fixed, Time};
+use bevy::{
+    ecs::world::{Mut, World},
+    time::{Fixed, Time},
+};
 use runtime_consts::sandbox::WASM_CYCLE_TICKS;
 use terobit_v1_abi::endpoints;
 
 use crate::{
-    HostState, RuntimeSandboxResource,
     commands::read_and_apply_commands,
     contacts::{route_contacts, write_contact_notices},
     frame_info::write_cached,
     handles::service_pool,
     host::{mirror, state::with_world},
     mirror::journal::ModuleStructureLog,
-    owned::{ModuleDespawnLog, ModuleId, drain_despawns, write_notices},
+    owned::{drain_despawns, write_notices, ModuleDespawnLog, ModuleId},
+    HostState, RuntimeSandboxResource,
 };
 
 /// Writes the next batch of despawn notices, then of contact notices, into

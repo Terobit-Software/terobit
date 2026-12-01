@@ -1,5 +1,5 @@
 use runtime_consts::integrity::{CERT, KEY_ID, PACK};
-use serde_with::{Bytes, serde_as};
+use serde_with::{serde_as, Bytes};
 
 /// a root key's statement that a signing key may sign one kind of file
 #[serde_as]

@@ -17,8 +17,8 @@ use bevy_transform::components::Transform;
 use runtime_consts::physics::{MAX_ANGULAR_SPEED, MAX_LINEAR_SPEED};
 
 use crate::{
-    PhysicsBody, PhysicsCollider, PhysicsExternalForce, PhysicsExternalImpulse, PhysicsPlugin,
-    PhysicsSettings, PhysicsVelocity, PhysicsWorld, test_support::assert_consistent,
+    test_support::assert_consistent, PhysicsBody, PhysicsCollider, PhysicsExternalForce,
+    PhysicsExternalImpulse, PhysicsPlugin, PhysicsSettings, PhysicsVelocity, PhysicsWorld,
 };
 
 const DT: f32 = 1.0 / 60.0;
@@ -191,12 +191,11 @@ fn an_impulse_applies_once_then_resets_to_zero() {
         .insert(PhysicsExternalImpulse::new([2.0, 0.0, 0.0], [0.0; 3]).unwrap());
     tick(&mut app, 1);
     assert!(close(rapier_linvel(&app, entity), Vec3::X * 2.0));
-    assert!(
-        app.world()
-            .get::<PhysicsExternalImpulse>(entity)
-            .unwrap()
-            .is_zero()
-    );
+    assert!(app
+        .world()
+        .get::<PhysicsExternalImpulse>(entity)
+        .unwrap()
+        .is_zero());
     // no more pushes: still 2 m/s
     tick(&mut app, 5);
     assert!(close(rapier_linvel(&app, entity), Vec3::X * 2.0));
@@ -228,12 +227,11 @@ fn an_impulse_with_no_body_is_reset_without_effect() {
         .spawn(PhysicsExternalImpulse::new([1.0, 0.0, 0.0], [0.0; 3]).unwrap())
         .id();
     tick(&mut app, 1);
-    assert!(
-        app.world()
-            .get::<PhysicsExternalImpulse>(entity)
-            .unwrap()
-            .is_zero()
-    );
+    assert!(app
+        .world()
+        .get::<PhysicsExternalImpulse>(entity)
+        .unwrap()
+        .is_zero());
 }
 
 #[test]

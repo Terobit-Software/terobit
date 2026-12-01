@@ -2,7 +2,7 @@ use terobit_v1_abi::ecs::components::force::{
     EXTERNAL_FORCE_COMPONENT_ID, EXTERNAL_IMPULSE_COMPONENT_ID, MAX_FORCE, MAX_IMPULSE,
 };
 
-use crate::ecs::components::{Component, ComponentId, physics_math::clamp_length};
+use crate::ecs::components::{physics_math::clamp_length, Component, ComponentId};
 
 /// A force in N and a torque in N·m through a dynamic body's center of
 /// mass, applied every tick until it is changed or removed.

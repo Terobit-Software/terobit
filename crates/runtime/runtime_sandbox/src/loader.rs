@@ -1,21 +1,21 @@
-use bevy::ecs::system::Commands;
-use bevy::ecs::{
-    event::Event,
-    observer::On,
-    system::Res,
-    world::{Mut, World},
+use bevy::{
+    ecs::{
+        event::Event,
+        observer::On,
+        system::{Commands, Res},
+        world::{Mut, World},
+    },
+    time::Time,
 };
-use bevy::time::Time;
-use runtime_assets::module_imports::{ModuleImportError, check_module_imports};
 use runtime_assets::{
-    PackReadEvent,
+    module_imports::{check_module_imports, ModuleImportError},
     pack::AssetHandle,
     registry::{PackFileError, PackRegistry},
+    PackReadEvent,
 };
 use runtime_consts::sandbox::WASM_CYCLE_TICKS;
 
-use crate::HostState;
-use crate::host::state::with_world;
+use crate::{host::state::with_world, HostState};
 
 /// asks the sandbox to load a module from the loaded pack
 #[derive(Event)]

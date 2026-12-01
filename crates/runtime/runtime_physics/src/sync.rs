@@ -16,24 +16,27 @@ use bevy_ecs::prelude::{
 };
 use bevy_time::{Fixed, Time};
 use bevy_transform::components::Transform;
-use rapier3d::math::{Pose, Vector};
-use rapier3d::prelude::{
-    ActiveEvents, ColliderBuilder, Group, InteractionGroups, InteractionTestMode,
-    LockedAxes as RapierLocks, RigidBodyActivation, RigidBodyBuilder, RigidBodyType,
+use rapier3d::{
+    math::{Pose, Vector},
+    prelude::{
+        ActiveEvents, ColliderBuilder, Group, InteractionGroups, InteractionTestMode,
+        LockedAxes as RapierLocks, RigidBodyActivation, RigidBodyBuilder, RigidBodyType,
+    },
 };
 use runtime_assets::pack::PhysicsV1;
+use runtime_consts::physics::{MAX_ANGULAR_SPEED, MAX_LINEAR_SPEED};
 use tracing::{debug, warn};
 
-use crate::PhysicsSettings;
-use runtime_consts::physics::{MAX_ANGULAR_SPEED, MAX_LINEAR_SPEED};
-
-use crate::components::{
-    BodyKind, LockedAxes, PhysicsBody, PhysicsCollider, PhysicsExternalForce,
-    PhysicsExternalImpulse, PhysicsVelocity,
+use crate::{
+    components::{
+        BodyKind, LockedAxes, PhysicsBody, PhysicsCollider, PhysicsExternalForce,
+        PhysicsExternalImpulse, PhysicsVelocity,
+    },
+    contacts::{spawn_order, Collector, RemovedCollider},
+    guard::{pose_problem, remove_from_physics, RemovalReason},
+    world::{user_data, BodyEntry, PhysicsWorld, TickPose},
+    PhysicsSettings,
 };
-use crate::contacts::{Collector, RemovedCollider, spawn_order};
-use crate::guard::{RemovalReason, pose_problem, remove_from_physics};
-use crate::world::{BodyEntry, PhysicsWorld, TickPose, user_data};
 
 const fn body_type(kind: BodyKind) -> RigidBodyType {
     match kind {

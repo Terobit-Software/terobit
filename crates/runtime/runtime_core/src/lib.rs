@@ -102,36 +102,31 @@ mod plugin_tests {
         let mut app = App::new();
         app.add_plugins(RuntimeCorePlugins);
 
-        assert!(
-            app.world()
-                .get_resource::<runtime_run_flags::RuntimeFlags>()
-                .is_some()
-        );
-        assert!(
-            app.world()
-                .get_resource::<runtime_assets::RuntimePackConfig>()
-                .is_some()
-        );
-        assert!(
-            app.world()
-                .get_resource::<runtime_physics::PhysicsSettings>()
-                .is_some()
-        );
-        assert!(
-            app.world()
-                .get_resource::<runtime_physics::PhysicsWorld>()
-                .is_some()
-        );
+        assert!(app
+            .world()
+            .get_resource::<runtime_run_flags::RuntimeFlags>()
+            .is_some());
+        assert!(app
+            .world()
+            .get_resource::<runtime_assets::RuntimePackConfig>()
+            .is_some());
+        assert!(app
+            .world()
+            .get_resource::<runtime_physics::PhysicsSettings>()
+            .is_some());
+        assert!(app
+            .world()
+            .get_resource::<runtime_physics::PhysicsWorld>()
+            .is_some());
     }
 
     #[test]
     fn the_client_can_turn_on_interpolation() {
         let mut app = App::new();
         app.add_plugins(RuntimeCorePlugins.set(PhysicsPlugin { interpolate: true }));
-        assert!(
-            app.world()
-                .get_resource::<runtime_physics::PhysicsWorld>()
-                .is_some()
-        );
+        assert!(app
+            .world()
+            .get_resource::<runtime_physics::PhysicsWorld>()
+            .is_some());
     }
 }

@@ -1,7 +1,7 @@
+use std::{fmt, str::FromStr};
+
 use runtime_consts::pack::SELF_NAMESPACE;
-use snafu::{OptionExt, Snafu, ensure};
-use std::fmt;
-use std::str::FromStr;
+use snafu::{ensure, OptionExt, Snafu};
 
 /// an asset or module handle, `namespace:id`. always valid, since the only ways
 /// to make one check it against the rule in the conventions doc

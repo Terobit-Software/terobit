@@ -1,9 +1,9 @@
 use terobit_v1_abi::{
-    commands::{DESPAWN, INSERT, Opcode, REMOVE, SPAWN},
+    commands::{Opcode, DESPAWN, INSERT, REMOVE, SPAWN},
     handles::Handle,
 };
 
-use crate::ecs::{Command, components::ComponentId};
+use crate::ecs::{components::ComponentId, Command};
 
 /// Spawns a new entity.
 pub struct Spawn {

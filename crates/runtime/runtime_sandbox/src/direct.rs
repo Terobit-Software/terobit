@@ -22,21 +22,21 @@ use bevy::{
         world::{EntityRef, World},
     },
 };
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{
     ecs::direct::{
-        ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_BAD_LENGTH,
+        QueryTerm, ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_BAD_LENGTH,
         DIRECT_BAD_TERM, DIRECT_CONFLICTING_ACCESS, DIRECT_DUPLICATE_COMPONENT,
         DIRECT_NOT_IN_QUERY, DIRECT_NOT_WRITABLE, DIRECT_OUT_OF_BOUNDS, DIRECT_RANGE_TOO_LARGE,
         DIRECT_ROW_GONE, DIRECT_ROW_OUT_OF_RANGE, DIRECT_STALE_VIEW, DIRECT_TOO_MANY_QUERIES,
         DIRECT_UNAVAILABLE, DIRECT_UNKNOWN_COMPONENT, DIRECT_UNKNOWN_QUERY, MAX_MODULE_QUERIES,
-        MAX_QUERY_TERMS, MAX_RANGE_ROWS, QUERY_TERM_LEN, QueryTerm,
+        MAX_QUERY_TERMS, MAX_RANGE_ROWS, QUERY_TERM_LEN,
     },
     handles::Handle,
 };
 
 use crate::{
-    commands::util::decode_components::{ComponentKind, DecodeComponentsError, decode_component},
+    commands::util::decode_components::{decode_component, ComponentKind, DecodeComponentsError},
     handles::{HandleTable, SlotState},
     owned::{ModuleId, ModuleOwned},
 };
@@ -46,7 +46,9 @@ use crate::{
 pub enum DirectError {
     /// guest range `ptr`+`len` is out of guest memory bounds (`memory_len`
     /// bytes)
-    #[snafu(display("guest range {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"))]
+    #[snafu(display(
+        "guest range {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"
+    ))]
     OutOfBounds {
         /// the guest pointer involved
         ptr: u32,

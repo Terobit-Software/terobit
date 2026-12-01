@@ -1,7 +1,12 @@
-use bevy::asset::io::{AssetReader, AssetReaderError, PathStream, Reader, VecReader};
-use bevy::tasks::futures_lite::stream;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use bevy::{
+    asset::io::{AssetReader, AssetReaderError, PathStream, Reader, VecReader},
+    tasks::futures_lite::stream,
+};
 
 use crate::registry::{PackFileError, PackRegistry};
 
@@ -46,7 +51,9 @@ impl AssetReader for PackAssetReader {
         reason = "bevy's AssetReader trait is async"
     )]
     async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
-        Err::<VecReader, _>(AssetReaderError::NotFound(path.into())) // no .meta files in packs
+        Err::<VecReader, _>(AssetReaderError::NotFound(path.into())) // no .meta
+                                                                     // files in
+                                                                     // packs
     }
 
     #[allow(
@@ -86,8 +93,9 @@ impl AssetReader for PackAssetReader {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use bevy::tasks::block_on;
+
+    use super::*;
 
     fn not_found<T>(result: &Result<T, AssetReaderError>) -> bool {
         matches!(result, Err(AssetReaderError::NotFound(_)))
@@ -111,8 +119,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_path_that_isnt_utf8_is_not_found() {
-        use std::ffi::OsStr;
-        use std::os::unix::ffi::OsStrExt;
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
         let reader = PackAssetReader(PackRegistry::default());
         let path = Path::new(OsStr::from_bytes(b"meshes/\xff\xfe.obj"));
         assert!(not_found(&block_on(reader.read(path))));

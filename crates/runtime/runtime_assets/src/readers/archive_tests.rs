@@ -8,26 +8,31 @@
 )]
 #![allow(clippy::type_complexity, reason = "one-off tables of test cases")]
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
-use ed25519_dalek::SigningKey;
-use runtime_consts::integrity::CHUNK;
-use runtime_consts::pack::{
-    CHUNK_CACHE_BYTES, DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN,
-    MAX_SIGNATURE_LEN, MIN_CHUNK_SIZE, TOC_LEN,
+use ed25519_dalek::{Signer as _, SigningKey};
+use runtime_consts::{
+    integrity::{CHUNK, ROOT_PUBLIC_KEYS},
+    pack::{
+        CHUNK_CACHE_BYTES, DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN,
+        MAX_SIGNATURE_LEN, MIN_CHUNK_SIZE, TOC_LEN,
+    },
 };
 
 use super::*;
-use crate::RevokedKeys;
-use crate::pack::insecure_dev_root::{DEV_ROOT_PUBLIC_KEY, DEV_ROOT_SEED};
-use crate::pack::writers::{PackSigner, PackWriter, certify};
-use crate::pack::{
-    AssetEntry, Certificate, ChunkEntry, FileEntry, FileLocation, IndexRef, Purpose, TbManifest,
-    TbSignature, key_id, pack_digest,
+use crate::{
+    pack::{
+        insecure_dev_root::{DEV_ROOT_PUBLIC_KEY, DEV_ROOT_SEED},
+        key_id, pack_digest,
+        writers::{certify, PackSigner, PackWriter},
+        AssetEntry, Certificate, ChunkEntry, FileEntry, FileLocation, IndexRef, Purpose,
+        TbManifest, TbSignature,
+    },
+    RevokedKeys,
 };
-use ed25519_dalek::Signer as _;
-use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -265,18 +270,14 @@ fn rich_pack_covers_every_file_shape() {
     let index = archive.index();
     let manifest = archive.manifest();
 
-    assert!(
-        index
-            .chunks
-            .iter()
-            .any(|c| c.compression == Compression::None)
-    );
-    assert!(
-        index
-            .chunks
-            .iter()
-            .any(|c| c.compression == Compression::Zstd)
-    );
+    assert!(index
+        .chunks
+        .iter()
+        .any(|c| c.compression == Compression::None));
+    assert!(index
+        .chunks
+        .iter()
+        .any(|c| c.compression == Compression::Zstd));
     assert!(manifest.files.iter().any(|f| f.size == 0), "no empty file");
     assert!(
         manifest
@@ -298,13 +299,11 @@ fn basic1_has_a_file_larger_than_the_default_chunk() {
     let bytes = build(&basic1(), Target::Client, DEFAULT_CHUNK_SIZE, false);
     let opened = open(&bytes);
     let archive = opened.result.as_ref().unwrap();
-    assert!(
-        archive
-            .manifest()
-            .files
-            .iter()
-            .any(|f| f.size > u64::from(DEFAULT_CHUNK_SIZE))
-    );
+    assert!(archive
+        .manifest()
+        .files
+        .iter()
+        .any(|f| f.size > u64::from(DEFAULT_CHUNK_SIZE)));
 }
 
 #[test]
@@ -2395,8 +2394,9 @@ fn a_manifest_without_physics_packs_the_defaults() {
 
 #[test]
 fn out_of_range_physics_in_a_pack_is_refused() {
-    use crate::pack::{PhysicsSettingsError as E, PhysicsV1};
     use runtime_consts::physics::{MAX_GRAVITY, MAX_TICK_RATE, MIN_TICK_RATE};
+
+    use crate::pack::{PhysicsSettingsError as E, PhysicsV1};
     for (physics, is_expected) in [
         (
             PhysicsV1 {
@@ -2474,8 +2474,9 @@ fn out_of_range_physics_in_a_pack_is_refused() {
 
 #[test]
 fn physics_at_the_bounds_in_a_pack_opens() {
-    use crate::pack::PhysicsV1;
     use runtime_consts::physics::{MAX_GRAVITY, MAX_TICK_RATE, MIN_TICK_RATE};
+
+    use crate::pack::PhysicsV1;
     for physics in [
         PhysicsV1 {
             tick_rate: MIN_TICK_RATE,

@@ -19,7 +19,7 @@ use runtime_physics::{
     ColliderShape, CollisionGroups, OverlapRequest, PhysicsWorld, QueryBudget, QueryFilterSpec,
     QueryHit as PhysicsHit, QueryRequestError, QueryShape, RayRequest, ShapeCastRequest,
 };
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{
     ecs::{
         components::collider::{
@@ -27,15 +27,15 @@ use terobit_v1_abi::{
             COLLIDER_SHAPE_SPHERE,
         },
         physics::{
-            HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_BAD_REQUEST, QUERY_BUFFER_TOO_SMALL,
-            QUERY_FLAG_ALL, QUERY_FLAG_EXCLUDE, QUERY_FLAG_HOLLOW, QUERY_FLAG_SENSORS,
-            QUERY_HIT_LEN, QUERY_LIMIT_REACHED, QUERY_OUT_OF_BOUNDS, QUERY_REQUEST_LEN,
-            QUERY_UNAVAILABLE, QueryHit, QueryRequest,
+            QueryHit, QueryRequest, HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_BAD_REQUEST,
+            QUERY_BUFFER_TOO_SMALL, QUERY_FLAG_ALL, QUERY_FLAG_EXCLUDE, QUERY_FLAG_HOLLOW,
+            QUERY_FLAG_SENSORS, QUERY_HIT_LEN, QUERY_LIMIT_REACHED, QUERY_OUT_OF_BOUNDS,
+            QUERY_REQUEST_LEN, QUERY_UNAVAILABLE,
         },
     },
     handles::{
-        HANDLE_BAD_LENGTH, HANDLE_NOT_FOREIGN, HANDLE_OUT_OF_BOUNDS, HANDLE_STALE,
-        HANDLE_UNAVAILABLE, HANDLE_UNKNOWN_COMPONENT, Handle, NULL_HANDLE,
+        Handle, HANDLE_BAD_LENGTH, HANDLE_NOT_FOREIGN, HANDLE_OUT_OF_BOUNDS, HANDLE_STALE,
+        HANDLE_UNAVAILABLE, HANDLE_UNKNOWN_COMPONENT, NULL_HANDLE,
     },
 };
 
@@ -76,7 +76,9 @@ impl QueryKind {
 pub enum QueryError {
     /// guest range `ptr`+`len` is out of guest memory bounds (`memory_len`
     /// bytes)
-    #[snafu(display("guest range {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"))]
+    #[snafu(display(
+        "guest range {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"
+    ))]
     OutOfBounds {
         /// the guest pointer involved
         ptr: u32,
@@ -136,7 +138,9 @@ pub enum QueryError {
 
     /// the module already made `MAX_PHYSICS_QUERIES_PER_STAGE` queries this
     /// stage
-    #[snafu(display("the module already made {MAX_PHYSICS_QUERIES_PER_STAGE} queries this stage"))]
+    #[snafu(display(
+        "the module already made {MAX_PHYSICS_QUERIES_PER_STAGE} queries this stage"
+    ))]
     LimitReached,
 
     /// the module's queries this stage reached more than
@@ -461,7 +465,9 @@ pub fn handle_for(
 pub enum HandleCallError {
     /// guest range `ptr`+`len` is out of guest memory bounds (`memory_len`
     /// bytes)
-    #[snafu(display("guest range {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"))]
+    #[snafu(display(
+        "guest range {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"
+    ))]
     HandleOutOfBounds {
         /// the guest pointer involved
         ptr: u32,

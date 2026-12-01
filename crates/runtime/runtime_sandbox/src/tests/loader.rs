@@ -4,14 +4,14 @@
 //! between a module and the host
 #![allow(clippy::similar_names, reason = "paired fixtures")]
 
-use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::{
+    fmt::Write as _,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
-use bevy::app::App;
-use bevy::time::Time;
-use runtime_assets::pack::Target;
-use runtime_assets::{LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
+use bevy::{app::App, time::Time};
+use runtime_assets::{pack::Target, LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
 use runtime_consts::sandbox::{MAIN_WASM_BUDGET, WASM_CYCLE_BUDGET, WASM_MEMORY_LIMIT};
 
 use crate::{RuntimeSandboxPlugin, RuntimeSandboxResource};

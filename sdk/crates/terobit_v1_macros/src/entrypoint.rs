@@ -2,7 +2,7 @@
 
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
-use syn::{ItemFn, parse::Nothing, parse_macro_input};
+use syn::{parse::Nothing, parse_macro_input, ItemFn};
 
 pub fn expand(export_name: &str, args: TokenStream, item: TokenStream) -> TokenStream {
     parse_macro_input!(args as Nothing);

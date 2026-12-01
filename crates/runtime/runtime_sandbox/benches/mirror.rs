@@ -37,14 +37,15 @@ use bevy::{
     ecs::{entity::Entity, world::World},
     transform::components::Transform,
 };
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use runtime_sandbox::{
-    HostState, bench_support, direct,
-    mirror::{ModuleView, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
+    bench_support, direct,
+    mirror::{sync_mirrors, vec_guest::VecGuest, writeback_mirrors, ModuleView},
+    HostState,
 };
 use terobit_v1_abi::ecs::{
     components::transform::{self, TRANSFORM_COMPONENT_ID},
-    direct::{ACCESS_WRITE, QueryTerm},
+    direct::{QueryTerm, ACCESS_WRITE},
     mirror::dirty_words,
 };
 

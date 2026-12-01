@@ -253,8 +253,9 @@ fn errors_name_the_field_and_the_range() {
 
 #[test]
 fn motion_components_take_vectors_up_to_their_limits() {
-    use crate::{PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity};
     use runtime_consts::physics::{MAX_ANGULAR_SPEED, MAX_FORCE, MAX_IMPULSE, MAX_LINEAR_SPEED};
+
+    use crate::{PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity};
 
     let v =
         PhysicsVelocity::new([MAX_LINEAR_SPEED, 0.0, 0.0], [0.0, 0.0, -MAX_ANGULAR_SPEED]).unwrap();
@@ -272,8 +273,9 @@ fn motion_components_take_vectors_up_to_their_limits() {
 
 #[test]
 fn motion_components_refuse_bad_vectors() {
-    use crate::{PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity};
     use runtime_consts::physics::{MAX_ANGULAR_SPEED, MAX_FORCE, MAX_IMPULSE, MAX_LINEAR_SPEED};
+
+    use crate::{PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity};
 
     fn is_too_long(result: Result<impl std::fmt::Debug, PhysicsValueError>, field: &str) {
         match result {

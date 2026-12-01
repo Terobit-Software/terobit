@@ -30,10 +30,10 @@ use terobit_v1_abi::{
         },
         direct::{ACCESS_READ, ACCESS_WITH},
         physics::{
-            HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_BAD_REQUEST, QUERY_BUFFER_TOO_SMALL,
-            QUERY_FLAG_ALL, QUERY_FLAG_EXCLUDE, QUERY_FLAG_HOLLOW, QUERY_FLAG_SENSORS,
-            QUERY_HIT_LEN, QUERY_LIMIT_REACHED, QUERY_OUT_OF_BOUNDS, QUERY_REQUEST_LEN,
-            QUERY_UNAVAILABLE, QueryHit, QueryRequest,
+            QueryHit, QueryRequest, HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_BAD_REQUEST,
+            QUERY_BUFFER_TOO_SMALL, QUERY_FLAG_ALL, QUERY_FLAG_EXCLUDE, QUERY_FLAG_HOLLOW,
+            QUERY_FLAG_SENSORS, QUERY_HIT_LEN, QUERY_LIMIT_REACHED, QUERY_OUT_OF_BOUNDS,
+            QUERY_REQUEST_LEN, QUERY_UNAVAILABLE,
         },
     },
     handles::{
@@ -49,7 +49,7 @@ use super::{
 use crate::{
     bench_support::spawn_owned,
     handles::HandleTable,
-    owned::{ForeignHeld, ModuleOwned, drain_despawns},
+    owned::{drain_despawns, ForeignHeld, ModuleOwned},
     physics_query::{self, Caller, QueryKind},
 };
 

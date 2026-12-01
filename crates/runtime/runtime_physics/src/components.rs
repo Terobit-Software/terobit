@@ -12,7 +12,7 @@ use runtime_consts::physics::{
     MAX_FRICTION, MAX_GRAVITY_SCALE, MAX_IMPULSE, MAX_LINEAR_SPEED, MAX_RESTITUTION,
     MAX_SHAPE_SIZE, MIN_DENSITY, MIN_SHAPE_SIZE,
 };
-use snafu::{Snafu, ensure};
+use snafu::{ensure, Snafu};
 
 /// a physics component value that isn't allowed
 #[derive(Debug, Snafu, PartialEq)]

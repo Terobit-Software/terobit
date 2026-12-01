@@ -4,3 +4,25 @@ comment_width = 80 # wrap comments at 80 chars
 
 # TO RUN:
 # cargo +nightly fmt
+
+imports_granularity = "Crate"
+group_imports = "StdExternalCrate"
+
+format_code_in_doc_comments = true
+format_macro_bodies = true
+edition = "2021"
+style_edition = "2021"
+
+# Line width & indentation
+max_width = 100
+tab_spaces = 4
+hard_tabs = false
+
+# Imports & modules
+reorder_imports = true
+reorder_modules = true
+
+# Formatting preferences
+use_field_init_shorthand = true
+use_try_shorthand = true
+newline_style = "Auto"

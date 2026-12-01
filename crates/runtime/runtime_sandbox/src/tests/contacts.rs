@@ -20,21 +20,21 @@ use terobit_v1_abi::{
             force::{self, EXTERNAL_IMPULSE_COMPONENT_ID},
             velocity::{self, VELOCITY_COMPONENT_ID},
         },
-        physics::{HIT_FOREIGN, QUERY_HIT_LEN, QUERY_REQUEST_LEN, QueryHit, QueryRequest},
+        physics::{QueryHit, QueryRequest, HIT_FOREIGN, QUERY_HIT_LEN, QUERY_REQUEST_LEN},
     },
     handles::NULL_HANDLE,
     notices::{
-        CONTACT_HAS_POINT, CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN, CONTACT_OTHER_REFUSED,
-        CONTACT_REMOVED, CONTACT_SENSOR, CONTACT_STARTED, CONTACT_STOPPED, ContactEvent,
-        ContactNotices,
+        ContactEvent, ContactNotices, CONTACT_HAS_POINT, CONTACT_NOTICE_CAPACITY,
+        CONTACT_OTHER_FOREIGN, CONTACT_OTHER_REFUSED, CONTACT_REMOVED, CONTACT_SENSOR,
+        CONTACT_STARTED, CONTACT_STOPPED,
     },
 };
 
 use super::*;
 use crate::{
     bench_support::spawn_owned,
-    contacts::{ContactQueue, route_tick},
-    owned::{ModuleOwned, drain_despawns},
+    contacts::{route_tick, ContactQueue},
+    owned::{drain_despawns, ModuleOwned},
     physics_query::{self, Caller, QueryKind},
 };
 

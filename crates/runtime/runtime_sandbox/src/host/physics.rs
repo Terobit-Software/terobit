@@ -6,11 +6,11 @@
 //! exported `memory`.
 
 use terobit_v1_abi::{crosspoints::HOST_MODULE, handles::Handle};
-use wasmtime::{Caller, Linker, Memory, Result, bail};
+use wasmtime::{bail, Caller, Linker, Memory, Result};
 
 use crate::{
+    physics_query::{self, handle_code, query_code, HandleCallError, QueryError, QueryKind},
     HostState,
-    physics_query::{self, HandleCallError, QueryError, QueryKind, handle_code, query_code},
 };
 
 pub fn link(linker: &mut Linker<HostState>) -> Result<()> {

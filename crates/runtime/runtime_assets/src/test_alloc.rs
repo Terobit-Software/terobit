@@ -3,8 +3,10 @@
 //! the reader ask for more memory than the bytes it verified justify. counts
 //! requests, including ones `try_reserve` would refuse
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
 
 struct Tracking;
 

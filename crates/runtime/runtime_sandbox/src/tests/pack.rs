@@ -4,11 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use bevy::app::App;
-use bevy::time::Time;
-use runtime_assets::pack::Target;
-use runtime_assets::pack::writers::PackWriter;
-use runtime_assets::{LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
+use bevy::{app::App, time::Time};
+use runtime_assets::{
+    pack::{writers::PackWriter, Target},
+    LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin,
+};
 
 use crate::{RuntimeSandboxPlugin, RuntimeSandboxResource};
 
@@ -120,10 +120,9 @@ fn nothing_loads_from_an_archive_the_config_refuses() {
         .set_allow_unsigned(false);
     load_pack(&mut app, &pack.0);
 
-    assert!(
-        app.world()
-            .resource::<RuntimeSandboxResource>()
-            .instances
-            .is_empty()
-    );
+    assert!(app
+        .world()
+        .resource::<RuntimeSandboxResource>()
+        .instances
+        .is_empty());
 }
