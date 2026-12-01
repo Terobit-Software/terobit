@@ -64,7 +64,7 @@ fn chunk_sizes_are_ordered_powers_of_two() {
         assert!(size.is_power_of_two(), "{size}");
         assert!(is_valid_chunk_size(size), "{size}");
     }
-    assert!(MIN_CHUNK_SIZE <= DEFAULT_CHUNK_SIZE && DEFAULT_CHUNK_SIZE <= MAX_CHUNK_SIZE);
+    const { assert!(MIN_CHUNK_SIZE <= DEFAULT_CHUNK_SIZE && DEFAULT_CHUNK_SIZE <= MAX_CHUNK_SIZE) };
     // a large file is never smaller than a chunk can hold
     assert!(LARGE_FILE_THRESHOLD >= u64::from(MIN_CHUNK_SIZE));
     // the cache holds at least a few of the largest chunks
@@ -97,19 +97,19 @@ fn chunk_size_rule_checked_for_every_power_of_two_and_neighbours() {
 #[test]
 fn section_limits_fit_their_contents() {
     // a signature section: header plus a certificate and signature, far under
-    assert!(MAX_SIGNATURE_LEN >= 24 + 200);
-    assert!(MAX_SIGNATURE_LEN <= 64 * KIB);
-    assert!(MAX_MANIFEST_LEN <= 256 * MIB);
-    assert!(MIN_COMPRESSION_SAVINGS_PERCENT < 100);
+    const { assert!(MAX_SIGNATURE_LEN >= 24 + 200) };
+    const { assert!(MAX_SIGNATURE_LEN <= 64 * KIB) };
+    const { assert!(MAX_MANIFEST_LEN <= 256 * MIB) };
+    const { assert!(MIN_COMPRESSION_SAVINGS_PERCENT < 100) };
 }
 
 #[test]
 fn path_limits_are_consistent() {
-    assert!(MAX_SEGMENT_LEN <= MAX_PATH_LEN);
-    assert!(MAX_PATH_SEGMENTS >= 1);
+    const { assert!(MAX_SEGMENT_LEN <= MAX_PATH_LEN) };
+    const { assert!(MAX_PATH_SEGMENTS >= 1) };
     // a path of all-maximum segments is longer than the path limit, so the
     // path limit is the one that bites
-    assert!(MAX_PATH_SEGMENTS * (MAX_SEGMENT_LEN + 1) > MAX_PATH_LEN);
+    const { assert!(MAX_PATH_SEGMENTS * (MAX_SEGMENT_LEN + 1) > MAX_PATH_LEN) };
     assert_eq!(MAX_PATH_LEN, 255);
 }
 
@@ -163,10 +163,10 @@ fn budget_ticks_round_up_and_never_reach_zero() {
 fn sandbox_limits_fit_inside_each_other() {
     assert!(MAX_MODULE_MIRROR_BYTES < WASM_MEMORY_LIMIT as u64);
     assert_eq!(MAX_MIRROR_ROWS, MAX_MODULE_HANDLES);
-    assert!(MAX_MIRROR_JOURNAL >= 1);
-    assert!(MAX_CACHED_MODULE_RENDER_ASSETS >= 1);
+    const { assert!(MAX_MIRROR_JOURNAL >= 1) };
+    const { assert!(MAX_CACHED_MODULE_RENDER_ASSETS >= 1) };
     assert!(
-        WASM_MEMORY_LIMIT % 65_536 == 0,
+        WASM_MEMORY_LIMIT.is_multiple_of(65_536),
         "the limit should be whole wasm pages"
     );
 }
@@ -179,9 +179,9 @@ fn units_are_binary() {
 
 #[test]
 fn tick_rates_are_ordered_and_the_default_is_allowed() {
-    assert!(MIN_TICK_RATE > 0);
-    assert!(MIN_TICK_RATE <= DEFAULT_TICK_RATE);
-    assert!(DEFAULT_TICK_RATE <= MAX_TICK_RATE);
+    const { assert!(MIN_TICK_RATE > 0) };
+    const { assert!(MIN_TICK_RATE <= DEFAULT_TICK_RATE) };
+    const { assert!(DEFAULT_TICK_RATE <= MAX_TICK_RATE) };
     assert_eq!(DEFAULT_TICK_RATE, 60);
 }
 
@@ -204,21 +204,21 @@ fn default_gravity_is_earth_down_and_allowed() {
 
 #[test]
 fn shape_sizes_are_ordered_and_finite() {
-    assert!(MIN_SHAPE_SIZE > 0.0);
-    assert!(MIN_SHAPE_SIZE < MAX_SHAPE_SIZE);
+    const { assert!(MIN_SHAPE_SIZE > 0.0) };
+    const { assert!(MIN_SHAPE_SIZE < MAX_SHAPE_SIZE) };
     assert!(MAX_SHAPE_SIZE.is_finite());
     // a ray can always cross the largest shape
-    assert!(MAX_RAY_LENGTH >= 2.0 * MAX_SHAPE_SIZE);
+    const { assert!(MAX_RAY_LENGTH >= 2.0 * MAX_SHAPE_SIZE) };
     assert!(MAX_RAY_LENGTH.is_finite());
 }
 
 #[test]
 fn physics_caps_fit_the_module_limits() {
-    assert!(MAX_MODULE_BODIES > 0);
-    assert!(MAX_MODULE_BODIES <= MAX_MODULE_COLLIDERS);
-    assert!(MAX_MODULE_COLLIDERS <= MAX_MODULE_HANDLES);
-    assert!(MAX_QUERY_HITS > 0 && MAX_QUERY_HITS <= MAX_MODULE_COLLIDERS);
-    assert!(MAX_CONTACT_EVENTS_PER_TICK > 0);
+    const { assert!(MAX_MODULE_BODIES > 0) };
+    const { assert!(MAX_MODULE_BODIES <= MAX_MODULE_COLLIDERS) };
+    const { assert!(MAX_MODULE_COLLIDERS <= MAX_MODULE_HANDLES) };
+    const { assert!(MAX_QUERY_HITS > 0 && MAX_QUERY_HITS <= MAX_MODULE_COLLIDERS) };
+    const { assert!(MAX_CONTACT_EVENTS_PER_TICK > 0) };
 }
 
 #[test]

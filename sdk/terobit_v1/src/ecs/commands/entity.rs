@@ -14,7 +14,7 @@ pub struct Spawn {
 
 impl Spawn {
     /// A spawn bound to `handle`, which must come from the handle pool.
-    pub(crate) fn new(handle: Handle, components: Vec<(ComponentId, Vec<u8>)>) -> Self {
+    pub(crate) const fn new(handle: Handle, components: Vec<(ComponentId, Vec<u8>)>) -> Self {
         Self { handle, components }
     }
 }
@@ -34,7 +34,7 @@ impl Command for Spawn {
 fn encode_components(components: &[(ComponentId, Vec<u8>)], payload: &mut Vec<u8>) {
     for (id, bytes) in components {
         payload.extend_from_slice(&id.to_le_bytes()); // the component id
-        payload.extend_from_slice(&(bytes.len() as u32).to_le_bytes()); // the payload length
+        payload.extend_from_slice(&crate::abi::u32_of(bytes.len()).to_le_bytes()); // the payload length
         payload.extend_from_slice(bytes); // the payload
     }
 }
@@ -46,7 +46,7 @@ pub struct Despawn {
 
 impl Despawn {
     /// A despawn of the entity bound to `handle`.
-    pub(crate) fn new(handle: Handle) -> Self {
+    pub(crate) const fn new(handle: Handle) -> Self {
         Self { handle }
     }
 }
@@ -71,7 +71,7 @@ pub struct Insert {
 
 impl Insert {
     /// An insert onto the entity bound to `handle`.
-    pub(crate) fn new(handle: Handle, components: Vec<(ComponentId, Vec<u8>)>) -> Self {
+    pub(crate) const fn new(handle: Handle, components: Vec<(ComponentId, Vec<u8>)>) -> Self {
         Self { handle, components }
     }
 }
@@ -95,7 +95,7 @@ pub struct Remove {
 
 impl Remove {
     /// A remove of `ids` from the entity bound to `handle`.
-    pub(crate) fn new(handle: Handle, ids: &'static [ComponentId]) -> Self {
+    pub(crate) const fn new(handle: Handle, ids: &'static [ComponentId]) -> Self {
         Self { handle, ids }
     }
 }

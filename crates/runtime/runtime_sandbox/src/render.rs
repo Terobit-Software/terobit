@@ -31,28 +31,37 @@ use runtime_consts::sandbox::MAX_CACHED_MODULE_RENDER_ASSETS;
 /// A validated primitive shape from a module's mesh component.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MeshShape {
+    /// a box with these half extents
     Cuboid(Vec3),
-    Sphere { radius: f32 },
-    Plane { width: f32, depth: f32 },
+    /// a ball
+    Sphere {
+        /// the ball's radius
+        radius: f32,
+    },
+    /// a flat rectangle facing up
+    Plane {
+        /// size along x
+        width: f32,
+        /// size along z
+        depth: f32,
+    },
 }
 
 impl MeshShape {
     fn build(self) -> Mesh {
         match self {
-            MeshShape::Cuboid(size) => Cuboid::from_size(size).into(),
-            MeshShape::Sphere { radius } => Sphere::new(radius).into(),
-            MeshShape::Plane { width, depth } => {
-                Plane3d::default().mesh().size(width, depth).build()
-            }
+            Self::Cuboid(size) => Cuboid::from_size(size).into(),
+            Self::Sphere { radius } => Sphere::new(radius).into(),
+            Self::Plane { width, depth } => Plane3d::default().mesh().size(width, depth).build(),
         }
     }
 
     // bit patterns so equal shapes share one asset
     fn key(self) -> (u8, [u32; 3]) {
         match self {
-            MeshShape::Cuboid(size) => (0, size.to_array().map(f32::to_bits)),
-            MeshShape::Sphere { radius } => (1, [radius.to_bits(), 0, 0]),
-            MeshShape::Plane { width, depth } => (2, [width.to_bits(), 0, depth.to_bits()]),
+            Self::Cuboid(size) => (0, size.to_array().map(f32::to_bits)),
+            Self::Sphere { radius } => (1, [radius.to_bits(), 0, 0]),
+            Self::Plane { width, depth } => (2, [width.to_bits(), 0, depth.to_bits()]),
         }
     }
 }

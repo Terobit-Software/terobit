@@ -13,7 +13,7 @@ use crate::{
     physics_query::{self, HandleCallError, QueryError, QueryKind, handle_code, query_code},
 };
 
-pub(crate) fn link(linker: &mut Linker<HostState>) -> Result<()> {
+pub fn link(linker: &mut Linker<HostState>) -> Result<()> {
     linker.func_wrap(HOST_MODULE, "raycast", raycast)?;
     linker.func_wrap(HOST_MODULE, "raycast_all", raycast_all)?;
     linker.func_wrap(HOST_MODULE, "shapecast", shapecast)?;
@@ -24,16 +24,19 @@ pub(crate) fn link(linker: &mut Linker<HostState>) -> Result<()> {
 }
 
 fn memory(caller: &mut Caller<'_, HostState>) -> Result<Memory> {
-    match caller.get_export("memory").and_then(|e| e.into_memory()) {
+    match caller
+        .get_export("memory")
+        .and_then(wasmtime::Extern::into_memory)
+    {
         Some(memory) => Ok(memory),
         None => bail!("guest has no exported `memory`"),
     }
 }
 
-fn handle(slot: i32, generation: i32) -> Handle {
+const fn handle(slot: i32, generation: i32) -> Handle {
     Handle {
-        slot: slot as u32,
-        generation: generation as u32,
+        slot: slot.cast_unsigned(),
+        generation: generation.cast_unsigned(),
     }
 }
 
@@ -50,8 +53,9 @@ fn query(
         return Ok(query_code(kind, Err(QueryError::Unavailable)));
     }
     let (data, state) = memory.data_and_store_mut(&mut caller);
-    let result = match state.world {
-        Some(mut world) => {
+    let result = state
+        .world
+        .map_or(Err(QueryError::Unavailable), |mut world| {
             // SAFETY: set by `with_world` for the length of this guest call,
             // and nothing else touches the world while the guest runs
             let world = unsafe { world.as_mut() };
@@ -76,9 +80,7 @@ fn query(
                 hits_ptr,
                 hits_len,
             )
-        }
-        None => Err(QueryError::Unavailable),
-    };
+        });
     Ok(query_code(kind, result))
 }
 
@@ -133,22 +135,18 @@ fn handle_get(
     Ok(handle_code("handle_get", result))
 }
 
-fn handle_release(mut caller: Caller<'_, HostState>, slot: i32, generation: i32) -> Result<i32> {
+fn handle_release(mut caller: Caller<'_, HostState>, slot: i32, generation: i32) -> i32 {
     if caller.data().in_reserve {
-        return Ok(handle_code(
-            "handle_release",
-            Err(HandleCallError::HandleUnavailable),
-        ));
+        return handle_code("handle_release", Err(HandleCallError::HandleUnavailable));
     }
     let state = caller.data_mut();
-    let result = match state.world {
-        Some(mut world) => {
+    let result = state
+        .world
+        .map_or(Err(HandleCallError::HandleUnavailable), |mut world| {
             // SAFETY: as in `query`
             let world = unsafe { world.as_mut() };
             let HostState { id, handles, .. } = state;
             physics_query::release(world, *id, handles, handle(slot, generation))
-        }
-        None => Err(HandleCallError::HandleUnavailable),
-    };
-    Ok(handle_code("handle_release", result))
+        });
+    handle_code("handle_release", result)
 }

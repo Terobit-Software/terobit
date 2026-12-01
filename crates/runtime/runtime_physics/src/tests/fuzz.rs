@@ -2,6 +2,11 @@
 //! scene, random inputs as a smoke test, and every crash the fuzzer found,
 //! kept as a regression in `fuzz/regressions/physics_ops/`
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use crate::fuzz::{decode, encode, physics_cubes1, run, run_ops};
 
 fn regressions() -> std::path::PathBuf {

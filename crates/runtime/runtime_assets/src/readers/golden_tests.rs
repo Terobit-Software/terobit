@@ -14,6 +14,11 @@
 //! once v1 is released, never regenerate them: a failing golden test then
 //! means a decoder broke or a layout changed without a version bump
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -397,7 +402,7 @@ mod regenerate {
         let dir =
             std::env::temp_dir().join(format!("terobit_golden_{}_{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut state = 0x9e3779b97f4a7c15u64;
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
         let noise: Vec<u8> = (0..400)
             .map(|_| {
                 state ^= state << 13;
@@ -453,7 +458,7 @@ mod regenerate {
             let cert = certify(&root, Purpose::Pack, key.verifying_key().to_bytes());
             writer = writer.with_signer(PackSigner::new(key, cert).unwrap());
         }
-        writer.load_manifest(source.join("manifest.toml")).unwrap();
+        writer.load_manifest(&source.join("manifest.toml")).unwrap();
         writer.build_tbpk(target).unwrap();
         let out = source.join(format!("{target:?}.tbpk"));
         writer.write_tbpk_out(&out).unwrap();
@@ -505,7 +510,7 @@ mod regenerate {
                     value.to_toml()
                 )
                 .as_bytes(),
-            )
+            );
         };
 
         for (name, target, signed) in PACKS {

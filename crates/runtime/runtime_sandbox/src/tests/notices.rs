@@ -1,6 +1,11 @@
 //! Despawn notices: entities removed by anything but the module's own
 //! `DESPAWN`, and lazily cleaned up handles.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use bevy::ecs::hierarchy::ChildOf;
 use terobit_v1_abi::{
     commands::{CommandStatus, STATUS_ENTITY_GONE},
@@ -75,7 +80,10 @@ fn the_modules_own_despawn_produces_no_notice() {
     assert_eq!(h.apply(&[despawn_record(handle)]), CommandStatus::OK);
     drain(&mut h);
 
-    assert!(h.queued_notices().is_empty());
+    assert_eq!(
+        h.queued_notices(),
+        [] as [terobit_v1_abi::handles::Handle; 0]
+    );
 }
 
 #[test]
@@ -156,7 +164,10 @@ fn log_entries_for_other_modules_are_left_alone() {
     a.world.despawn(entity);
 
     drain(&mut a);
-    assert!(a.queued_notices().is_empty());
+    assert_eq!(
+        a.queued_notices(),
+        [] as [terobit_v1_abi::handles::Handle; 0]
+    );
     let left = a
         .world
         .resource_mut::<ModuleDespawnLog>()

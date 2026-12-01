@@ -96,7 +96,7 @@ fn pack(dir: &Path, target: Target, chunk_size: u32, signed: bool, out: &Temp) -
     if signed {
         writer = writer.with_signer(signer());
     }
-    writer.load_manifest(dir.join(DEV_MANIFEST_FILE)).unwrap();
+    writer.load_manifest(&dir.join(DEV_MANIFEST_FILE)).unwrap();
     if let Err(e) = writer.build_tbpk(target) {
         panic!(
             "{} {target:?}: {}",
@@ -251,7 +251,7 @@ fn example_meant_to_fail_is_rejected_for_its_bad_handle() {
     }
     let mut writer = PackWriter::new();
     assert!(matches!(
-        writer.load_manifest(path),
+        writer.load_manifest(&path),
         Err(PackWriterError::LoadManifest { .. })
     ));
 }
@@ -312,12 +312,13 @@ fn basic1_with_a_symlink(name: &str) -> (Temp, Temp) {
 fn writer_refuses_a_dev_directory_with_a_symlink() {
     let (dir, _secret) = basic1_with_a_symlink("symlink_writer");
     let mut writer = PackWriter::new();
-    writer.load_manifest(dir.0.join(DEV_MANIFEST_FILE)).unwrap();
+    writer
+        .load_manifest(&dir.0.join(DEV_MANIFEST_FILE))
+        .unwrap();
     let err = writer.build_tbpk(Target::Client).err();
     let report = err
         .as_ref()
-        .map(|e| snafu::Report::from_error(e).to_string())
-        .unwrap_or_default();
+        .map_or_default(|e| snafu::Report::from_error(e).to_string());
     assert!(report.contains("symlink"), "{report}");
     assert!(!report.contains("server private key"));
 }
@@ -329,10 +330,8 @@ fn dev_mode_refuses_to_serve_a_symlinked_file() {
     let manifest = ManifestSource::from_path(&dir.0.join(DEV_MANIFEST_FILE)).unwrap();
     let source = TbpkSource::dev(&manifest, Target::Client);
     match source.read("meshes/mesh.obj") {
-        Err(PackFileError::ReadDev {
-            source: DevFileError::Symlink { .. },
-            ..
-        }) => {}
+        Err(PackFileError::ReadDev { source, .. })
+            if matches!(*source, DevFileError::Symlink { .. }) => {}
         other => panic!("{other:?}"),
     }
     // the other files still read
@@ -353,13 +352,13 @@ fn writer_refuses_a_symlinked_module() {
     )
     .unwrap();
     let mut writer = PackWriter::new();
-    writer.load_manifest(dir.0.join(DEV_MANIFEST_FILE)).unwrap();
+    writer
+        .load_manifest(&dir.0.join(DEV_MANIFEST_FILE))
+        .unwrap();
     assert!(matches!(
         writer.build_tbpk(Target::Client),
-        Err(PackWriterError::ReadModule {
-            source: DevFileError::Symlink { .. },
-            ..
-        })
+        Err(PackWriterError::ReadModule { source, .. })
+            if matches!(*source, DevFileError::Symlink { .. })
     ));
 }
 
@@ -369,12 +368,13 @@ fn a_file_missing_from_the_dev_directory_fails_the_pack_clearly() {
     copy_dir(&examples_dir().join("basic1"), &dir.0);
     std::fs::remove_file(dir.0.join("meshes/mesh.mtl")).unwrap();
     let mut writer = PackWriter::new();
-    writer.load_manifest(dir.0.join(DEV_MANIFEST_FILE)).unwrap();
+    writer
+        .load_manifest(&dir.0.join(DEV_MANIFEST_FILE))
+        .unwrap();
     let report = writer
         .build_tbpk(Target::Client)
         .err()
-        .map(|e| snafu::Report::from_error(&e).to_string())
-        .unwrap_or_default();
+        .map_or_default(|e| snafu::Report::from_error(&e).to_string());
     assert!(report.contains("meshes/mesh.mtl"), "{report}");
 }
 
@@ -386,7 +386,9 @@ fn a_directory_where_a_file_should_be_fails_the_pack() {
     std::fs::remove_file(&mtl).unwrap();
     std::fs::create_dir(&mtl).unwrap();
     let mut writer = PackWriter::new();
-    writer.load_manifest(dir.0.join(DEV_MANIFEST_FILE)).unwrap();
+    writer
+        .load_manifest(&dir.0.join(DEV_MANIFEST_FILE))
+        .unwrap();
     assert!(writer.build_tbpk(Target::Client).is_err());
 }
 
@@ -398,7 +400,9 @@ fn a_file_that_changes_size_while_packing_is_caught_or_packed_whole() {
     let dir = Temp::new("grows");
     copy_dir(&examples_dir().join("basic1"), &dir.0);
     let mut writer = PackWriter::new();
-    writer.load_manifest(dir.0.join(DEV_MANIFEST_FILE)).unwrap();
+    writer
+        .load_manifest(&dir.0.join(DEV_MANIFEST_FILE))
+        .unwrap();
     std::fs::write(dir.0.join("meshes/mesh.mtl"), vec![b'x'; 10_000]).unwrap();
     if writer.build_tbpk(Target::Client).is_ok() {
         let out = Temp::new("grows.tbpk");

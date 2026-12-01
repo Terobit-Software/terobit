@@ -2,6 +2,12 @@
 //! `Time<Fixed>`, the render stages once per frame, and the frame info each
 //! call sees. no physics plugin: the sandbox runs on the fixed clock alone
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use std::time::Duration;
 
 use bevy::{
@@ -33,7 +39,7 @@ fn app(modules: usize) -> App {
         load_module(
             app.world_mut(),
             &format!("probe{i}"),
-            probe::wat(0).into_bytes(),
+            &probe::wat(0).into_bytes(),
         );
     }
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
@@ -260,7 +266,7 @@ fn without_a_fixed_clock_the_render_stages_still_run() {
     let mut app = App::new();
     app.add_plugins(RuntimeSandboxPlugin);
     app.insert_resource(Time::<()>::default());
-    load_module(app.world_mut(), "probe", probe::wat(0).into_bytes());
+    load_module(app.world_mut(), "probe", &probe::wat(0).into_bytes());
     app.update();
     app.update();
     let [pre, post, pre_render, _] = calls(&mut app, 0);

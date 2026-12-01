@@ -3,10 +3,10 @@ use runtime_consts::physics::{
 };
 use snafu::{Snafu, ensure};
 
-/// a realm's physics settings, from the `[physics]` table of
-/// `manifest.toml`. the same in both packs of a realm, and always present in
-/// a v1 manifest: a source manifest without the table, or without a field,
-/// gets the defaults
+/// a realm's physics settings, from the `[physics]` table of `manifest.toml`.
+///
+/// the same in both packs of a realm, and always present in a v1 manifest: a
+/// source manifest without the table, or without a field, gets the defaults
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct PhysicsV1 {
     /// physics ticks per second, from `MIN_TICK_RATE` to `MAX_TICK_RATE`
@@ -30,22 +30,42 @@ impl Default for PhysicsV1 {
 #[derive(Debug, Snafu, PartialEq)]
 #[snafu(visibility(pub(crate)))]
 pub enum PhysicsSettingsError {
+    /// `physics.tick_rate` is `tick_rate` Hz, but it must be from `MIN_TICK_RATE`
+    /// to `MAX_TICK_RATE` Hz
     #[snafu(display(
         "`physics.tick_rate` is {tick_rate} Hz, but it must be from {MIN_TICK_RATE} to {MAX_TICK_RATE} Hz"
     ))]
-    TickRateOutOfRange { tick_rate: u32 },
+    TickRateOutOfRange {
+        /// the tick rate given
+        tick_rate: u32,
+    },
 
+    /// `physics.gravity` is `gravity`, but every part must be a finite number
     #[snafu(display("`physics.gravity` is {gravity:?}, but every part must be a finite number"))]
-    GravityNotFinite { gravity: [f32; 3] },
+    GravityNotFinite {
+        /// the gravity given
+        gravity: [f32; 3],
+    },
 
+    /// `physics.gravity` is `gravity`, a magnitude of `magnitude` m/s², but the
+    /// most allowed is `MAX_GRAVITY` m/s²
     #[snafu(display(
         "`physics.gravity` is {gravity:?}, a magnitude of {magnitude} m/s², but the most allowed is {MAX_GRAVITY} m/s²"
     ))]
-    GravityTooStrong { gravity: [f32; 3], magnitude: f64 },
+    GravityTooStrong {
+        /// the gravity given
+        gravity: [f32; 3],
+        /// the magnitude given
+        magnitude: f64,
+    },
 }
 
 impl PhysicsV1 {
     /// the rules every manifest's physics settings must follow
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PhysicsSettingsError`] saying what failed.
     pub fn validate(&self) -> Result<(), PhysicsSettingsError> {
         ensure!(
             (MIN_TICK_RATE..=MAX_TICK_RATE).contains(&self.tick_rate),

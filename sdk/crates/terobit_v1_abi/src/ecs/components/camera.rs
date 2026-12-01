@@ -16,8 +16,12 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Camera {
+    /// vertical field of view, in radians
     pub fov_y: f32,
+    /// the near clipping plane, in meters
     pub near: f32,
+    /// the far clipping plane, in meters
     pub far: f32,
 }
+/// the component id of [`Camera`]
 pub const CAMERA_COMPONENT_ID: u32 = 4;

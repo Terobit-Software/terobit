@@ -27,6 +27,18 @@
 //!
 //! built for tests and with the `fuzzing` feature only
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "a table-driven test reads best as one function"
+)]
+
 use std::collections::HashSet;
 
 use bevy_ecs::prelude::{Entity, With, World};
@@ -97,18 +109,20 @@ pub enum F {
 }
 
 impl F {
+    #[must_use]
     pub fn get(self) -> f32 {
         match self {
-            F::Small(n) => f32::from(n) / 4.0,
-            F::Bits(bits) => f32::from_bits(bits),
-            F::Special(s) => SPECIAL[usize::from(s) % SPECIAL.len()],
-            F::Wide(n) => (f32::from(n) / 255.0 * 2.0 - 1.0) * 1_000.0,
+            Self::Small(n) => f32::from(n) / 4.0,
+            Self::Bits(bits) => f32::from_bits(bits),
+            Self::Special(s) => SPECIAL[usize::from(s) % SPECIAL.len()],
+            Self::Wide(n) => f32::mul_add(f32::from(n) / 255.0, 2.0, -1.0) * 1_000.0,
         }
     }
 
     /// the nearest `Small` for `v`, for seeds
+    #[must_use]
     pub fn small(v: f32) -> Self {
-        F::Small((v * 4.0).round().clamp(-128.0, 127.0) as i8)
+        Self::Small((v * 4.0).round().clamp(-128.0, 127.0) as i8)
     }
 }
 
@@ -189,7 +203,7 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn u8(&mut self) -> u8 {
+    const fn u8(&mut self) -> u8 {
         match self.data.split_first() {
             Some((first, rest)) => {
                 self.data = rest;
@@ -199,15 +213,15 @@ impl Reader<'_> {
         }
     }
 
-    fn u16(&mut self) -> u16 {
+    const fn u16(&mut self) -> u16 {
         u16::from_le_bytes([self.u8(), self.u8()])
     }
 
-    fn u32(&mut self) -> u32 {
+    const fn u32(&mut self) -> u32 {
         u32::from_le_bytes([self.u8(), self.u8(), self.u8(), self.u8()])
     }
 
-    fn f(&mut self) -> F {
+    const fn f(&mut self) -> F {
         match self.u8() % 4 {
             0 => F::Small(self.u8() as i8),
             1 => F::Bits(self.u32()),
@@ -286,6 +300,7 @@ impl Reader<'_> {
 }
 
 /// the ops `bytes` encodes, at most `MAX_OPS`
+#[must_use]
 pub fn decode(bytes: &[u8]) -> Vec<Op> {
     let mut reader = Reader { data: bytes };
     let mut ops = Vec::new();
@@ -416,6 +431,7 @@ impl Writer {
 }
 
 /// the bytes [`decode`] turns back into `ops`
+#[must_use]
 pub fn encode(ops: &[Op]) -> Vec<u8> {
     let mut writer = Writer::default();
     for op in ops {
@@ -648,7 +664,7 @@ impl Case {
                 }
             }
             Op::Tick(n) => {
-                for _ in 0..1 + n % 4 {
+                for _ in 0..=(n % 4) {
                     if self.ticks >= MAX_TICKS {
                         return;
                     }
@@ -691,7 +707,7 @@ impl Case {
         }
     }
 
-    fn query(&mut self, q: &Query) {
+    fn query(&self, q: &Query) {
         let exclude = (q.flags & 16 != 0).then(|| self.pick(q.exclude)).flatten();
         let filter = QueryFilterSpec {
             groups: CollisionGroups::default(),
@@ -711,7 +727,7 @@ impl Case {
                 ) else {
                     return;
                 };
-                if q.flags & 3 == 0 {
+                if q.flags.trailing_zeros() >= 2 {
                     physics
                         .raycast_within(&ray, &mut budget)
                         .unwrap_or_default()
@@ -803,8 +819,7 @@ impl Case {
             rapier
                 .colliders
                 .get(handle)
-                .map(|c| c.shape().compute_local_bounding_sphere().radius)
-                .unwrap_or(0.0)
+                .map_or(0.0, |c| c.shape().compute_local_bounding_sphere().radius)
         };
         for (handle, _) in rapier.colliders.iter() {
             let r = radius(handle);
@@ -863,11 +878,17 @@ pub fn run_ops(ops: &[Op]) {
     case.apply(&Op::Tick(0));
 }
 
-/// the physics_cubes1 scene: the module's fixed ground, a 3 x 3 x 4 stack
-/// of cubes, the hopper (which reports contacts) and the sensor zone, the
-/// kinematic platform and the cube riding it, and the neighbor's row of
-/// cubes; then a second of ticks with the hopper's two kinds of hop and the
-/// raycasts the module makes. the seed both fuzz corpora start from
+/// the `physics_cubes1` scene
+///
+/// the module's fixed ground, a 3 x 3 x 4 stack of cubes, the hopper (which
+/// reports contacts) and the sensor zone, the kinematic platform and the cube
+/// riding it, and the neighbor's row of cubes
+///
+/// then a second of ticks with the hopper's two kinds of hop and the raycasts
+/// the module makes.
+///
+/// the seed both fuzz corpora start from
+#[must_use]
 pub fn physics_cubes1() -> Vec<Op> {
     let s = F::small;
     let unit = Collider {
@@ -902,7 +923,7 @@ pub fn physics_cubes1() -> Vec<Op> {
             for column in 0..3 {
                 ops.push(cube([
                     column as f32 - 1.0,
-                    0.5 + layer as f32 * 1.0,
+                    (layer as f32).mul_add(1.0, 0.5),
                     row as f32 - 1.0,
                 ]));
             }
@@ -942,7 +963,7 @@ pub fn physics_cubes1() -> Vec<Op> {
     ops.push(cube([7.0, 1.75, 0.0]));
     // the neighbor's row
     for i in 0..5 {
-        ops.push(cube([i as f32 * 2.0 - 4.0, 0.5, -4.0]));
+        ops.push(cube([(i as f32).mul_add(2.0, -4.0), 0.5, -4.0]));
     }
     let hopper = 37;
     let down = |x: f32, z: f32| {
@@ -973,7 +994,7 @@ pub fn physics_cubes1() -> Vec<Op> {
         // the platform swings
         ops.push(Op::Teleport(
             39,
-            [s(7.0 + second as f32 * 0.5), s(1.0), s(0.0)],
+            [s((second as f32).mul_add(0.5, 7.0)), s(1.0), s(0.0)],
             [s(0.0), s(0.0), s(0.0), s(1.0)],
         ));
         for _ in 0..4 {

@@ -11,8 +11,10 @@ use tracing::info;
 /// source. add it before `AssetPlugin`
 pub struct RuntimePackReaderPlugin;
 
+/// asks for the pack or dev directory at `path` to be read into the registry
 #[derive(Event)]
 pub struct LoadPackFileEvent {
+    /// the `.tbpk` file or dev directory
     pub path: Box<Path>,
     /// the side reading the pack, only the shared entries and this side's are
     /// loaded
@@ -45,30 +47,41 @@ pub struct RuntimePackConfig {
 }
 
 impl RuntimePackConfig {
-    pub fn get_allow_dir_read(&self) -> &bool {
+    /// whether dev directories may be read as packs
+    #[must_use]
+    pub const fn get_allow_dir_read(&self) -> &bool {
         &self.allow_dir_read
     }
+    /// sets whether dev directories may be read as packs
     pub fn set_allow_dir_read(&mut self, value: bool) {
         self.allow_dir_read = value;
         info!("RuntimePack allow_dir_read has been set to {}", value);
     }
-    pub fn get_allow_unsigned(&self) -> &bool {
+    /// whether unsigned packs may be read
+    #[must_use]
+    pub const fn get_allow_unsigned(&self) -> &bool {
         &self.allow_unsigned
     }
+    /// sets whether unsigned packs may be read
     pub fn set_allow_unsigned(&mut self, value: bool) {
         self.allow_unsigned = value;
         info!("RuntimePack allow_unsigned has been set to {}", value);
     }
-    pub fn get_revoked_keys(&self) -> &RevokedKeys {
+    /// signing keys whose packs are refused
+    #[must_use]
+    pub const fn get_revoked_keys(&self) -> &RevokedKeys {
         &self.revoked_keys
     }
+    /// sets the signing keys whose packs are refused
     pub fn set_revoked_keys(&mut self, value: RevokedKeys) {
         info!("RuntimePack revoked keys set, {} keys revoked", value.len());
         self.revoked_keys = value;
     }
 
+    /// whether the insecure dev root is trusted
     #[cfg(any(test, feature = "dev"))]
-    pub fn get_trust_dev_root(&self) -> &bool {
+    #[must_use]
+    pub const fn get_trust_dev_root(&self) -> &bool {
         &self.trust_dev_root
     }
     /// trusts the insecure dev root as well as `ROOT_PUBLIC_KEYS`. anyone can
@@ -87,6 +100,7 @@ impl RuntimePackConfig {
 
     /// the root keys a pack's certificate may be signed by:
     /// `ROOT_PUBLIC_KEYS`, plus the dev root in a dev build that turned it on
+    #[must_use]
     pub fn trusted_roots(&self) -> Vec<[u8; 32]> {
         let roots = ROOT_PUBLIC_KEYS.to_vec();
         #[cfg(any(test, feature = "dev"))]
@@ -102,6 +116,10 @@ impl RuntimePackConfig {
 }
 
 impl RuntimePackReaderPlugin {
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "bevy system params are taken by value"
+    )]
     fn scan_pack(
         e: On<LoadPackFileEvent>,
         config: Res<RuntimePackConfig>,
@@ -110,16 +128,15 @@ impl RuntimePackReaderPlugin {
     ) {
         let LoadPackFileEvent { path, target } = e.event();
 
-        match PackReader::read_pack(path, *target, &config, &registry) {
-            Err(e) => tracing::error!(
+        if let Err(e) = PackReader::read_pack(path, *target, &config, &registry) {
+            tracing::error!(
                 "Failed to read pack `{}`, nothing from it was loaded: {}",
                 path.display(),
                 snafu::Report::from_error(&e)
-            ),
-            Ok(()) => {
-                tracing::info!("Read pack `{}` successfully", path.display());
-                commands.trigger(PackReadEvent { target: *target });
-            }
+            );
+        } else {
+            tracing::info!("Read pack `{}` successfully", path.display());
+            commands.trigger(PackReadEvent { target: *target });
         }
     }
 }
@@ -325,7 +342,7 @@ mod plugin_tests {
         async fn load(
             &self,
             reader: &mut dyn Reader,
-            _: &(),
+            (): &(),
             _: &mut LoadContext<'_>,
         ) -> Result<Bytes, Self::Error> {
             let mut bytes = Vec::new();

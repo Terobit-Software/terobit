@@ -34,20 +34,26 @@ pub use mirror::*;
 /// What a query needs from a set of components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
+    /// the entity must have it; it can't be read or written
     With,
+    /// the entity must have it; it can be read
     Read,
+    /// the entity must have it; it can be read and written
     Write,
 }
 
 /// One part of a query filter, e.g. `Write<Mesh>` -> `{ Write, [Mesh::ID] }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Term {
+    /// what the query needs from these components
     pub access: Access,
+    /// the components' ids
     pub components: &'static [ComponentId],
 }
 
 /// A single modifier: `With<T>`, `Read<T>` or `Write<T>`.
 pub trait QueryTerm {
+    /// the term this modifier adds
     const TERM: Term;
 }
 
@@ -75,6 +81,7 @@ impl<T: Components> QueryTerm for Write<T> {
 /// One modifier or a tuple of modifiers, e.g. `(With<(Name, Transform)>,
 /// Write<Mesh>)`.
 pub trait QueryFilter {
+    /// every term in the filter
     const TERMS: &'static [Term];
 }
 
@@ -103,23 +110,38 @@ impl_query_filter_for_tuple!(A, B, C, D, E, F, G, H);
 /// means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryError {
+    /// a pointer and length reached outside guest memory
     OutOfBounds,
+    /// a length didn't match what the call needs
     BadLength,
+    /// a term has an unknown access
     BadTerm,
+    /// a component id isn't known
     UnknownComponent,
+    /// the filter names the same component twice
     DuplicateComponent,
+    /// the filter asks for two accesses to one component
     ConflictingAccess,
+    /// the module has registered as many queries as allowed
     TooManyQueries,
+    /// the query id was never registered
     UnknownQuery,
     /// The view was bound in an earlier stage, before a flush, or the query
     /// was bound again since. Call [`Query::query`] again.
     StaleView,
+    /// the row is past the bound rows
     RowOutOfRange,
+    /// the component isn't in the filter
     NotInQuery,
+    /// the component's term isn't `Write`
     NotWritable,
+    /// a written component value is invalid
     BadComponent,
+    /// the row's entity was despawned or lost the component
     RowGone,
+    /// the range has more rows than one call may copy
     RangeTooLarge,
+    /// the call isn't available in this stage
     Unavailable,
     /// A mirror's header was rejected.
     BadHeader,
@@ -132,13 +154,14 @@ pub enum QueryError {
     /// The mirror is already borrowed: another [`Mirror`] of the same query
     /// is alive, or one was alive during a flush.
     Busy,
+    /// the mirror isn't registered with the host
     NotRegistered,
     /// A code this SDK doesn't know, from a newer host.
     Other(i32),
 }
 
 impl QueryError {
-    pub(crate) fn from_code(code: i32) -> Self {
+    pub(crate) const fn from_code(code: i32) -> Self {
         match code {
             DIRECT_OUT_OF_BOUNDS => Self::OutOfBounds,
             DIRECT_BAD_LENGTH => Self::BadLength,
@@ -176,7 +199,7 @@ impl fmt::Display for QueryError {
 impl core::error::Error for QueryError {}
 
 /// `Ok` for a status of 0, the error otherwise.
-fn check(code: i32) -> Result<(), QueryError> {
+const fn check(code: i32) -> Result<(), QueryError> {
     match code {
         0 => Ok(()),
         code => Err(QueryError::from_code(code)),
@@ -198,7 +221,8 @@ thread_local! {
 }
 
 /// `F`'s terms in the ABI encoding, one per component.
-pub(crate) fn encode_terms(terms: &[Term]) -> Vec<AbiTerm> {
+#[must_use]
+pub fn encode_terms(terms: &[Term]) -> Vec<AbiTerm> {
     terms
         .iter()
         .flat_map(|term| {
@@ -215,14 +239,18 @@ pub(crate) fn encode_terms(terms: &[Term]) -> Vec<AbiTerm> {
 }
 
 /// `F`'s query id, registering it on first use.
-pub(crate) fn query_id<F: QueryFilter + 'static>() -> Result<i32, QueryError> {
+///
+/// # Errors
+///
+/// Returns a [`QueryError`] saying what failed.
+pub fn query_id<F: QueryFilter + 'static>() -> Result<i32, QueryError> {
     let key = TypeId::of::<F>();
     if let Some(id) = IDS.with_borrow(|ids| ids.iter().find(|(k, _)| *k == key).map(|e| e.1)) {
         return Ok(id);
     }
     let terms = encode_terms(F::TERMS);
     let bytes: &[u8] = bytemuck::cast_slice(&terms);
-    let id = host::query_register(bytes.as_ptr() as i32, bytes.len() as i32);
+    let id = host::query_register(bytes.as_ptr() as i32, crate::abi::i32_of(bytes.len()));
     if id < 0 {
         return Err(QueryError::from_code(id));
     }
@@ -235,11 +263,13 @@ fn record_bind(id: i32) -> u64 {
     let serial = NEXT_SERIAL.get();
     NEXT_SERIAL.set(serial + 1);
     BINDS.with_borrow_mut(|binds| {
-        let index = id as usize;
+        let index = crate::abi::usize_of(id);
         if binds.len() <= index {
             binds.resize(index + 1, 0);
         }
-        binds[index] = serial;
+        if let Some(bind) = binds.get_mut(index) {
+            *bind = serial;
+        }
     });
     serial
 }
@@ -276,7 +306,7 @@ impl<F: QueryFilter> fmt::Debug for Query<F> {
             .field("id", &self.id)
             .field("len", &self.len)
             .field("direct", &self.direct)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -288,6 +318,14 @@ impl<F: QueryFilter + 'static> Query<F> {
     /// Only DIRECT mode exists so far, so every query is read in DIRECT mode
     /// whether or not [`direct`](Self::direct) is called. MIRROR mode will be
     /// opt-in when it exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] if the host refuses the filter or the bind.
+    #[allow(
+        clippy::self_named_constructors,
+        reason = "public SDK API: `Query::<F>::query()` reads as intended"
+    )]
     pub fn query() -> Result<Self, QueryError> {
         let id = query_id::<F>()?;
         let rows = host::view_bind(id);
@@ -297,7 +335,7 @@ impl<F: QueryFilter + 'static> Query<F> {
         Ok(Self {
             id,
             serial: record_bind(id),
-            len: rows as usize,
+            len: crate::abi::usize_of(rows),
             direct: false,
             _filter: PhantomData,
         })
@@ -308,17 +346,21 @@ impl<F: QueryFilter> Query<F> {
     /// Reads this query in DIRECT mode: every `get` and `set` is a host call
     /// on the live component. This is the only mode so far, so it changes
     /// nothing yet.
-    pub fn direct(mut self) -> Self {
+    #[must_use]
+    pub const fn direct(mut self) -> Self {
         self.direct = true;
         self
     }
 
     /// Number of rows.
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.len
     }
 
-    pub fn is_empty(&self) -> bool {
+    /// whether there are no rows
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.len == 0
     }
 
@@ -328,20 +370,26 @@ impl<F: QueryFilter> Query<F> {
     }
 
     /// One row, if `index < len()`.
+    #[must_use]
     pub fn row(&self, index: usize) -> Option<Row<'_, F>> {
         (index < self.len).then_some(Row { query: self, index })
     }
 
     /// Fails with [`QueryError::StaleView`] if the query was bound again since.
     fn fresh(&self) -> Result<(), QueryError> {
-        let newest = BINDS.with_borrow(|binds| binds.get(self.id as usize).copied());
-        match newest == Some(self.serial) {
-            true => Ok(()),
-            false => Err(QueryError::StaleView),
+        let newest = BINDS.with_borrow(|binds| binds.get(crate::abi::usize_of(self.id)).copied());
+        if newest == Some(self.serial) {
+            Ok(())
+        } else {
+            Err(QueryError::StaleView)
         }
     }
 
     /// The entity in `row`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn entity(&self, row: usize) -> Result<Entity, QueryError> {
         self.fresh()?;
         let mut bytes = [0u8; HANDLE_LEN];
@@ -354,6 +402,10 @@ impl<F: QueryFilter> Query<F> {
     }
 
     /// Reads `C` from `row`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn get<C: Component + bytemuck::Pod>(&self, row: usize) -> Result<C, QueryError> {
         self.fresh()?;
         let mut value = C::zeroed();
@@ -361,14 +413,18 @@ impl<F: QueryFilter> Query<F> {
         check(host::get(
             self.id,
             as_i32(row)?,
-            C::ID as i32,
+            C::ID.cast_signed(),
             bytes.as_mut_ptr() as i32,
-            bytes.len() as i32,
+            crate::abi::i32_of(bytes.len()),
         ))?;
         Ok(value)
     }
 
     /// Writes `value` as `row`'s `C`. The host checks it as it checks a spawn.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn set<C: Component + bytemuck::Pod>(
         &self,
         row: usize,
@@ -379,15 +435,19 @@ impl<F: QueryFilter> Query<F> {
         check(host::set(
             self.id,
             as_i32(row)?,
-            C::ID as i32,
+            C::ID.cast_signed(),
             bytes.as_ptr() as i32,
-            bytes.len() as i32,
+            crate::abi::i32_of(bytes.len()),
         ))
     }
 
     /// Reads `C` from rows `first..first + out.len()` into `out`. Split into
     /// host calls of at most `MAX_RANGE_ROWS` rows each; on an error, chunks
     /// before the failing one are already read.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn get_range<C: Component + bytemuck::Pod>(
         &self,
         first: usize,
@@ -400,11 +460,11 @@ impl<F: QueryFilter> Query<F> {
             let bytes: &mut [u8] = bytemuck::cast_slice_mut(chunk);
             check(host::get_range(
                 self.id,
-                C::ID as i32,
+                C::ID.cast_signed(),
                 as_i32(row)?,
-                count as i32,
+                crate::abi::i32_of(count),
                 bytes.as_mut_ptr() as i32,
-                bytes.len() as i32,
+                crate::abi::i32_of(bytes.len()),
             ))?;
             row += count;
         }
@@ -412,6 +472,10 @@ impl<F: QueryFilter> Query<F> {
     }
 
     /// Reads `C` from every row.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn get_all<C: Component + bytemuck::Pod>(&self) -> Result<Vec<C>, QueryError> {
         let mut out = vec![C::zeroed(); self.len];
         self.get_range(0, &mut out)?;
@@ -422,6 +486,10 @@ impl<F: QueryFilter> Query<F> {
     /// into host calls of at most `MAX_RANGE_ROWS` rows each; each call is
     /// all or nothing, but on an error chunks before the failing one are
     /// already written.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn set_range<C: Component + bytemuck::Pod>(
         &self,
         first: usize,
@@ -433,11 +501,11 @@ impl<F: QueryFilter> Query<F> {
             let bytes: &[u8] = bytemuck::cast_slice(chunk);
             check(host::set_range(
                 self.id,
-                C::ID as i32,
+                C::ID.cast_signed(),
                 as_i32(row)?,
-                chunk.len() as i32,
+                crate::abi::i32_of(chunk.len()),
                 bytes.as_ptr() as i32,
-                bytes.len() as i32,
+                crate::abi::i32_of(bytes.len()),
             ))?;
             row += chunk.len();
         }
@@ -453,21 +521,34 @@ pub struct Row<'q, F: QueryFilter> {
 
 impl<F: QueryFilter> Row<'_, F> {
     /// The row's index in its query.
-    pub fn index(&self) -> usize {
+    #[must_use]
+    pub const fn index(&self) -> usize {
         self.index
     }
 
     /// The entity in this row.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn entity(&self) -> Result<Entity, QueryError> {
         self.query.entity(self.index)
     }
 
     /// Reads `C`. See [`Query::get`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn get<C: Component + bytemuck::Pod>(&self) -> Result<C, QueryError> {
         self.query.get(self.index)
     }
 
     /// Writes `C`. See [`Query::set`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn set<C: Component + bytemuck::Pod>(&self, value: &C) -> Result<(), QueryError> {
         self.query.set(self.index, value)
     }

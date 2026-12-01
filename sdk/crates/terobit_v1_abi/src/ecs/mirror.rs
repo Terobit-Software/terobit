@@ -108,18 +108,32 @@ use crate::ecs::components::{
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MirrorHeader {
+    /// GUEST: rows every column has room for
     pub capacity: u32,
+    /// GUEST: the handle column, `capacity` handles
     pub handles_ptr: u32,
+    /// GUEST: must equal the query's term count
     pub term_count: u32,
+    /// GUEST: non-zero while the GUEST holds references into the columns
     pub busy: u32,
+    /// HOST: rows in use; `..len` of every column is valid
     pub len: u32,
+    /// HOST: 0, or the error of the last sync
     pub sync_code: i32,
+    /// HOST: [`MIRROR_FLAG_RESYNCED`] if the last sync rewrote every row
     pub flags: u32,
+    /// HOST: rows the last sync appended
     pub added: u32,
+    /// HOST: rows the last sync removed
     pub removed: u32,
+    /// HOST: 0, the error of the last writeback, or why its first bad row was
+    /// rejected
     pub writeback_code: i32,
+    /// HOST: dirty rows the last writeback applied, summed over Write columns
     pub written: u32,
+    /// HOST: dirty rows the last writeback rejected
     pub rejected: u32,
+    /// HOST: the first rejected row, [`MIRROR_NO_ROW`] if none
     pub first_bad_row: u32,
 }
 
@@ -132,7 +146,9 @@ const _: () = assert!(MIRROR_HEADER_LEN == 52);
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MirrorColumn {
+    /// `capacity` components back to back, in the DIRECT byte layout
     pub data_ptr: u32,
+    /// Write terms only: the dirty bitset; ignored for Read and With terms
     pub dirty_ptr: u32,
 }
 
@@ -143,15 +159,19 @@ const _: () = assert!(MIRROR_COLUMN_LEN == 8);
 
 /// Byte offset of each HOST field, for writing it alone.
 pub const MIRROR_LEN_OFFSET: usize = core::mem::offset_of!(MirrorHeader, len);
+/// byte offset of [`MirrorHeader::sync_code`]
 pub const MIRROR_SYNC_CODE_OFFSET: usize = core::mem::offset_of!(MirrorHeader, sync_code);
+/// byte offset of [`MirrorHeader::writeback_code`]
 pub const MIRROR_WRITEBACK_CODE_OFFSET: usize = core::mem::offset_of!(MirrorHeader, writeback_code);
 
 /// Header length for a query of `terms` terms.
+#[must_use]
 pub const fn mirror_header_len(terms: usize) -> usize {
     MIRROR_HEADER_LEN + terms * MIRROR_COLUMN_LEN
 }
 
 /// Words in the dirty bitset of a `capacity` row column.
+#[must_use]
 pub const fn dirty_words(capacity: usize) -> usize {
     capacity.div_ceil(64)
 }
@@ -180,6 +200,7 @@ pub const MIRROR_NOT_REGISTERED: i32 = -22;
 
 /// Byte length of component `id` in the DIRECT and MIRROR layout, or `None`
 /// for an id this ABI doesn't define.
+#[must_use]
 pub const fn component_size(id: u32) -> Option<usize> {
     use core::mem::size_of;
     match id {

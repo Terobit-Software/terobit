@@ -3,6 +3,7 @@ use bevy::{
     audio::AudioPlugin,
 };
 
+/// bevy's audio plugins, as the runtime uses them
 pub struct RuntimeAudioPlugins;
 
 impl PluginGroup for RuntimeAudioPlugins {

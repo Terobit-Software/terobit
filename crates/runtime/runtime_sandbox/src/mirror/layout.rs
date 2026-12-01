@@ -17,35 +17,60 @@ use crate::{commands::util::decode_components::ComponentKind, direct::Access};
 /// Why a header was rejected.
 #[derive(Debug, Snafu, PartialEq, Eq)]
 pub enum LayoutError {
+    /// header `ptr`+`len` is out of guest memory bounds (`memory_len` bytes)
     #[snafu(display("header {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"))]
     HeaderOutOfBounds {
+        /// the guest pointer involved
         ptr: u32,
+        /// length in bytes
         len: usize,
+        /// the guest memory's length in bytes
         memory_len: usize,
     },
 
+    /// header says `got` terms, the query has `expected`
     #[snafu(display("header says {got} terms, the query has {expected}"))]
-    TermCount { expected: usize, got: u32 },
+    TermCount {
+        /// what was expected
+        expected: usize,
+        /// what was given
+        got: u32,
+    },
 
+    /// `what` of `capacity` rows at `ptr` is out of guest memory bounds
+    /// (`memory_len` bytes)
     #[snafu(display(
         "{what} of {capacity} rows at {ptr} is out of guest memory bounds ({memory_len} bytes)"
     ))]
     ColumnOutOfBounds {
+        /// what was being read or allocated
         what: &'static str,
+        /// the guest pointer involved
         ptr: u32,
+        /// the capacity available
         capacity: u32,
+        /// the guest memory's length in bytes
         memory_len: usize,
     },
 
+    /// `a` and `b` overlap
     #[snafu(display("{a} and {b} overlap"))]
-    Overlap { a: &'static str, b: &'static str },
+    Overlap {
+        /// the first entry
+        a: &'static str,
+        /// the second entry
+        b: &'static str,
+    },
 }
 
 /// One term's column as the header describes it, checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
+    /// the component the column holds
     pub kind: ComponentKind,
+    /// how the query uses it
     pub access: Access,
+    /// where the column's values start in guest memory
     pub data: u32,
     /// The dirty bitset, for Write terms only.
     pub dirty: Option<u32>,
@@ -54,15 +79,20 @@ pub struct Column {
 /// A header that passed every check. Only valid until the guest runs again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
+    /// rows every column has room for
     pub capacity: u32,
+    /// where the handle column starts in guest memory
     pub handles: u32,
+    /// whether the guest holds references into the columns
     pub busy: bool,
+    /// one column per query term
     pub columns: Vec<Column>,
 }
 
 impl Layout {
     /// Same capacity and pointers, so rows already copied are still there.
-    pub fn same_place(&self, other: &Layout) -> bool {
+    #[must_use]
+    pub fn same_place(&self, other: &Self) -> bool {
         self.capacity == other.capacity
             && self.handles == other.handles
             && self.columns == other.columns
@@ -70,6 +100,7 @@ impl Layout {
 }
 
 /// `ptr..ptr + len` of guest memory, if it fits.
+#[must_use]
 pub fn span(memory_len: usize, ptr: u32, len: usize) -> Option<Range<usize>> {
     let start = ptr as usize;
     let end = start.checked_add(len)?;
@@ -77,6 +108,10 @@ pub fn span(memory_len: usize, ptr: u32, len: usize) -> Option<Range<usize>> {
 }
 
 /// Reads the header at `ptr` for a query with `terms`, and checks it.
+///
+/// # Errors
+///
+/// Returns a [`LayoutError`] saying what failed.
 pub fn read_layout(
     memory: &[u8],
     ptr: u32,
@@ -129,8 +164,8 @@ pub fn read_layout(
         rows.checked_mul(HANDLE_LEN),
     )?;
     let mut out = Vec::with_capacity(terms.len());
-    for ((access, kind), raw) in terms.iter().zip(columns.chunks_exact(MIRROR_COLUMN_LEN)) {
-        let column: MirrorColumn = bytemuck::pod_read_unaligned(raw);
+    for ((access, kind), raw) in terms.iter().zip(columns.as_chunks::<MIRROR_COLUMN_LEN>().0) {
+        let column: MirrorColumn = bytemuck::pod_read_unaligned(raw.as_slice());
         claim(
             "data column",
             column.data_ptr,
@@ -174,13 +209,14 @@ pub fn read_layout(
 }
 
 /// Bytes the columns of `rows` rows take for `terms`.
+#[must_use]
 pub fn mirror_bytes(terms: &[(Access, ComponentKind)], rows: u32) -> u64 {
     let rows = u64::from(rows);
     let mut bytes = rows * HANDLE_LEN as u64;
     for (access, kind) in terms {
         bytes += rows * kind.size() as u64;
         if *access == Access::Write {
-            bytes += dirty_words(rows as usize) as u64 * 8;
+            bytes += dirty_words(crate::abi::usize_of(rows)) as u64 * 8;
         }
     }
     bytes

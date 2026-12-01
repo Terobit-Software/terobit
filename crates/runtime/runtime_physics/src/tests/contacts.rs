@@ -1,6 +1,15 @@
 //! contact and sensor events: start and stop, sensors, removal mid-contact,
 //! the opt-in flag, the order and the cap
 
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::suboptimal_flops,
+    reason = "expected values are written as the formula they check"
+)]
+
 use std::collections::HashMap;
 
 use bevy_app::{App, FixedUpdate};
@@ -87,7 +96,7 @@ fn a_landing_cube_starts_once_and_rests_quietly() {
     assert!((contact.point[1] - 0.5).abs() < 0.1, "{contact:?}");
 
     // resting makes nothing, however long
-    assert!(run(&mut app, 300).is_empty());
+    assert_eq!(run(&mut app, 300), [] as [crate::contacts::ContactEvent; 0]);
 
     // knocked off the floor upward: one stop, no point
     app.world_mut()
@@ -181,9 +190,9 @@ fn without_the_flag_nothing_is_reported() {
     let mut app = app();
     ground(app.world_mut(), false);
     let falling = cube(app.world_mut(), [0.0, 3.0, 0.0], false);
-    assert!(run(&mut app, 120).is_empty());
+    assert_eq!(run(&mut app, 120), [] as [crate::contacts::ContactEvent; 0]);
     app.world_mut().despawn(falling);
-    assert!(run(&mut app, 2).is_empty());
+    assert_eq!(run(&mut app, 2), [] as [crate::contacts::ContactEvent; 0]);
     assert_eq!(physics(&app).contact_events_dropped(), 0);
 }
 
@@ -192,7 +201,7 @@ fn turning_the_flag_on_takes_effect_at_the_next_tick() {
     let mut app = app();
     ground(app.world_mut(), false);
     let falling = cube(app.world_mut(), [0.0, 3.0, 0.0], false);
-    assert!(run(&mut app, 5).is_empty());
+    assert_eq!(run(&mut app, 5), [] as [crate::contacts::ContactEvent; 0]);
 
     let collider = PhysicsCollider::cuboid(0.5, 0.5, 0.5)
         .unwrap()
@@ -207,7 +216,7 @@ fn turning_the_flag_on_takes_effect_at_the_next_tick() {
     app.world_mut()
         .entity_mut(falling)
         .insert(PhysicsExternalImpulse::new([0.0, 20.0, 0.0], [0.0; 3]).unwrap());
-    assert!(run(&mut app, 10).is_empty());
+    assert_eq!(run(&mut app, 10), [] as [crate::contacts::ContactEvent; 0]);
 }
 
 #[test]
@@ -235,7 +244,7 @@ fn a_ticks_events_are_in_spawn_order_and_replaced_by_the_next() {
     let steps = physics(&app).steps();
     app.world_mut().run_schedule(FixedUpdate);
     assert_eq!(physics(&app).steps(), steps + 1);
-    assert!(physics(&app).contact_events().is_empty());
+    assert_eq!(physics(&app).contact_events(), []);
 }
 
 /// rapier collider handles for `n` entities, as the collector sees them

@@ -6089,7 +6089,6 @@ dependencies = [
  "snafu",
  "tracing",
  "tracing-appender",
- "tracing-panic",
  "tracing-subscriber",
 ]
 
@@ -7012,16 +7011,6 @@ dependencies = [
  "cc",
  "cfg-if",
  "tracing-core",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "tracing-panic"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3784294477b4ce7455a4fc15800f9c4f24df5e78602e53fdd2f503a3680d0e5c"
-dependencies = [
- "tracing",
  "tracing-subscriber",
 ]
 

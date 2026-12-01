@@ -14,55 +14,91 @@ use crate::pack::{Certificate, Purpose, cert_digest, key_id};
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum KeyFileError {
+    /// failed to read key file `path`
     #[snafu(display("failed to read key file `{}`", path.display()))]
     ReadKey {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// key file `path` is `len` bytes, a signing key file is exactly 32 (a raw
+    /// ed25519 seed)
     #[snafu(display(
         "key file `{}` is {len} bytes, a signing key file is exactly 32 (a raw ed25519 seed)",
         path.display()
     ))]
-    KeyLen { path: PathBuf, len: u64 },
+    KeyLen {
+        /// the path involved
+        path: PathBuf,
+        /// length in bytes
+        len: u64,
+    },
 
+    /// failed to read certificate file `path`
     #[snafu(display("failed to read certificate file `{}`", path.display()))]
     ReadCertificate {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// certificate file `path` is `len` bytes, more than a certificate can be
     #[snafu(display(
         "certificate file `{}` is {len} bytes, more than a certificate can be",
         path.display()
     ))]
-    CertificateTooLarge { path: PathBuf, len: u64 },
+    CertificateTooLarge {
+        /// the path involved
+        path: PathBuf,
+        /// length in bytes
+        len: u64,
+    },
 
+    /// certificate file `path` isn't a postcard encoded certificate
     #[snafu(display("certificate file `{}` isn't a postcard encoded certificate", path.display()))]
     DecodeCertificate {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: postcard::Error,
     },
 
+    /// certificate file `path` has `len` bytes after the certificate
     #[snafu(display(
         "certificate file `{}` has {len} bytes after the certificate",
         path.display()
     ))]
-    CertificateTrailingBytes { path: PathBuf, len: usize },
+    CertificateTrailingBytes {
+        /// the path involved
+        path: PathBuf,
+        /// length in bytes
+        len: usize,
+    },
 
+    /// key `key` and certificate `cert` can't sign packs together
     #[snafu(display(
         "key `{}` and certificate `{}` can't sign packs together",
         key.display(),
         cert.display()
     ))]
     Signer {
+        /// the key involved
         key: PathBuf,
+        /// the certificate involved
         cert: PathBuf,
+        /// the error underneath
         source: PackSignerError,
     },
 
+    /// failed to encode the certificate
     #[snafu(display("failed to encode the certificate"))]
-    EncodeCertificate { source: postcard::Error },
+    EncodeCertificate {
+        /// the error underneath
+        source: postcard::Error,
+    },
 }
 
 /// the bytes a postcard certificate takes: a 1 byte purpose, then the 32, 8
@@ -70,6 +106,7 @@ pub enum KeyFileError {
 const MAX_CERTIFICATE_LEN: u64 = 1 + (1 + 32) + (1 + 8) + (1 + 64);
 
 /// `root` certifies `public_key` for `purpose`
+#[must_use]
 pub fn certify(root: &SigningKey, purpose: Purpose, public_key: [u8; 32]) -> Certificate {
     let root_public = root.verifying_key().to_bytes();
     let signature = root.sign(&cert_digest(purpose, &public_key)).to_bytes();
@@ -77,11 +114,19 @@ pub fn certify(root: &SigningKey, purpose: Purpose, public_key: [u8; 32]) -> Cer
 }
 
 /// the certificate as stored in a certificate file
+///
+/// # Errors
+///
+/// Returns a [`KeyFileError`] saying what failed.
 pub fn encode_certificate(cert: &Certificate) -> Result<Vec<u8>, KeyFileError> {
     postcard::to_allocvec(cert).context(EncodeCertificateSnafu)
 }
 
 /// reads a signing key file: exactly 32 bytes, the ed25519 seed
+///
+/// # Errors
+///
+/// Returns a [`KeyFileError`] saying what failed.
 pub fn read_signing_key(path: &Path) -> Result<SigningKey, KeyFileError> {
     let len = std::fs::metadata(path)
         .context(ReadKeySnafu { path })?
@@ -98,6 +143,10 @@ pub fn read_signing_key(path: &Path) -> Result<SigningKey, KeyFileError> {
 
 /// reads a certificate file. only decodes it, the root signature is checked
 /// by whoever reads what it signs
+///
+/// # Errors
+///
+/// Returns a [`KeyFileError`] saying what failed.
 pub fn read_certificate(path: &Path) -> Result<Certificate, KeyFileError> {
     let len = std::fs::metadata(path)
         .context(ReadCertificateSnafu { path })?
@@ -120,6 +169,10 @@ pub fn read_certificate(path: &Path) -> Result<Certificate, KeyFileError> {
 }
 
 /// a `PackSigner` from a signing key file and its certificate file
+///
+/// # Errors
+///
+/// Returns a [`KeyFileError`] saying what failed.
 pub fn load_pack_signer(key: &Path, cert: &Path) -> Result<PackSigner, KeyFileError> {
     let signing_key = read_signing_key(key)?;
     let certificate = read_certificate(cert)?;

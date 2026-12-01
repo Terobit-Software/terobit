@@ -1,8 +1,11 @@
+//! Command line flags, read once at startup into [`RuntimeFlags`].
+
 use std::collections::HashMap;
 use std::ffi::OsString;
 
 use bevy::prelude::*;
 
+/// the command line flags the runtime was started with
 #[derive(Resource, Default)]
 pub struct RuntimeFlags {
     flags: HashMap<String, Vec<String>>,
@@ -12,6 +15,7 @@ impl RuntimeFlags {
     /// the process's own arguments. `std::env::args` panics on an argument
     /// that isn't valid unicode, and the command line is whatever the user
     /// typed, so arguments are read as `OsString`s and converted lossily
+    #[must_use]
     pub fn read() -> Self {
         Self::from_os_args(std::env::args_os().skip(1))
     }
@@ -32,10 +36,15 @@ impl RuntimeFlags {
         }))
     }
 
-    pub fn get_flags(&self) -> &HashMap<String, Vec<String>> {
+    /// each `--flag` and the values after it
+    #[must_use]
+    pub const fn get_flags(&self) -> &HashMap<String, Vec<String>> {
         &self.flags
     }
 
+    /// groups `args` into flags: each `--flag` takes the values up to the next
+    /// flag, and values before the first flag are dropped. a repeated flag
+    /// keeps its last values
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Self {
         let mut flags = Self::default();
 
@@ -65,6 +74,7 @@ impl RuntimeFlags {
     }
 }
 
+/// inserts [`RuntimeFlags`] read from the process's arguments
 pub struct RuntimeRunFlagsPlugin;
 
 impl Plugin for RuntimeRunFlagsPlugin {
@@ -78,7 +88,7 @@ mod struct_tests {
     use super::*;
 
     fn args(args: &[&str]) -> Vec<String> {
-        args.iter().map(|arg| arg.to_string()).collect()
+        args.iter().map(std::string::ToString::to_string).collect()
     }
 
     #[test]
@@ -216,7 +226,7 @@ mod struct_tests {
 
     #[test]
     fn many_arguments_parse_without_trouble() {
-        let mut list = vec!["--many".to_string()];
+        let mut list = vec!["--many".to_owned()];
         list.extend((0..100_000).map(|i| i.to_string()));
         list.push("--last".into());
         let flags = RuntimeFlags::from_args(list);

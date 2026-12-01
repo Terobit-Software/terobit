@@ -14,40 +14,59 @@ use tracing::{debug, trace};
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum ChunkError {
+    /// failed to create the temp spool file `path` that holds chunk data while
+    /// packing
     #[snafu(display(
         "failed to create the temp spool file `{}` that holds chunk data while packing",
         path.display()
     ))]
     CreateSpool {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// failed to open source file `pack_path` at `full_path` for chunking
     #[snafu(display(
         "failed to open source file `{pack_path}` at `{}` for chunking",
         full_path.display()
     ))]
     OpenSource {
+        /// the file's path inside the pack
         pack_path: String,
+        /// the file's full path on disk
         full_path: PathBuf,
-        source: crate::DevFileError,
+        /// the error underneath
+        #[snafu(source(from(crate::DevFileError, Box::new)))]
+        source: Box<crate::DevFileError>,
     },
 
+    /// failed to chunk `kind` file `pack_path` (`size` bytes), file `number` of
+    /// `total`
     #[snafu(display(
         "failed to chunk {kind} file `{pack_path}` ({size} bytes), file {number} of {total}"
     ))]
     AddFile {
+        /// the file's path inside the pack
         pack_path: String,
+        /// the kind involved
         kind: &'static str,
+        /// size in bytes
         size: u64,
+        /// the file's number in the list
         number: usize,
+        /// how many files there are
         total: usize,
+        /// the error underneath
         #[snafu(source(from(ChunkerError, Box::new)))]
         source: Box<ChunkerError>,
     },
 
+    /// failed to finish the last chunk and flush the spool file
     #[snafu(display("failed to finish the last chunk and flush the spool file"))]
     Finish {
+        /// the error underneath
         #[snafu(source(from(ChunkerError, Box::new)))]
         source: Box<ChunkerError>,
     },
@@ -57,49 +76,84 @@ pub enum ChunkError {
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum ChunkerError {
+    /// failed to read `len` bytes at offset `offset` of the source file, it may
+    /// have shrunk since its size was read
     #[snafu(display(
         "failed to read {len} bytes at offset {offset} of the source file, it may have shrunk since its size was read"
     ))]
     ReadSource {
+        /// offset in bytes
         offset: u64,
+        /// length in bytes
         len: usize,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// failed to check the source file ended after `size` bytes
     #[snafu(display("failed to check the source file ended after {size} bytes"))]
-    CheckEof { size: u64, source: std::io::Error },
+    CheckEof {
+        /// size in bytes
+        size: u64,
+        /// the error underneath
+        source: std::io::Error,
+    },
 
+    /// source file is longer than the `size` bytes its size was read as, it
+    /// changed while packing
     #[snafu(display(
         "source file is longer than the {size} bytes its size was read as, it changed while packing"
     ))]
-    FileGrew { size: u64 },
+    FileGrew {
+        /// size in bytes
+        size: u64,
+    },
 
+    /// chunk `index` would be past the most a pack can index (`u32::MAX`)
     #[snafu(display("chunk {index} would be past the most a pack can index ({})", u32::MAX))]
-    TooManyChunks { index: usize },
+    TooManyChunks {
+        /// the index involved
+        index: usize,
+    },
 
+    /// failed to zstd compress chunk `index` (`len` raw bytes) at level `level`
     #[snafu(display("failed to zstd compress chunk {index} ({len} raw bytes) at level {level}"))]
     Compress {
+        /// the index involved
         index: usize,
+        /// length in bytes
         len: usize,
+        /// the compression level given
         level: i32,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// failed to write chunk `index` (`len` stored bytes) to spool file `path`
+    /// at data offset `offset`
     #[snafu(display(
         "failed to write chunk {index} ({len} stored bytes) to spool file `{}` at data offset {offset}",
         path.display()
     ))]
     WriteChunk {
+        /// the index involved
         index: usize,
+        /// length in bytes
         len: usize,
+        /// offset in bytes
         offset: u64,
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// failed to flush spool file `path`
     #[snafu(display("failed to flush spool file `{}`", path.display()))]
     FlushSpool {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 }
@@ -110,12 +164,14 @@ fn throughput(bytes: u64, elapsed: Duration) -> f64 {
     if secs == 0.0 {
         return f64::INFINITY;
     }
-    bytes as f64 / MIB as f64 / secs
+    #[allow(clippy::cast_precision_loss, reason = "a throughput for a log line")]
+    let mib = bytes as f64 / MIB as f64;
+    mib / secs
 }
 
 /// one side's chunked files. the stored chunk bytes live in a temp file, so
 /// memory use is bounded by the chunk size however big the pack is
-pub(crate) struct SideChunks {
+pub struct SideChunks {
     /// in data section order
     pub entries: Vec<ChunkEntry>,
     /// same length and order as the manifest's `files`
@@ -129,12 +185,12 @@ impl SideChunks {
     pub fn data_len(&self) -> u64 {
         self.entries
             .last()
-            .map_or(0, |chunk| chunk.offset + chunk.stored_len as u64)
+            .map_or(0, |chunk| chunk.offset + u64::from(chunk.stored_len))
     }
 }
 
 /// a temp file that is deleted when dropped
-pub(crate) struct SpoolFile {
+pub struct SpoolFile {
     path: PathBuf,
 }
 
@@ -179,7 +235,11 @@ impl Drop for SpoolFile {
 
 /// chunks `files` (from `root`) following "writing chunks" in the tbpk v1 doc,
 /// so the same content always produces the same chunks
-pub(crate) fn chunk_files(
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass over the file list; its stats and chunk state are shared throughout"
+)]
+pub fn chunk_files(
     root: &Path,
     files: &[FileEntry],
     chunk_size: u32,
@@ -234,7 +294,7 @@ pub(crate) fn chunk_files(
             let add_started = Instant::now();
             // a small file bigger than the chunk size can't fit in one chunk,
             // so it's chunked like a large file
-            let large = entry.size >= LARGE_FILE_THRESHOLD || entry.size > chunk_size as u64;
+            let large = entry.size >= LARGE_FILE_THRESHOLD || entry.size > u64::from(chunk_size);
             let kind = if large { "large" } else { "small" };
             let added = if large {
                 chunker.add_large(file, entry.size)
@@ -293,7 +353,10 @@ pub(crate) fn chunk_files(
          (read {:?}, compress {:?}, hash {:?}, write {:?}, flush {:?})",
         stats.read, stats.compress, stats.hash, stats.write, stats.flush
     );
-    if let Some(avg) = stats.chunk_total.checked_div(chunks.entries.len() as u32) {
+    if let Some(avg) = stats
+        .chunk_total
+        .checked_div(crate::convert::u32_of(chunks.entries.len()))
+    {
         debug!(
             "Per chunk push: total {:?}, average {avg:?}, slowest {:?} (chunk {}), fastest {:?} (chunk {})",
             stats.chunk_total, stats.slowest.1, stats.slowest.0, stats.fastest.1, stats.fastest.0
@@ -329,7 +392,7 @@ struct ChunkStats {
     hash: Duration,
     write: Duration,
     flush: Duration,
-    /// sum of every push_chunk call
+    /// sum of every `push_chunk` call
     chunk_total: Duration,
     /// (chunk index, push time)
     slowest: (usize, Duration),
@@ -377,10 +440,10 @@ impl Chunker {
         let mut buf = Vec::with_capacity(self.chunk_size as usize);
         let mut remaining = size;
         let mut part = 0u64;
-        let parts = size.div_ceil(self.chunk_size as u64);
+        let parts = size.div_ceil(u64::from(self.chunk_size));
         while remaining > 0 {
             let chunk_started = Instant::now();
-            let len = remaining.min(self.chunk_size as u64) as usize;
+            let len = crate::convert::usize_of(remaining.min(u64::from(self.chunk_size)));
             buf.resize(len, 0);
             let read_started = Instant::now();
             file.read_exact(&mut buf).context(ReadSourceSnafu {
@@ -412,7 +475,7 @@ impl Chunker {
 
     /// goes into the open chunk, closing it first if the file doesn't fit
     fn add_small(&mut self, mut file: File, size: u64) -> Result<FileLocation, ChunkerError> {
-        if self.open.len() as u64 + size > self.chunk_size as u64 {
+        if self.open.len() as u64 + size > u64::from(self.chunk_size) {
             trace!(
                 "Small file ({size} bytes) doesn't fit in open chunk ({} bytes used of {}), closing it",
                 self.open.len(),
@@ -426,18 +489,18 @@ impl Chunker {
         }
         let location = FileLocation {
             first_chunk: self.next_chunk()?,
-            offset_in_chunk: self.open.len() as u32,
+            offset_in_chunk: crate::convert::u32_of(self.open.len()),
         };
 
         let start = self.open.len();
         let resize_started = Instant::now();
-        self.open.resize(start + size as usize, 0);
+        self.open.resize(start + crate::convert::usize_of(size), 0);
         let resized = resize_started.elapsed();
         let read_started = Instant::now();
-        file.read_exact(&mut self.open[start..])
+        file.read_exact(self.open.get_mut(start..).unwrap_or_default())
             .context(ReadSourceSnafu {
                 offset: 0u64,
-                len: size as usize,
+                len: crate::convert::usize_of(size),
             })?;
         let read = read_started.elapsed();
         let eof_started = Instant::now();
@@ -485,27 +548,24 @@ impl Chunker {
         trace!("Chunk {index}: pushing {} raw bytes", raw.len());
 
         let compress_started = Instant::now();
-        let compressed = match self.zstd_level {
-            Some(level) => {
-                let compressed = zstd::bulk::compress(raw, level).context(CompressSnafu {
-                    index,
-                    len: raw.len(),
-                    level,
-                })?;
-                let elapsed = compress_started.elapsed();
-                trace!(
-                    "Chunk {index}: zstd level {level} compress took {elapsed:?} ({:.2} MiB/s), {} -> {} bytes ({:.1}%)",
-                    throughput(raw.len() as u64, elapsed),
-                    raw.len(),
-                    compressed.len(),
-                    compressed.len() as f64 * 100.0 / raw.len().max(1) as f64
-                );
-                Some(compressed)
-            }
-            None => {
-                trace!("Chunk {index}: compression is off, storing uncompressed");
-                None
-            }
+        let compressed = if let Some(level) = self.zstd_level {
+            let compressed = zstd::bulk::compress(raw, level).context(CompressSnafu {
+                index,
+                len: raw.len(),
+                level,
+            })?;
+            let elapsed = compress_started.elapsed();
+            trace!(
+                "Chunk {index}: zstd level {level} compress took {elapsed:?} ({:.2} MiB/s), {} -> {} bytes ({:.1}%)",
+                throughput(raw.len() as u64, elapsed),
+                raw.len(),
+                compressed.len(),
+                percent(compressed.len(), raw.len())
+            );
+            Some(compressed)
+        } else {
+            trace!("Chunk {index}: compression is off, storing uncompressed");
+            None
         };
         let compress = compress_started.elapsed();
         let (stored, compression) = match &compressed {
@@ -555,8 +615,8 @@ impl Chunker {
         );
         self.entries.push(ChunkEntry {
             offset: self.offset,
-            stored_len: stored.len() as u32,
-            raw_len: raw.len() as u32,
+            stored_len: crate::convert::u32_of(stored.len()),
+            raw_len: crate::convert::u32_of(raw.len()),
             compression,
             hash,
         });
@@ -602,7 +662,17 @@ fn check_eof(file: &mut File, size: u64) -> Result<(), ChunkerError> {
     Ok(())
 }
 
+/// `part` as a percentage of `whole`, for log lines
+#[allow(clippy::cast_precision_loss, reason = "a ratio for a log line")]
+fn percent(part: usize, whole: usize) -> f64 {
+    part as f64 * 100.0 / whole.max(1) as f64
+}
+
 #[cfg(test)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "test values are small, fixed fixtures"
+)]
 mod chunker_tests {
     use super::*;
     use runtime_consts::pack::ZSTD_LEVEL;
@@ -765,7 +835,7 @@ mod chunker_tests {
         let (root, files) = setup("none", &[]);
         let chunks = chunk_files(&root, &files, CHUNK_SIZE, Some(ZSTD_LEVEL)).unwrap();
 
-        assert!(chunks.entries.is_empty());
+        assert_eq!(chunks.entries, Vec::new());
         assert_eq!(chunks.data_len(), 0);
     }
 

@@ -81,16 +81,21 @@ impl ContactQueue {
         self.events.iter()
     }
 
+    /// how many events are queued
+    #[must_use]
     pub fn len(&self) -> usize {
         self.events.len()
     }
 
+    /// whether no events are queued
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
     }
 
     /// Events dropped since the last batch was taken.
-    pub fn dropped(&self) -> u32 {
+    #[must_use]
+    pub const fn dropped(&self) -> u32 {
         self.dropped
     }
 
@@ -102,7 +107,7 @@ impl ContactQueue {
         for (slot, event) in notices.events.iter_mut().zip(self.events.drain(..n)) {
             *slot = event;
         }
-        notices.count = n as u32;
+        notices.count = crate::abi::u32_of(n);
         notices.overflow = u32::from(!self.events.is_empty());
         notices.dropped = std::mem::take(&mut self.dropped);
         notices
@@ -112,7 +117,7 @@ impl ContactQueue {
     /// e.g. after it couldn't be written to the guest.
     pub fn restore(&mut self, notices: &ContactNotices) {
         let n = (notices.count as usize).min(CONTACT_NOTICE_CAPACITY);
-        for event in notices.events[..n].iter().rev() {
+        for event in notices.events.iter().take(n).rev() {
             self.events.push_front(*event);
         }
         self.dropped = self.dropped.saturating_add(notices.dropped);
@@ -132,6 +137,10 @@ pub struct ContactRouting {
 
 /// Remembers who owned a collider being removed (or despawned), while its
 /// `ModuleOwned` marker is still there, for the stop the next step reports.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 pub fn on_owned_collider_removed(
     event: On<Remove<PhysicsCollider>>,
     owned: Query<&ModuleOwned>,
@@ -203,19 +212,16 @@ fn abi_event(
     if event.removed {
         flags |= CONTACT_REMOVED;
     }
-    let (point, normal) = match event.contact {
-        Some(contact) => {
-            flags |= CONTACT_HAS_POINT;
-            // physics' normal points from a to b; ours from other to this
-            let normal = if this_is_a {
-                contact.normal.map(|n| -n)
-            } else {
-                contact.normal
-            };
-            (contact.point, normal)
-        }
-        None => ([0.0; 3], [0.0; 3]),
-    };
+    let (point, normal) = event.contact.map_or(([0.0; 3], [0.0; 3]), |contact| {
+        flags |= CONTACT_HAS_POINT;
+        // physics' normal points from a to b; ours from other to this
+        let normal = if this_is_a {
+            contact.normal.map(|n| -n)
+        } else {
+            contact.normal
+        };
+        (contact.point, normal)
+    });
     AbiEvent {
         kind: match event.kind {
             ContactKind::Started => CONTACT_STARTED,
@@ -323,9 +329,10 @@ pub fn route_tick(world: &mut World, modules: &mut [&mut HostState]) {
     }
 }
 
-/// Queues the last physics step's events for the loaded modules they are
-/// about: live ones that export the contact notice buffer. Does nothing
-/// without physics, or if this step's events were already routed.
+/// Queues the last physics step's events for the loaded modules they are about:
+/// live ones that export the contact notice buffer.
+///
+/// Does nothing without physics, or if this step's events were already routed.
 pub fn route_contacts(world: &mut World) {
     let Some(tick) = take_tick(world) else {
         return;
@@ -351,17 +358,26 @@ pub fn route_contacts(world: &mut World) {
 /// The guest's contact notice buffer couldn't be written.
 #[derive(Debug, Snafu)]
 pub enum WriteContactsError {
+    /// contact notices `start`..`end` are out of guest memory bounds
+    /// (`memory_len` bytes)
     #[snafu(display(
         "contact notices {start}..{end} are out of guest memory bounds ({memory_len} bytes)"
     ))]
     ContactsOutOfBounds {
+        /// start of the range, in bytes
         start: usize,
+        /// end of the range, in bytes
         end: usize,
+        /// the guest memory's length in bytes
         memory_len: usize,
     },
 }
 
 /// Writes `notices` at `ptr` in guest `memory`.
+///
+/// # Errors
+///
+/// Returns a [`WriteContactsError`] saying what failed.
 pub fn write_contacts(
     memory: &mut [u8],
     ptr: u32,
@@ -391,11 +407,11 @@ pub(crate) fn write_contact_notices(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
 ) {
-    let ptr = match instance
-        .get_typed_func::<(), i32>(&mut *store, endpoints::CONTACT_NOTICES_PTR_ENDPOINT)
+    let ptr = if let Ok(func) =
+        instance.get_typed_func::<(), i32>(&mut *store, endpoints::CONTACT_NOTICES_PTR_ENDPOINT)
     {
-        Ok(func) => match func.call(&mut *store, ()) {
-            Ok(ptr) => ptr as u32,
+        match func.call(&mut *store, ()) {
+            Ok(ptr) => ptr.cast_unsigned(),
             Err(e) => {
                 tracing::error!(
                     "guest contact notices export `{}` failed, keeping its notices queued: {:?}",
@@ -404,11 +420,10 @@ pub(crate) fn write_contact_notices(
                 );
                 return;
             }
-        },
-        Err(_) => {
-            store.data_mut().contacts = ContactQueue::default();
-            return;
         }
+    } else {
+        store.data_mut().contacts = ContactQueue::default();
+        return;
     };
     let Some(memory) = instance.get_memory(&mut *store, "memory") else {
         return;

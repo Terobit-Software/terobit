@@ -56,7 +56,6 @@ zstd-sys = { version = "=2.1.2", default-features = false }
 postcard = { version = "1.2.0", features = ["alloc"] }
 serde = { version = "1.0", default-features = false }
 toml = "1.2.2"
-tracing-panic = "0.1.4"
 clap = { version = "4.6.10", features = ["derive"] }
 "serde_with" = "3.25.0"
 blake3 = "=1.8.8"
@@ -146,7 +145,7 @@ incremental = true
 ## Add strict clippy
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
 missing_docs = "warn"
 
 [workspace.lints.clippy]

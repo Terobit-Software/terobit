@@ -70,51 +70,91 @@ pub struct CertifyArgs {
 
 #[derive(Debug, Snafu)]
 pub enum RootError {
+    /// failed to read root key `path`
     #[snafu(display("failed to read root key `{}`", path.display()))]
-    ReadRoot { path: PathBuf, source: KeyFileError },
+    ReadRoot {
+        /// the path involved
+        path: PathBuf,
+        /// the error underneath
+        source: KeyFileError,
+    },
 
+    /// `path` is the insecure dev root. it's never a real root: use `cargo x
+    /// keygen` for dev keys
     #[snafu(display(
         "`{}` is the insecure dev root. it's never a real root: use `cargo x keygen` for dev keys",
         path.display()
     ))]
-    DevRoot { path: PathBuf },
+    DevRoot {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// failed to generate a random seed
     #[snafu(display("failed to generate a random seed"))]
-    Random { source: getrandom::Error },
+    Random {
+        /// the error underneath
+        source: getrandom::Error,
+    },
 
+    /// failed to write `path`
     #[snafu(display("failed to write `{}`", path.display()))]
     Write {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: Box<crate::keygen::KeygenError>,
     },
 
+    /// failed to read public key file `path`
     #[snafu(display("failed to read public key file `{}`", path.display()))]
     ReadPublic {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// `path` isn't a public key file: it must be 64 hex characters (a `.pub`
+    /// from `keygen --uncertified`)
     #[snafu(display(
         "`{}` isn't a public key file: it must be 64 hex characters (a `.pub` from `keygen --uncertified`)",
         path.display()
     ))]
-    PublicFormat { path: PathBuf },
+    PublicFormat {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// `path` isn't a usable ed25519 public key (not a valid point, or a weak
+    /// one)
     #[snafu(display(
         "`{}` isn't a usable ed25519 public key (not a valid point, or a weak one)",
         path.display()
     ))]
-    PublicInvalid { path: PathBuf },
+    PublicInvalid {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// `path` is the root key's own public half. a root never certifies itself
     #[snafu(display(
         "`{}` is the root key's own public half. a root never certifies itself",
         path.display()
     ))]
-    PublicIsRoot { path: PathBuf },
+    PublicIsRoot {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// failed to encode the certificate
     #[snafu(display("failed to encode the certificate"))]
-    Encode { source: KeyFileError },
+    Encode {
+        /// the error underneath
+        source: KeyFileError,
+    },
 
+    /// the certificate didn't verify against the root after signing
     #[snafu(display("the certificate didn't verify against the root after signing"))]
     SelfCheck,
 }

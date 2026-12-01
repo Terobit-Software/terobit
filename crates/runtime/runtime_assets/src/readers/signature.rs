@@ -19,7 +19,12 @@ use crate::RuntimePackConfig;
 use crate::pack::{
     Certificate, MagicValue, Purpose, SignatureV1, cert_digest, key_id, pack_digest,
 };
-use crate::readers::tbpk::*;
+use crate::readers::tbpk::{
+    CertificateSignatureInvalidSnafu, InvalidRootKeySnafu, InvalidSigningKeySnafu,
+    NoTrustedRootsSnafu, PackReadError, PackSignatureInvalidSnafu, RevokedRootSnafu,
+    RevokedSigningKeySnafu, SectionHeaderSnafu, UnknownRootSnafu, WeakSigningKeySnafu,
+    WrongCertificatePurposeSnafu,
+};
 
 /// `.tbsig` versions this build reads
 const TBSIG_VERSIONS: RangeInclusive<u16> = 1..=TBSIG_CURRENT_VERSION;
@@ -35,6 +40,8 @@ const TBSIG_VERSIONS: RangeInclusive<u16> = 1..=TBSIG_CURRENT_VERSION;
 pub struct RevokedKeys(HashSet<[u8; 32]>);
 
 impl RevokedKeys {
+    /// no keys revoked
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -44,14 +51,20 @@ impl RevokedKeys {
         self.0.insert(public_key)
     }
 
+    /// whether `public_key` is revoked
+    #[must_use]
     pub fn contains(&self, public_key: &[u8; 32]) -> bool {
         self.0.contains(public_key)
     }
 
+    /// how many keys are revoked
+    #[must_use]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// whether no keys are revoked
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -66,7 +79,7 @@ impl FromIterator<[u8; 32]> for RevokedKeys {
 /// decodes the signature section and verifies it over `manifest_raw`, the
 /// whole manifest section exactly as read, header included. the manifest
 /// must not be decoded before this passes
-pub(crate) fn verify_pack_signature(
+pub fn verify_pack_signature(
     signature_raw: &[u8],
     manifest_raw: &[u8],
     config: &RuntimePackConfig,
@@ -107,7 +120,7 @@ pub(crate) fn verify_pack_signature(
 /// checks `cert` as INTEGRITY.md says: its root is one of `roots` and isn't
 /// revoked, the root signed it, it's for `expected`, and its key isn't
 /// revoked or weak. returns the certified key
-pub(crate) fn check_certificate(
+pub fn check_certificate(
     cert: &Certificate,
     expected: Purpose,
     roots: &[[u8; 32]],

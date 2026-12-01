@@ -1,6 +1,11 @@
 //! Each opcode on its own, applied through the same path as a flush or the end
 //! of a stage.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use terobit_v1_abi::{
     commands::{CommandStatus, DESPAWN, INSERT, REMOVE, SPAWN},
     ecs::components::transform::TRANSFORM_COMPONENT_ID,
@@ -98,7 +103,10 @@ fn spawn_then_despawn_in_one_buffer() {
     assert_eq!(h.entity_count(), baseline);
     assert_eq!(h.table().state(handle), None);
     // the module's own despawn is never noticed
-    assert!(h.queued_notices().is_empty());
+    assert_eq!(
+        h.queued_notices(),
+        [] as [terobit_v1_abi::handles::Handle; 0]
+    );
     assert_no_reserved(&h, 0);
 }
 

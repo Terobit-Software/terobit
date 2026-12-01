@@ -7,6 +7,7 @@
 //! offline with the real root key, which never touches a networked machine
 //! (docs/formats/common/INTEGRITY.md#keys). seeds are never printed or logged
 
+use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -58,8 +59,8 @@ pub enum PurposeArg {
 impl From<PurposeArg> for Purpose {
     fn from(purpose: PurposeArg) -> Self {
         match purpose {
-            PurposeArg::Pack => Purpose::Pack,
-            PurposeArg::License => Purpose::License,
+            PurposeArg::Pack => Self::Pack,
+            PurposeArg::License => Self::License,
         }
     }
 }
@@ -75,41 +76,78 @@ pub struct KeyFiles {
 
 #[derive(Debug, Snafu)]
 pub enum KeygenError {
+    /// failed to read root key `path`
     #[snafu(display("failed to read root key `{}`", path.display()))]
-    ReadRoot { path: PathBuf, source: KeyFileError },
+    ReadRoot {
+        /// the path involved
+        path: PathBuf,
+        /// the error underneath
+        source: KeyFileError,
+    },
 
+    /// `path` isn't the insecure dev root (its key id is `key_id`). keygen only
+    /// ever certifies with the dev root; real signing keys are certified
+    /// offline with the real root key, never by this tool
     #[snafu(display(
         "`{}` isn't the insecure dev root (its key id is {key_id}). keygen only ever certifies with the dev root; real signing keys are certified offline with the real root key, never by this tool",
         path.display()
     ))]
-    RootNotDev { path: PathBuf, key_id: String },
+    RootNotDev {
+        /// the path involved
+        path: PathBuf,
+        /// the key's id
+        key_id: String,
+    },
 
+    /// key name `name` must be a plain file name, with no path separators
     #[snafu(display("key name `{name}` must be a plain file name, with no path separators"))]
-    BadName { name: String },
+    BadName {
+        /// the name involved
+        name: String,
+    },
 
+    /// failed to generate a random seed
     #[snafu(display("failed to generate a random seed"))]
-    Random { source: getrandom::Error },
+    Random {
+        /// the error underneath
+        source: getrandom::Error,
+    },
 
+    /// failed to create the output folder `path`
     #[snafu(display("failed to create the output folder `{}`", path.display()))]
     CreateOutDir {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// `path` already exists, keygen never overwrites a key. pick another
+    /// --name or delete it
     #[snafu(display(
         "`{}` already exists, keygen never overwrites a key. pick another --name or delete it",
         path.display()
     ))]
-    Exists { path: PathBuf },
+    Exists {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// failed to write `path`
     #[snafu(display("failed to write `{}`", path.display()))]
     WriteFile {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// failed to encode the certificate
     #[snafu(display("failed to encode the certificate"))]
-    Encode { source: KeyFileError },
+    Encode {
+        /// the error underneath
+        source: KeyFileError,
+    },
 }
 
 /// the files a `--uncertified` keygen run wrote
@@ -127,13 +165,13 @@ pub struct UncertifiedFiles {
 #[tracing::instrument(skip_all, fields(purpose = ?args.purpose, out = %args.out.display()))]
 pub fn run_uncertified(args: &KeygenArgs) -> Result<UncertifiedFiles, KeygenError> {
     let purpose = Purpose::from(args.purpose);
-    let name = match &args.name {
-        Some(name) => name.clone(),
-        None => match purpose {
+    let name = args.name.as_ref().map_or_else(
+        || match purpose {
             Purpose::Pack => "pack_signing".to_owned(),
             Purpose::License => "license_signing".to_owned(),
         },
-    };
+        std::clone::Clone::clone,
+    );
     ensure!(
         !name.is_empty() && Path::new(&name).file_name() == Some(name.as_ref()),
         BadNameSnafu { name }
@@ -193,13 +231,13 @@ pub fn run(args: &KeygenArgs) -> Result<KeyFiles, KeygenError> {
     );
 
     let purpose = Purpose::from(args.purpose);
-    let name = match &args.name {
-        Some(name) => name.clone(),
-        None => match purpose {
+    let name = args.name.as_ref().map_or_else(
+        || match purpose {
             Purpose::Pack => "dev_pack".to_owned(),
             Purpose::License => "dev_license".to_owned(),
         },
-    };
+        std::clone::Clone::clone,
+    );
     ensure!(
         !name.is_empty() && Path::new(&name).file_name() == Some(name.as_ref()),
         BadNameSnafu { name }
@@ -241,7 +279,7 @@ pub fn run(args: &KeygenArgs) -> Result<KeyFiles, KeygenError> {
 
 /// writes `bytes` to a file that mustn't exist yet, readable and writable by
 /// its owner only on unix
-pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), KeygenError> {
+pub fn write_new(path: &Path, bytes: &[u8]) -> Result<(), KeygenError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -258,8 +296,11 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), KeygenError> {
         .context(WriteFileSnafu { path })
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
 }
 
 #[cfg(test)]
@@ -409,7 +450,7 @@ mod fn_tests {
             matches!(err, Some(KeygenError::RootNotDev { .. })),
             "{err:?}"
         );
-        let message = err.map(|e| e.to_string()).unwrap_or_default();
+        let message = err.map_or_default(|e| e.to_string());
         assert!(
             message.contains("only ever certifies with the dev root"),
             "{message}"

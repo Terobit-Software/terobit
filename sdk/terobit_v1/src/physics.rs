@@ -1,8 +1,9 @@
-//! Physics queries: raycasts, shape casts and overlaps against every
-//! collider in the world, this module's and everyone else's. And contact
-//! notices: [`contacts`] lists when this module's colliders that
-//! [report events](crate::ecs::components::Collider::report_events) started
-//! or stopped touching something.
+//! Physics queries: raycasts, shape casts and overlaps against every collider
+//! in the world, this module's and everyone else's.
+//!
+//! And contact notices: [`contacts`] lists when this module's colliders that
+//! [report events](crate::ecs::components::Collider::report_events) started or
+//! stopped touching something.
 //!
 //! ```ignore
 //! use terobit_v1::physics::{self, Target};
@@ -63,6 +64,8 @@ impl Default for QueryFilter {
 }
 
 impl QueryFilter {
+    /// a filter that hits every collider
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             memberships: u32::MAX,
@@ -75,6 +78,7 @@ impl QueryFilter {
     /// The query's collision groups. It hits a collider when the collider's
     /// memberships share a bit with `filter` and its filter shares a bit
     /// with `memberships`, the test colliders use with each other.
+    #[must_use]
     pub const fn groups(mut self, memberships: u32, filter: u32) -> Self {
         self.memberships = memberships;
         self.filter = filter;
@@ -82,6 +86,7 @@ impl QueryFilter {
     }
 
     /// Whether sensors are hit too. Off by default.
+    #[must_use]
     pub const fn sensors(mut self, on: bool) -> Self {
         self.flags = set(self.flags, QUERY_FLAG_SENSORS, on);
         self
@@ -90,12 +95,14 @@ impl QueryFilter {
     /// For rays: whether one starting inside a shape hits its surface on the
     /// way out (hollow) instead of hitting it at distance 0 (solid, the
     /// default).
+    #[must_use]
     pub const fn hollow(mut self, on: bool) -> Self {
         self.flags = set(self.flags, QUERY_FLAG_HOLLOW, on);
         self
     }
 
     /// Never hits `entity`, e.g. the one shooting.
+    #[must_use]
     pub const fn exclude(mut self, entity: Entity) -> Self {
         self.flags |= QUERY_FLAG_EXCLUDE;
         self.exclude = entity.handle();
@@ -103,6 +110,7 @@ impl QueryFilter {
     }
 
     /// Never hits `entity`, which this module doesn't own.
+    #[must_use]
     pub const fn exclude_foreign(mut self, entity: ForeignEntity) -> Self {
         self.flags |= QUERY_FLAG_EXCLUDE;
         self.exclude = entity.0;
@@ -114,26 +122,33 @@ const fn set(flags: u32, bit: u32, on: bool) -> u32 {
     if on { flags | bit } else { flags & !bit }
 }
 
-/// A read-only handle to an entity this module doesn't own, from a query
-/// hit. Its components can be read; it can't be changed or despawned
-/// through it. The same entity always comes back with the same handle until
-/// it despawns, which the module hears about as a despawn notice like for
-/// its own, or until it is [`release`](Self::release)d.
+/// A read-only handle to an entity this module doesn't own, from a query hit.
+///
+/// Its components can be read; it can't be changed or despawned through it. The
+/// same entity always comes back with the same handle until it despawns, which
+/// the module hears about as a despawn notice like for its own, or until it is
+/// [`release`](Self::release)d.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ForeignEntity(Handle);
 
 impl ForeignEntity {
     /// The slot in this module's handle table.
-    pub fn slot(&self) -> u32 {
+    #[must_use]
+    pub const fn slot(&self) -> u32 {
         self.0.slot
     }
 
     /// How many times the slot has been reused.
-    pub fn generation(&self) -> u32 {
+    #[must_use]
+    pub const fn generation(&self) -> u32 {
         self.0.generation
     }
 
     /// Reads the entity's `C` now: `Ok(None)` if it doesn't have one.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn get<C: Component + bytemuck::Pod>(&self) -> Result<Option<C>, HandleError> {
         handle_get(self.0)
     }
@@ -142,8 +157,12 @@ impl ForeignEntity {
     /// later hit on the entity gets a new one. A module holds at most
     /// `MAX_MODULE_FOREIGN_HANDLES` (8,192), so one that queries many
     /// entities should release those it's done with.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn release(self) -> Result<(), HandleError> {
-        match host::handle_release(self.0.slot as i32, self.0.generation as i32) {
+        match host::handle_release(self.0.slot.cast_signed(), self.0.generation.cast_signed()) {
             0 => Ok(()),
             code => Err(HandleError::from_code(code)),
         }
@@ -176,7 +195,7 @@ pub struct Hit {
 }
 
 impl Hit {
-    fn from_abi(hit: &QueryHit) -> Self {
+    const fn from_abi(hit: &QueryHit) -> Self {
         let target = if hit.flags & HIT_HANDLE_REFUSED != 0 || hit.handle.is_null() {
             None
         } else if hit.flags & HIT_FOREIGN != 0 {
@@ -194,7 +213,8 @@ impl Hit {
 
     /// Whether the hit entity is one this module doesn't own. True for a hit
     /// with no handle too: the module's own entities always get one.
-    pub fn is_foreign(&self) -> bool {
+    #[must_use]
+    pub const fn is_foreign(&self) -> bool {
         !matches!(self.target, Some(Target::Own(_)))
     }
 }
@@ -202,11 +222,13 @@ impl Hit {
 /// Why a query failed. See `terobit_v1_abi::ecs::physics` for each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryError {
+    /// a pointer and length reached outside guest memory
     OutOfBounds,
     /// Something in the request isn't allowed: a non-finite value, a zero
     /// direction or rotation, a distance past 10,000 m, or an excluded
     /// entity that is gone.
     BadRequest,
+    /// the hit buffer has no room
     BufferTooSmall,
     /// This stage already made `MAX_PHYSICS_QUERIES_PER_STAGE` queries.
     LimitReached,
@@ -217,7 +239,7 @@ pub enum QueryError {
 }
 
 impl QueryError {
-    fn from_code(code: i32) -> Self {
+    const fn from_code(code: i32) -> Self {
         match code {
             QUERY_OUT_OF_BOUNDS => Self::OutOfBounds,
             QUERY_BAD_REQUEST => Self::BadRequest,
@@ -240,20 +262,24 @@ impl core::error::Error for QueryError {}
 /// Why reading or releasing a handle failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandleError {
+    /// a pointer and length reached outside guest memory
     OutOfBounds,
+    /// a length didn't match the component
     BadLength,
+    /// a component id isn't known
     UnknownComponent,
     /// The entity is gone, or the handle was released.
     Stale,
     /// Only read-only handles can be released.
     NotForeign,
+    /// no physics in this runtime
     Unavailable,
     /// A code this SDK doesn't know, from a newer host.
     Other(i32),
 }
 
 impl HandleError {
-    fn from_code(code: i32) -> Self {
+    const fn from_code(code: i32) -> Self {
         match code {
             HANDLE_OUT_OF_BOUNDS => Self::OutOfBounds,
             HANDLE_BAD_LENGTH => Self::BadLength,
@@ -281,11 +307,11 @@ pub(crate) fn handle_get<C: Component + bytemuck::Pod>(
     let mut value = C::zeroed();
     let bytes = bytemuck::bytes_of_mut(&mut value);
     let code = host::handle_get(
-        handle.slot as i32,
-        handle.generation as i32,
-        C::ID as i32,
+        handle.slot.cast_signed(),
+        handle.generation.cast_signed(),
+        C::ID.cast_signed(),
         bytes.as_mut_ptr() as i32,
-        bytes.len() as i32,
+        crate::abi::i32_of(bytes.len()),
     );
     match code {
         0 => Ok(None),
@@ -294,7 +320,7 @@ pub(crate) fn handle_get<C: Component + bytemuck::Pod>(
     }
 }
 
-fn request(position: [f32; 3], filter: &QueryFilter) -> QueryRequest {
+const fn request(position: [f32; 3], filter: &QueryFilter) -> QueryRequest {
     QueryRequest {
         position,
         rotation: [0.0, 0.0, 0.0, 1.0],
@@ -309,7 +335,11 @@ fn request(position: [f32; 3], filter: &QueryFilter) -> QueryRequest {
     }
 }
 
-fn with_shape(mut request: QueryRequest, shape: &Collider, rotation: [f32; 4]) -> QueryRequest {
+const fn with_shape(
+    mut request: QueryRequest,
+    shape: &Collider,
+    rotation: [f32; 4],
+) -> QueryRequest {
     let (tag, size) = shape.shape_parts();
     request.shape = tag;
     request.size = size;
@@ -329,16 +359,16 @@ fn run(
     let mut hits = vec![QueryHit::zeroed_hit(); max.clamp(1, MAX_QUERY_HITS as usize)];
     let bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut hits);
     let code = call(
-        request as *const QueryRequest as i32,
+        std::ptr::from_ref::<QueryRequest>(request) as i32,
         bytes.as_mut_ptr() as i32,
-        bytes.len() as i32,
+        crate::abi::i32_of(bytes.len()),
     );
     if code < 0 {
         return Err(QueryError::from_code(code));
     }
-    let n = (code as usize).min(hits.len());
+    let n = crate::abi::usize_of(code).min(hits.len());
     out.clear();
-    out.extend(hits[..n].iter().map(Hit::from_abi));
+    out.extend(hits.iter().take(n).map(Hit::from_abi));
     Ok(n)
 }
 
@@ -361,6 +391,7 @@ fn first(call: Call, request: &QueryRequest) -> Result<Option<Hit>, QueryError> 
 /// The nearest collider a ray from `origin` along `direction` hits within
 /// `max_distance` meters, skipping sensors. `None` if nothing is hit, or the
 /// query failed; use [`try_raycast`] to tell those apart.
+#[must_use]
 pub fn raycast(origin: [f32; 3], direction: [f32; 3], max_distance: f32) -> Option<Hit> {
     try_raycast(origin, direction, max_distance, &QueryFilter::new())
         .ok()
@@ -368,6 +399,10 @@ pub fn raycast(origin: [f32; 3], direction: [f32; 3], max_distance: f32) -> Opti
 }
 
 /// [`raycast`] with a filter, reporting failures.
+///
+/// # Errors
+///
+/// Returns a [`QueryError`] saying what failed.
 pub fn try_raycast(
     origin: [f32; 3],
     direction: [f32; 3],
@@ -382,6 +417,10 @@ pub fn try_raycast(
 
 /// Every collider the ray passes through, nearest first, into `out` (which
 /// is cleared first). At most `MAX_QUERY_HITS` (256). Returns how many.
+///
+/// # Errors
+///
+/// Returns a [`QueryError`] saying what failed.
 pub fn raycast_all(
     origin: [f32; 3],
     direction: [f32; 3],
@@ -397,8 +436,14 @@ pub fn raycast_all(
 
 /// The first collider `shape` hits as it sweeps from `position`, turned by
 /// `rotation` (`[x, y, z, w]`), along `direction` for up to `max_distance`
-/// meters. Only the collider's shape and sizes are used. A shape that
-/// starts touching something hits it at distance 0.
+/// meters.
+///
+/// Only the collider's shape and sizes are used. A shape that starts touching
+/// something hits it at distance 0.
+///
+/// # Errors
+///
+/// Returns a [`QueryError`] saying what failed.
 pub fn shapecast(
     shape: &Collider,
     position: [f32; 3],
@@ -416,6 +461,10 @@ pub fn shapecast(
 /// Every collider touching `shape` at `position`, turned by `rotation`, in
 /// the order they were spawned, into `out` (which is cleared first). At most
 /// `MAX_QUERY_HITS` (256). Returns how many.
+///
+/// # Errors
+///
+/// Returns a [`QueryError`] saying what failed.
 pub fn overlap(
     shape: &Collider,
     position: [f32; 3],

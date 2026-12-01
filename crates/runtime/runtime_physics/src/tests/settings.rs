@@ -215,7 +215,14 @@ fn ticks_in_one_second(tick_rate: u32) -> u32 {
     app.update();
     app.world_mut().resource_mut::<Ticks>().0 = 0;
     let start = app.world().resource::<Time<Virtual>>().elapsed();
-    while app.world().resource::<Time<Virtual>>().elapsed() - start < Duration::from_secs(1) {
+    while app
+        .world()
+        .resource::<Time<Virtual>>()
+        .elapsed()
+        .checked_sub(start)
+        .unwrap()
+        < Duration::from_secs(1)
+    {
         app.update();
     }
     app.world().resource::<Ticks>().0

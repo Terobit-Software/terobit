@@ -21,55 +21,94 @@ use crate::pack::{PathError, validate_path};
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum DevFileError {
+    /// `path` isn't a valid pack path
     #[snafu(display("`{path}` isn't a valid pack path"))]
-    DevPath { path: String, source: PathError },
+    DevPath {
+        /// the path involved
+        path: String,
+        /// the error underneath
+        source: PathError,
+    },
 
+    /// failed to inspect `full_path`
     #[snafu(display("failed to inspect `{}`", full_path.display()))]
     Inspect {
+        /// the file's full path on disk
         full_path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// `full_path` is a symlink. dev directories may not contain symlinks, they
+    /// could lead outside the directory
     #[snafu(display(
         "`{}` is a symlink. dev directories may not contain symlinks, they could lead outside the directory",
         full_path.display()
     ))]
-    Symlink { full_path: PathBuf },
+    Symlink {
+        /// the file's full path on disk
+        full_path: PathBuf,
+    },
 
+    /// `full_path` is in the path of `path` but isn't a directory
     #[snafu(display(
         "`{}` is in the path of `{path}` but isn't a directory",
         full_path.display()
     ))]
-    NotADirectory { path: String, full_path: PathBuf },
+    NotADirectory {
+        /// the path involved
+        path: String,
+        /// the file's full path on disk
+        full_path: PathBuf,
+    },
 
+    /// `full_path` isn't a regular file (a directory, device, socket or pipe
+    /// can't be packed)
     #[snafu(display(
         "`{}` isn't a regular file (a directory, device, socket or pipe can't be packed)",
         full_path.display()
     ))]
-    NotAFile { full_path: PathBuf },
+    NotAFile {
+        /// the file's full path on disk
+        full_path: PathBuf,
+    },
 
+    /// failed to open `full_path`
     #[snafu(display("failed to open `{}`", full_path.display()))]
     OpenDev {
+        /// the file's full path on disk
         full_path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// `full_path` changed between being checked and being opened, refusing it
     #[snafu(display(
         "`{}` changed between being checked and being opened, refusing it",
         full_path.display()
     ))]
-    Changed { full_path: PathBuf },
+    Changed {
+        /// the file's full path on disk
+        full_path: PathBuf,
+    },
 
+    /// failed to read `full_path`
     #[snafu(display("failed to read `{}`", full_path.display()))]
     ReadDevFile {
+        /// the file's full path on disk
         full_path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 }
 
 /// where `path` lives under `root`, once every component is checked: each is
 /// a real directory or (the last) a regular file, and none is a symlink
-pub(crate) fn resolve(root: &Path, path: &str) -> Result<(PathBuf, Metadata), DevFileError> {
+///
+/// # Errors
+///
+/// Returns a [`DevFileError`] saying what failed.
+pub fn resolve(root: &Path, path: &str) -> Result<(PathBuf, Metadata), DevFileError> {
     validate_path(path).context(DevPathSnafu { path })?;
     let segments: Vec<&str> = path.split('/').collect();
     let mut full_path = root.to_path_buf();
@@ -122,7 +161,11 @@ fn same_file(checked: &Metadata, opened: &Metadata) -> bool {
 }
 
 /// opens the regular file `path` inside `root`
-pub(crate) fn open(root: &Path, path: &str) -> Result<(File, u64), DevFileError> {
+///
+/// # Errors
+///
+/// Returns a [`DevFileError`] saying what failed.
+pub fn open(root: &Path, path: &str) -> Result<(File, u64), DevFileError> {
     let (full_path, checked) = resolve(root, path)?;
     let file = File::open(&full_path).context(OpenDevSnafu {
         full_path: &full_path,
@@ -135,13 +178,21 @@ pub(crate) fn open(root: &Path, path: &str) -> Result<(File, u64), DevFileError>
 }
 
 /// the size of the regular file `path` inside `root`. only the writer needs it
+///
+/// # Errors
+///
+/// Returns a [`DevFileError`] saying what failed.
 #[cfg(any(test, feature = "writer"))]
-pub(crate) fn len(root: &Path, path: &str) -> Result<u64, DevFileError> {
+pub fn len(root: &Path, path: &str) -> Result<u64, DevFileError> {
     open(root, path).map(|(_, len)| len)
 }
 
 /// the whole regular file `path` inside `root`
-pub(crate) fn read(root: &Path, path: &str) -> Result<Vec<u8>, DevFileError> {
+///
+/// # Errors
+///
+/// Returns a [`DevFileError`] saying what failed.
+pub fn read(root: &Path, path: &str) -> Result<Vec<u8>, DevFileError> {
     let (mut file, len) = open(root, path)?;
     let full_path = root.join(path);
     let mut bytes = Vec::new();

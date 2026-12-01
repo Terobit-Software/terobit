@@ -1,6 +1,18 @@
 //! MIRROR queries against a byte vector guest: header checks, reserve, sync,
 //! writeback, and DIRECT on the same query.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "a table-driven test reads best as one function"
+)]
+#![allow(clippy::type_complexity, reason = "one-off tables of test cases")]
+
 use bevy::ecs::world::World;
 use terobit_v1_abi::ecs::{
     components::{
@@ -48,10 +60,11 @@ pub(super) fn register(h: &mut Harness, list: &[(u32, u32)]) -> u32 {
 /// Registers `list` as a query and mirrors it in `guest`.
 pub(super) fn mirror(h: &mut Harness, guest: &mut VecGuest, list: &[(u32, u32)]) -> u32 {
     let q = register(h, list);
-    let terms: Vec<(Access, ComponentKind)> = match h.state.queries.terms(q) {
-        Some(t) => t.to_vec(),
-        None => panic!("query {q} has no terms"),
-    };
+    let terms: Vec<(Access, ComponentKind)> = h
+        .state
+        .queries
+        .terms(q)
+        .map_or_else(|| panic!("query {q} has no terms"), <[_]>::to_vec);
     let header = guest.add_mirror(q, &terms);
     h.state.mirrors.register(q, header);
     q
@@ -96,10 +109,10 @@ pub(super) fn writeback(h: &mut Harness, guest: &mut VecGuest) {
 }
 
 pub(super) fn stats(h: &Harness, q: u32) -> crate::mirror::SyncStats {
-    match h.state.mirrors().get(q) {
-        Some(m) => m.stats(),
-        None => panic!("query {q} isn't mirrored"),
-    }
+    h.state.mirrors().get(q).map_or_else(
+        || panic!("query {q} isn't mirrored"),
+        super::super::mirror::Mirror::stats,
+    )
 }
 
 fn at(translation: [f32; 3]) -> transform::Transform {
@@ -264,8 +277,7 @@ fn structural_changes_move_rows_in_and_out() {
         .state
         .mirrors()
         .get(q)
-        .map(|m| m.rows().iter().map(|(h, _)| *h).collect())
-        .unwrap_or_default();
+        .map_or_default(|m| m.rows().iter().map(|(h, _)| *h).collect());
     assert_eq!(host_rows, vec![late]);
 }
 
@@ -347,7 +359,7 @@ fn bad_headers_are_rejected_and_nothing_else_is_touched() {
                         term_count: 2,
                         ..good
                     },
-                )
+                );
             }),
         ),
         (
@@ -359,7 +371,7 @@ fn bad_headers_are_rejected_and_nothing_else_is_touched() {
                         handles_ptr: end - 8,
                         ..good
                     },
-                )
+                );
             }),
         ),
         (
@@ -371,7 +383,7 @@ fn bad_headers_are_rejected_and_nothing_else_is_touched() {
                         capacity: u32::MAX,
                         ..good
                     },
-                )
+                );
             }),
         ),
         (
@@ -384,7 +396,7 @@ fn bad_headers_are_rejected_and_nothing_else_is_touched() {
                         data_ptr: good.handles_ptr + 8,
                         ..good_column
                     },
-                )
+                );
             }),
         ),
         (
@@ -397,7 +409,7 @@ fn bad_headers_are_rejected_and_nothing_else_is_touched() {
                         dirty_ptr: g.header_ptr(q) + 4,
                         ..good_column
                     },
-                )
+                );
             }),
         ),
         (
@@ -410,7 +422,7 @@ fn bad_headers_are_rejected_and_nothing_else_is_touched() {
                         data_ptr: u32::MAX - 4,
                         ..good_column
                     },
-                )
+                );
             }),
         ),
     ];
@@ -432,7 +444,7 @@ fn bad_headers_are_rejected_and_nothing_else_is_touched() {
         assert_eq!(g.header(q).writeback_code, MIRROR_BAD_HEADER, "{name}");
         // only the HOST fields of the header changed
         let hp = g.header_ptr(q) as usize;
-        let mut expected = snapshot.clone();
+        let mut expected = snapshot;
         expected[hp + 16..hp + 52].copy_from_slice(&g.memory[hp + 16..hp + 52]);
         assert!(
             expected == g.memory,
@@ -535,12 +547,7 @@ fn the_caps_fail_the_sync_without_calling_reserve() {
     let mut g = VecGuest::new(START);
     spawn_row(&mut h, 5);
     let q = register(&mut h, &[(ACCESS_READ, TRANSFORM_COMPONENT_ID)]);
-    let terms = h
-        .state
-        .queries
-        .terms(q)
-        .map(<[_]>::to_vec)
-        .unwrap_or_default();
+    let terms = h.state.queries.terms(q).map_or_default(<[_]>::to_vec);
     let header = g.add_mirror(q, &terms);
 
     h.state.mirrors = MirrorRegistry::with_limits(4, u64::MAX);
@@ -563,12 +570,7 @@ fn the_caps_fail_the_sync_without_calling_reserve() {
 
     // the byte cap counts every mirror of the module
     let q2 = register(&mut h, &[(ACCESS_WRITE, TRANSFORM_COMPONENT_ID)]);
-    let terms2 = h
-        .state
-        .queries
-        .terms(q2)
-        .map(<[_]>::to_vec)
-        .unwrap_or_default();
+    let terms2 = h.state.queries.terms(q2).map_or_default(<[_]>::to_vec);
     let header2 = g.add_mirror(q2, &terms2);
     let room = mirror_bytes(&terms, 5) + mirror_bytes(&terms2, 5);
     h.state.mirrors = MirrorRegistry::with_limits(100, room - 1);

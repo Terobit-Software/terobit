@@ -68,11 +68,11 @@ pub enum TargetArg {
 }
 
 impl TargetArg {
-    fn targets(self) -> &'static [Target] {
+    const fn targets(self) -> &'static [Target] {
         match self {
-            TargetArg::Client => &[Target::Client],
-            TargetArg::Server => &[Target::Server],
-            TargetArg::Both => &[Target::Client, Target::Server],
+            Self::Client => &[Target::Client],
+            Self::Server => &[Target::Server],
+            Self::Both => &[Target::Client, Target::Server],
         }
     }
 }
@@ -100,16 +100,24 @@ fn parse_zstd_level(value: &str) -> Result<ZstdLevel, ParseIntError> {
 /// a `--chunk-size` readers wouldn't accept
 #[derive(Debug, Snafu)]
 pub enum ChunkSizeArgError {
+    /// `value` isn't a chunk size in bytes
     #[snafu(display("`{value}` isn't a chunk size in bytes"))]
     NotANumber {
+        /// the rejected value
         value: String,
+        /// the error underneath
         source: ParseIntError,
     },
 
+    /// `size` isn't a power of two from `MIN_CHUNK_SIZE` to `MAX_CHUNK_SIZE`,
+    /// readers would reject the pack
     #[snafu(display(
         "{size} isn't a power of two from {MIN_CHUNK_SIZE} to {MAX_CHUNK_SIZE}, readers would reject the pack"
     ))]
-    OutOfRange { size: u32 },
+    OutOfRange {
+        /// size in bytes
+        size: u32,
+    },
 }
 
 /// `--chunk-size`: a number readers accept, see `is_valid_chunk_size`
@@ -122,64 +130,101 @@ fn parse_chunk_size(value: &str) -> Result<u32, ChunkSizeArgError> {
 /// pack generation stopped or one of the targets failed
 #[derive(Debug, Snafu)]
 pub enum PkgenError {
+    /// failed to set up the pack writer
     #[snafu(display("failed to set up the pack writer"))]
     SetupWriter {
+        /// the error underneath
         #[snafu(source(from(PackWriterError, Box::new)))]
         source: Box<PackWriterError>,
     },
 
+    /// failed to load the signing key and certificate
     #[snafu(display("failed to load the signing key and certificate"))]
-    LoadSigner { source: KeyFileError },
+    LoadSigner {
+        /// the error underneath
+        source: KeyFileError,
+    },
 
+    /// failed to load manifest `path`
     #[snafu(display("failed to load manifest `{}`", path.display()))]
     LoadManifest {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         #[snafu(source(from(PackWriterError, Box::new)))]
         source: Box<PackWriterError>,
     },
 
+    /// failed to create the output folder `path`
     #[snafu(display("failed to create the output folder `{}`", path.display()))]
     CreateOutDir {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// failed to name the packs from the loaded manifest
     #[snafu(display("failed to name the packs from the loaded manifest"))]
     NamePacks {
+        /// the error underneath
         #[snafu(source(from(PackWriterError, Box::new)))]
         source: Box<PackWriterError>,
     },
 
+    /// failed to read the loaded manifest to build the `target` modules
     #[snafu(display("failed to read the loaded manifest to build the {target:?} modules"))]
     ModulesManifest {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the error underneath
         #[snafu(source(from(PackWriterError, Box::new)))]
         source: Box<PackWriterError>,
     },
 
+    /// failed to build the `target` modules
     #[snafu(display("failed to build the {target:?} modules"))]
-    BuildModules { target: Target, source: ModuleError },
+    BuildModules {
+        /// the side, client or server, being read or built
+        target: Target,
+        /// the error underneath
+        source: ModuleError,
+    },
 
+    /// failed to build the `target` pack
     #[snafu(display("failed to build the {target:?} pack"))]
     BuildPack {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the error underneath
         #[snafu(source(from(PackWriterError, Box::new)))]
         source: Box<PackWriterError>,
     },
 
+    /// failed to write the `target` pack to `path`
     #[snafu(display("failed to write the {target:?} pack to `{}`", path.display()))]
     WritePack {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         #[snafu(source(from(PackWriterError, Box::new)))]
         source: Box<PackWriterError>,
     },
 
+    /// `failed` of `total` targets failed (`failed`), see the errors above for
+    /// why
     #[snafu(display(
         "{} of {total} targets failed ({failed:?}), see the errors above for why",
         failed.len()
     ))]
-    TargetsFailed { failed: Vec<Target>, total: usize },
+    TargetsFailed {
+        /// what failed
+        failed: Vec<Target>,
+        /// how many files there are
+        total: usize,
+    },
 }
 
 /// a failed target is logged and doesn't stop the other, the error only says
@@ -198,21 +243,20 @@ pub fn run(args: &PkgenArgs) -> Result<Vec<PathBuf>, PkgenError> {
         .context(SetupWriterSnafu)?
         .with_chunk_size(args.chunk_size)
         .context(SetupWriterSnafu)?;
-    match (&args.signing_key, &args.certificate) {
-        (Some(key), Some(cert)) => {
-            info!(
-                "Signing with key `{}` and certificate `{}`",
-                key.display(),
-                cert.display()
-            );
-            writer = writer.with_signer(load_pack_signer(key, cert).context(LoadSignerSnafu)?);
-        }
-        _ => warn!(
+    if let (Some(key), Some(cert)) = (&args.signing_key, &args.certificate) {
+        info!(
+            "Signing with key `{}` and certificate `{}`",
+            key.display(),
+            cert.display()
+        );
+        writer = writer.with_signer(load_pack_signer(key, cert).context(LoadSignerSnafu)?);
+    } else {
+        warn!(
             "No --signing-key and --certificate given, writing unsigned packs. Only dev builds in --dev mode load them"
-        ),
+        );
     }
     writer
-        .load_manifest(args.manifest.clone())
+        .load_manifest(&args.manifest)
         .context(LoadManifestSnafu {
             path: &args.manifest,
         })?;
@@ -276,7 +320,7 @@ fn write_pack(
         .context(WritePackSnafu { target, path })
 }
 
-fn side_name(target: Target) -> &'static str {
+const fn side_name(target: Target) -> &'static str {
     match target {
         Target::Client => "client",
         Target::Server => "server",
@@ -567,7 +611,7 @@ mod fn_tests {
             };
             match run(&args) {
                 Err(PkgenError::TargetsFailed { failed, total }) => {
-                    assert_eq!((failed.len(), total), (2, 2))
+                    assert_eq!((failed.len(), total), (2, 2));
                 }
                 other => panic!("{other:?}"),
             }

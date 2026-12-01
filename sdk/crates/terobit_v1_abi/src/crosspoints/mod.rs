@@ -10,10 +10,13 @@
 /// repeat it.
 pub const HOST_MODULE: &str = "terobit_v1";
 
+/// flushing the command buffer
 pub mod commands;
 pub mod handles;
+/// logging through the HOST
 pub mod log;
 pub mod mirror;
 pub mod physics;
 pub mod query;
+/// the window title
 pub mod window;

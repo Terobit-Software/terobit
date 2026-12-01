@@ -37,7 +37,7 @@ impl Drop for Temp {
 /// packs the client side of the dev directory `manifest` is in
 fn pack(manifest: &Path, name: &str) -> Temp {
     let mut writer = PackWriter::new();
-    writer.load_manifest(manifest.to_path_buf()).unwrap();
+    writer.load_manifest(manifest).unwrap();
     writer.build_tbpk(Target::Client).unwrap();
     let out = Temp::new(name);
     writer.write_tbpk_out(&out.0).unwrap();
@@ -58,7 +58,7 @@ impl AssetLoader for BytesLoader {
     async fn load(
         &self,
         reader: &mut dyn Reader,
-        _: &(),
+        (): &(),
         _: &mut LoadContext<'_>,
     ) -> Result<Bytes, Self::Error> {
         let mut bytes = Vec::new();

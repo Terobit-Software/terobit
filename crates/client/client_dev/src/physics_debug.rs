@@ -29,6 +29,7 @@ struct SensorGizmos;
 /// whether the wireframes are drawn
 #[derive(Resource, Debug, Clone, Copy)]
 pub struct PhysicsDebug {
+    /// whether the wireframes are drawn
     pub on: bool,
 }
 
@@ -105,6 +106,10 @@ type Colliders<'w, 's> = Query<
     ),
 >;
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 fn draw(
     debug: Res<PhysicsDebug>,
     colliders: Colliders,
@@ -120,7 +125,12 @@ fn draw(
             physics
                 .body_handle(entity)
                 .and_then(|handle| physics.rapier().bodies.get(handle))
-                .is_some_and(|body| body.is_sleeping())
+                // rapier3d is not a direct dependency, so its method path
+                // cannot be named here
+                .is_some_and(
+                    #[allow(clippy::redundant_closure_for_method_calls)]
+                    |body| body.is_sleeping(),
+                )
         })
     };
     for (entity, collider, transform, body) in &colliders {

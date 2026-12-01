@@ -1,3 +1,7 @@
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
 use bevy::ecs::world::World;
 use terobit_v1_abi::handles::{HANDLE_POOL_CAPACITY, HANDLE_POOL_LEN, Handle};
 

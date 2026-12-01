@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::registry::{PackFileError, PackRegistry};
 
 /// the `pack://` asset source. its paths are pack paths, like `meshes/mesh.obj`
-pub(crate) struct PackAssetReader(pub(crate) PackRegistry);
+pub struct PackAssetReader(pub(crate) PackRegistry);
 
 /// a pack path as the registry's `&str`. a path that isn't utf-8 can't be in
 /// a pack
@@ -41,10 +41,18 @@ impl AssetReader for PackAssetReader {
         }
     }
 
+    #[allow(
+        clippy::unused_async_trait_impl,
+        reason = "bevy's AssetReader trait is async"
+    )]
     async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
         Err::<VecReader, _>(AssetReaderError::NotFound(path.into())) // no .meta files in packs
     }
 
+    #[allow(
+        clippy::unused_async_trait_impl,
+        reason = "bevy's AssetReader trait is async"
+    )]
     async fn read_directory<'a>(
         &'a self,
         path: &'a Path,
@@ -59,6 +67,10 @@ impl AssetReader for PackAssetReader {
         Ok(Box::new(stream::iter(children)))
     }
 
+    #[allow(
+        clippy::unused_async_trait_impl,
+        reason = "bevy's AssetReader trait is async"
+    )]
     async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
         let pack_path = pack_path(path)?;
         let source = self.0.source();
@@ -77,7 +89,7 @@ mod tests {
     use super::*;
     use bevy::tasks::block_on;
 
-    fn not_found<T>(result: Result<T, AssetReaderError>) -> bool {
+    fn not_found<T>(result: &Result<T, AssetReaderError>) -> bool {
         matches!(result, Err(AssetReaderError::NotFound(_)))
     }
 
@@ -86,10 +98,13 @@ mod tests {
         let reader = PackAssetReader(PackRegistry::default());
         for path in ["", "a.txt", "meshes", "../x", "/"] {
             let path = Path::new(path);
-            assert!(not_found(block_on(reader.read(path))), "{path:?}");
-            assert!(not_found(block_on(reader.read_meta(path))), "{path:?}");
-            assert!(not_found(block_on(reader.read_directory(path))), "{path:?}");
-            assert!(not_found(block_on(reader.is_directory(path))), "{path:?}");
+            assert!(not_found(&block_on(reader.read(path))), "{path:?}");
+            assert!(not_found(&block_on(reader.read_meta(path))), "{path:?}");
+            assert!(
+                not_found(&block_on(reader.read_directory(path))),
+                "{path:?}"
+            );
+            assert!(not_found(&block_on(reader.is_directory(path))), "{path:?}");
         }
     }
 
@@ -100,8 +115,8 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let reader = PackAssetReader(PackRegistry::default());
         let path = Path::new(OsStr::from_bytes(b"meshes/\xff\xfe.obj"));
-        assert!(not_found(block_on(reader.read(path))));
-        assert!(not_found(block_on(reader.read_directory(path))));
-        assert!(not_found(block_on(reader.is_directory(path))));
+        assert!(not_found(&block_on(reader.read(path))));
+        assert!(not_found(&block_on(reader.read_directory(path))));
+        assert!(not_found(&block_on(reader.is_directory(path))));
     }
 }

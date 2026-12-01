@@ -9,6 +9,7 @@
 //! mapped and nothing is read from disk twice
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::ops::RangeInclusive;
 use std::path::Path;
@@ -32,7 +33,19 @@ use crate::pack::{
     Target, validate_path,
 };
 use crate::readers::signature::verify_pack_signature;
-use crate::readers::tbpk::*;
+use crate::readers::tbpk::{
+    AllocateSnafu, ChunkHashMismatchSnafu, ChunkOutOfOrderSnafu, ChunkPastDataSnafu,
+    ChunkRawLenSnafu, CompressedNotSmallerSnafu, DecodeSectionSnafu, DecompressSnafu,
+    DecompressedLenSnafu, DuplicateIdSnafu, EmptyFileLocationSnafu, FileCountMismatchSnafu,
+    FileIndexOutOfRangeSnafu, FileNotFoundSnafu, FilePastChunksSnafu, FileStartOutsideChunkSnafu,
+    FilesNotSortedSnafu, HeaderSnafu, IndexHashMismatchSnafu, IndexLenMismatchSnafu,
+    InvalidChunkSizeSnafu, InvalidFilePathSnafu, InvalidPhysicsSnafu, ManifestTooLargeSnafu,
+    MetadataSnafu, ModuleNotWasmSnafu, NoSuchFileSnafu, NonCanonicalSnafu, NotAFileSnafu,
+    OpenSnafu, PackReadError, RangeOutOfFileSnafu, ReadChunkSnafu, ReadSectionSnafu,
+    SectionHeaderSnafu, SectionOutOfPlaceSnafu, SectionOverflowSnafu, SectionsDontFillFileSnafu,
+    SignatureTooLargeSnafu, TocTruncatedSnafu, TooLargeForMemorySnafu, TrailingBytesSnafu,
+    UncompressedLenMismatchSnafu, UnsignedNotAllowedSnafu, WrongTargetSnafu,
+};
 use crate::{HeaderReadError, RuntimePackConfig};
 
 /// `.tbpk` versions this build reads
@@ -41,8 +54,10 @@ const TBPK_VERSIONS: RangeInclusive<u16> = 1..=TBPK_CURRENT_VERSION;
 const TBMAN_VERSIONS: RangeInclusive<u16> = 1..=TBMAN_CURRENT_VERSION;
 
 /// a `.tbpk` file whose header, table of contents, signature, manifest and
-/// index have been checked. file data is read chunk by chunk with `read_file` and
-/// `read_range`, which take `&self` so reads can run in parallel
+/// index have been checked.
+///
+/// file data is read chunk by chunk with `read_file` and `read_range`, which
+/// take `&self` so reads can run in parallel
 pub struct TbpkArchive {
     /// only ever read with positional reads, never seeked
     file: PackSource,
@@ -78,6 +93,10 @@ impl std::fmt::Debug for TbpkArchive {
 impl TbpkArchive {
     /// opens the pack at `path` for the `target` side and checks everything
     /// "reading a pack" lists, except the license
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackReadError`] saying what failed.
     #[tracing::instrument(skip_all, fields(pack = %path.display(), ?target))]
     pub fn open(
         path: &Path,
@@ -116,6 +135,10 @@ impl TbpkArchive {
 
     /// opens a pack held in memory, for tests and fuzzing. every check is the
     /// same as `open`'s, `path` only names the pack in errors
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackReadError`] saying what failed.
     #[cfg(any(test, feature = "fuzzing"))]
     pub fn open_bytes(
         bytes: Vec<u8>,
@@ -145,7 +168,7 @@ impl TbpkArchive {
         // header. a file shorter than the header reads as zeros past its end,
         // and `read_checked` rejects it on its length before looking at them
         let mut header_bytes = [0u8; HEADER_LEN as usize];
-        let have = file_len.min(u64::from(HEADER_LEN)) as usize;
+        let have = crate::convert::usize_of(file_len.min(u64::from(HEADER_LEN)));
         if let Some(head) = header_bytes.get_mut(..have) {
             file.read_exact_at(head, 0).context(ReadSectionSnafu {
                 section: "header",
@@ -195,28 +218,36 @@ impl TbpkArchive {
         self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn header(&self) -> &CommonHeader {
+    /// the pack's common header
+    pub const fn header(&self) -> &CommonHeader {
         &self.header
     }
 
-    pub fn toc(&self) -> &TableOfContents {
+    /// the pack's table of contents
+    pub const fn toc(&self) -> &TableOfContents {
         &self.toc
     }
 
-    pub fn manifest(&self) -> &ManifestV1 {
+    /// the pack's verified manifest
+    pub const fn manifest(&self) -> &ManifestV1 {
         &self.manifest
     }
 
-    pub fn index(&self) -> &IndexV1 {
+    /// the pack's verified index
+    pub const fn index(&self) -> &IndexV1 {
         &self.index
     }
 
     /// the verified signature, `None` if the pack is unsigned
-    pub fn signature(&self) -> Option<&SignatureV1> {
+    pub const fn signature(&self) -> Option<&SignatureV1> {
         self.signature.as_ref()
     }
 
     /// the whole file at `path`, a path from the manifest's `files`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackReadError`] saying what failed.
     pub fn read_file(&self, path: &str) -> Result<Vec<u8>, PackReadError> {
         let file = self
             .manifest
@@ -231,6 +262,10 @@ impl TbpkArchive {
     /// `len` bytes from `offset` in file number `file` (its position in the
     /// manifest's `files`). reads, hashes and decompresses every chunk the
     /// range touches
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackReadError`] saying what failed.
     pub fn read_range(&self, file: usize, offset: u64, len: u64) -> Result<Vec<u8>, PackReadError> {
         let files = self.manifest.files.len();
         let entry = self
@@ -297,11 +332,11 @@ impl TbpkArchive {
                 .get(chunk)
                 .copied()
                 .with_context(past_chunks)?;
-            let within = (pos - chunk_start) as usize;
-            let wanted = (len - out.len() as u64) as usize;
+            let within = crate::convert::usize_of(pos - chunk_start);
+            let wanted = crate::convert::usize_of(len - out.len() as u64);
             let bytes = raw
                 .get(within..)
-                .map(|rest| &rest[..rest.len().min(wanted)])
+                .map(|rest| rest.get(..wanted).unwrap_or(rest))
                 .filter(|bytes| !bytes.is_empty())
                 .with_context(past_chunks)?;
             out.try_reserve(bytes.len()).context(AllocateSnafu {
@@ -326,7 +361,7 @@ impl TbpkArchive {
         let entry = self.index.chunks.get(chunk).context(FilePastChunksSnafu {
             path: String::new(),
             size: 0u64,
-            first_chunk: chunk as u32,
+            first_chunk: crate::convert::u32_of(chunk),
             offset_in_chunk: 0u32,
         })?;
         let offset =
@@ -403,7 +438,7 @@ fn read_toc(
     let toc_end = toc_start + TOC_LEN;
     ensure!(toc_end <= file_len, TocTruncatedSnafu { file_len, toc_end });
 
-    let mut bytes = [0u8; TOC_LEN as usize];
+    let mut bytes = [0u8; crate::pack::TOC_BYTES];
     file.read_exact_at(&mut bytes, toc_start)
         .context(ReadSectionSnafu {
             section: "table of contents",
@@ -625,6 +660,10 @@ fn read_index(
 }
 
 /// the index rules in docs/formats/tbpk/v1.md
+#[allow(
+    clippy::too_many_lines,
+    reason = "one ordered list of index checks; each relies on the ones before it"
+)]
 pub(super) fn check_index(
     index: &IndexV1,
     manifest: &ManifestV1,
@@ -835,15 +874,19 @@ fn with_capacity(len: u64, what: &'static str) -> Result<Vec<u8>, PackReadError>
 fn zeroed(len: u64, what: &'static str) -> Result<Vec<u8>, PackReadError> {
     let mut bytes = with_capacity(len, what)?;
     // fits, `with_capacity` checked it converts
-    bytes.resize(len as usize, 0);
+    bytes.resize(crate::convert::usize_of(len), 0);
     Ok(bytes)
 }
 
 /// lowercase hex, for hashes in errors
 pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
 }
 
-#[cfg(all(test, feature = "writer"))]
+#[cfg(test)]
+#[cfg(feature = "writer")]
 #[path = "archive_tests.rs"]
 mod tests;

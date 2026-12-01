@@ -12,9 +12,12 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ExternalForce {
+    /// the force, in N
     pub force: [f32; 3],
+    /// the torque, in N·m
     pub torque: [f32; 3],
 }
+/// the component id of [`ExternalForce`]
 pub const EXTERNAL_FORCE_COMPONENT_ID: u32 = 9;
 const _: () = assert!(core::mem::size_of::<ExternalForce>() == 24);
 
@@ -34,9 +37,12 @@ const _: () = assert!(core::mem::size_of::<ExternalForce>() == 24);
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ExternalImpulse {
+    /// the impulse, in N·s
     pub linear: [f32; 3],
+    /// the angular impulse, in N·m·s
     pub angular: [f32; 3],
 }
+/// the component id of [`ExternalImpulse`]
 pub const EXTERNAL_IMPULSE_COMPONENT_ID: u32 = 10;
 const _: () = assert!(core::mem::size_of::<ExternalImpulse>() == 24);
 

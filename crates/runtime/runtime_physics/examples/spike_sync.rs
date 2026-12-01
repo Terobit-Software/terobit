@@ -12,6 +12,11 @@
 //! cargo run --profile release-dev -p runtime_physics --example spike_sync
 //! ```
 
+#![allow(
+    clippy::print_stdout,
+    reason = "an example reports its results on stdout"
+)]
+
 mod common;
 
 use std::time::Instant;

@@ -56,11 +56,17 @@ fn module_name(sandbox: Option<&RuntimeSandboxResource>, id: ModuleId) -> String
                 .iter()
                 .find(|module| module.store.data().id() == id)
         })
-        .map(|module| format!("`{}`", module.name))
-        .unwrap_or_else(|| format!("#{}", id.0))
+        .map_or_else(
+            || format!("#{}", id.0),
+            |module| format!("`{}`", module.name),
+        )
 }
 
 /// names the module whose entity physics removed
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 pub fn on_physics_removed(
     event: On<PhysicsRemoved>,
     owned: Query<&ModuleOwned>,
@@ -214,15 +220,12 @@ pub fn watch(world: &mut World) {
             )
         };
         if over == PHYSICS_WATCHDOG_WARN_TICKS {
-            match top {
-                Some((module, cost)) => warn!(
-                    "Physics steps have taken {smoothed:?} on average for {over} ticks, over the {budget:?} budget: {}",
-                    describe(module, cost)
-                ),
-                None => warn!(
-                    "Physics steps have taken {smoothed:?} on average for {over} ticks, over the {budget:?} budget, and no module owns the bodies"
-                ),
-            }
+            if let Some((module, cost)) = top { warn!(
+                "Physics steps have taken {smoothed:?} on average for {over} ticks, over the {budget:?} budget: {}",
+                describe(module, cost)
+            ); } else { warn!(
+                "Physics steps have taken {smoothed:?} on average for {over} ticks, over the {budget:?} budget, and no module owns the bodies"
+            ); }
             return;
         }
         // past the poison threshold: the top module, if it dominates

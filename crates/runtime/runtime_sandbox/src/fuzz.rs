@@ -33,6 +33,11 @@
 //!
 //! Built for tests and with the `fuzzing` feature only.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use arbitrary::Arbitrary;
 use terobit_v1_abi::ecs::components::{
     body::{self, RIGID_BODY_COMPONENT_ID},
@@ -72,11 +77,12 @@ pub enum F {
 }
 
 impl F {
+    #[must_use]
     pub fn get(self) -> f32 {
         match self {
-            F::Small(n) => f32::from(n) / 4.0,
-            F::Bits(bits) => f32::from_bits(bits),
-            F::Special(s) => [
+            Self::Small(n) => f32::from(n) / 4.0,
+            Self::Bits(bits) => f32::from_bits(bits),
+            Self::Special(s) => [
                 0.0,
                 -0.0,
                 f32::NAN,
@@ -97,14 +103,15 @@ pub struct Comp {
     pub kind: u8,
     pub f: [F; 10],
     /// Mesh shape, light shadows, body kind and flags, collider shape,
-    /// sensor and report_events; the unknown id otherwise.
+    /// sensor and `report_events`; the unknown id otherwise.
     pub tag: u8,
     /// Drop this many bytes off the end (mostly 0).
     pub torn: u8,
 }
 
 /// The known component `kind` picks, if any.
-pub fn kind_of(kind: u8) -> Option<ComponentKind> {
+#[must_use]
+pub const fn kind_of(kind: u8) -> Option<ComponentKind> {
     Some(match kind {
         0 => ComponentKind::Transform,
         1 => ComponentKind::Mesh,
@@ -122,11 +129,12 @@ pub fn kind_of(kind: u8) -> Option<ComponentKind> {
 
 impl Comp {
     /// The record's component id.
+    #[must_use]
     pub fn id(&self) -> u32 {
-        match kind_of(self.kind) {
-            Some(kind) => kind.id(),
-            None => 11 + u32::from(self.tag),
-        }
+        kind_of(self.kind).map_or_else(
+            || 11 + u32::from(self.tag),
+            super::commands::util::decode_components::ComponentKind::id,
+        )
     }
 
     /// The component's data, in the ABI layout of `kind` (its own kind if
@@ -227,6 +235,7 @@ impl Comp {
     }
 
     /// The `id, len, data` record SPAWN and INSERT take.
+    #[must_use]
     pub fn record(&self) -> Vec<u8> {
         let data = self.data_as(None);
         let mut out = self.id().to_le_bytes().to_vec();
@@ -288,7 +297,7 @@ pub enum Op {
         at: u16,
         bytes: Vec<u8>,
     },
-    /// A physics query on both sides: `kind` picks raycast, raycast_all,
+    /// A physics query on both sides: `kind` picks raycast, `raycast_all`,
     /// shapecast or overlap; `f` is the position, direction, max distance
     /// and shape sizes; `tag` the shape and whether to turn it; `flags` the
     /// request flags; `exclude` a held handle; `capacity` the hits that fit.

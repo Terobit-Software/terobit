@@ -64,38 +64,68 @@ use layout::{Layout, LayoutError, mirror_bytes, read_layout, span};
 /// `sync_code` or `writeback_code` the guest sees.
 #[derive(Debug, Snafu)]
 pub enum MirrorError {
+    /// mirror header is invalid
     #[snafu(display("mirror header is invalid"))]
-    BadHeader { source: LayoutError },
+    BadHeader {
+        /// the error underneath
+        source: LayoutError,
+    },
 
+    /// mirror needs `rows` rows, the max is `max`
     #[snafu(display("mirror needs {rows} rows, the max is {max}"))]
-    TooManyRows { rows: usize, max: u32 },
+    TooManyRows {
+        /// number of rows
+        rows: usize,
+        /// the largest allowed
+        max: u32,
+    },
 
+    /// module mirrors need `bytes` bytes, the max is `max`
     #[snafu(display("module mirrors need {bytes} bytes, the max is {max}"))]
-    TooManyBytes { bytes: u64, max: u64 },
+    TooManyBytes {
+        /// size in bytes
+        bytes: u64,
+        /// the largest allowed
+        max: u64,
+    },
 
+    /// guest has no mirror reserve export
     #[snafu(display("guest has no mirror reserve export"))]
     ReserveMissing,
 
+    /// guest mirror reserve export returned `code`
     #[snafu(display("guest mirror reserve export returned {code}"))]
-    ReserveRefused { code: i32 },
+    ReserveRefused {
+        /// the status code
+        code: i32,
+    },
 
+    /// after reserving, capacity is `capacity` but `rows` rows are needed
     #[snafu(display("after reserving, capacity is {capacity} but {rows} rows are needed"))]
-    CapacityTooSmall { capacity: u32, rows: usize },
+    CapacityTooSmall {
+        /// the capacity available
+        capacity: u32,
+        /// number of rows
+        rows: usize,
+    },
 
+    /// mirror is busy during a flush
     #[snafu(display("mirror is busy during a flush"))]
     Busy,
 }
 
 impl MirrorError {
-    pub fn code(&self) -> i32 {
+    /// the `MIRROR_*` status code the guest sees for this error
+    #[must_use]
+    pub const fn code(&self) -> i32 {
         match self {
-            MirrorError::BadHeader { .. } => MIRROR_BAD_HEADER,
-            MirrorError::TooManyRows { .. } => MIRROR_TOO_MANY_ROWS,
-            MirrorError::TooManyBytes { .. } => MIRROR_TOO_MANY_BYTES,
-            MirrorError::ReserveMissing
-            | MirrorError::ReserveRefused { .. }
-            | MirrorError::CapacityTooSmall { .. } => MIRROR_RESERVE_FAILED,
-            MirrorError::Busy => MIRROR_BUSY,
+            Self::BadHeader { .. } => MIRROR_BAD_HEADER,
+            Self::TooManyRows { .. } => MIRROR_TOO_MANY_ROWS,
+            Self::TooManyBytes { .. } => MIRROR_TOO_MANY_BYTES,
+            Self::ReserveMissing | Self::ReserveRefused { .. } | Self::CapacityTooSmall { .. } => {
+                MIRROR_RESERVE_FAILED
+            }
+            Self::Busy => MIRROR_BUSY,
         }
     }
 }
@@ -104,7 +134,9 @@ impl MirrorError {
 #[derive(Debug, Snafu)]
 #[snafu(display("guest mirror reserve export trapped for query {query}"))]
 pub struct ReserveTrapped {
+    /// the query whose mirror was being grown
     pub query: u32,
+    /// the trap
     pub source: wasmtime::Error,
 }
 
@@ -121,8 +153,13 @@ pub enum ReserveError {
 /// mirror. Memory may move when the guest grows, so it is fetched again after
 /// every reserve.
 pub trait MirrorGuest {
+    /// the guest's linear memory as it is now
     fn memory(&mut self) -> &mut [u8];
     /// Calls the reserve export: `Ok` with its return value.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ReserveError`] saying what failed.
     fn reserve(&mut self, query: u32, rows: u32) -> Result<i32, ReserveError>;
 }
 
@@ -133,6 +170,7 @@ pub struct SyncStats {
     pub full: bool,
     /// Rows appended and removed.
     pub added: u32,
+    /// rows the sync removed
     pub removed: u32,
     /// Component values copied into the guest, summed over columns.
     pub copied: u32,
@@ -174,20 +212,27 @@ impl Mirror {
         }
     }
 
-    pub fn query(&self) -> u32 {
+    /// the query this mirrors
+    #[must_use]
+    pub const fn query(&self) -> u32 {
         self.query
     }
 
-    pub fn header_ptr(&self) -> u32 {
+    /// where the mirror's header is in guest memory
+    #[must_use]
+    pub const fn header_ptr(&self) -> u32 {
         self.header_ptr
     }
 
     /// The rows as the host has them, in the order the guest sees them.
+    #[must_use]
     pub fn rows(&self) -> &[(Handle, Entity)] {
         &self.rows
     }
 
-    pub fn stats(&self) -> SyncStats {
+    /// what the last sync did
+    #[must_use]
+    pub const fn stats(&self) -> SyncStats {
         self.stats
     }
 }
@@ -208,7 +253,8 @@ impl Default for MirrorRegistry {
 
 impl MirrorRegistry {
     /// A registry with custom caps, for tests and benches.
-    pub fn with_limits(max_rows: u32, max_bytes: u64) -> Self {
+    #[must_use]
+    pub const fn with_limits(max_rows: u32, max_bytes: u64) -> Self {
         Self {
             mirrors: Vec::new(),
             max_rows,
@@ -216,14 +262,20 @@ impl MirrorRegistry {
         }
     }
 
-    pub fn len(&self) -> usize {
+    /// how many mirrors are registered
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.mirrors.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    /// whether no mirrors are registered
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.mirrors.is_empty()
     }
 
+    /// the mirror of `query`, if it has one
+    #[must_use]
     pub fn get(&self, query: u32) -> Option<&Mirror> {
         self.mirrors.iter().find(|m| m.query == query)
     }
@@ -243,8 +295,11 @@ impl MirrorRegistry {
 
 /// What a sync needs from the module that isn't in guest memory.
 pub struct ModuleView<'a> {
+    /// the module being synced
     pub module: ModuleId,
+    /// the module's handle table
     pub table: &'a HandleTable,
+    /// the module's registered queries
     pub queries: &'a QueryRegistry,
 }
 
@@ -267,6 +322,10 @@ fn member(
 ///
 /// `flush` skips mirrors the guest marked busy. Only a trap in the reserve
 /// export is an error; everything else is reported in the mirror's header.
+///
+/// # Errors
+///
+/// Returns a [`ReserveTrapped`] saying what failed.
 pub fn sync_mirrors(
     world: &mut World,
     view: &ModuleView,
@@ -276,8 +335,7 @@ pub fn sync_mirrors(
 ) -> Result<(), ReserveTrapped> {
     let journal = world
         .get_resource_mut::<ModuleStructureLog>()
-        .map(|mut log| log.take(view.module))
-        .unwrap_or_default();
+        .map_or_default(|mut log| log.take(view.module));
     for index in 0..mirrors.mirrors.len() {
         sync_at(world, view, mirrors, index, guest, &journal, flush)?;
     }
@@ -286,6 +344,10 @@ pub fn sync_mirrors(
 
 /// Syncs the mirror of `query` alone, e.g. right after it's registered. The
 /// journal is left for the next [`sync_mirrors`].
+///
+/// # Errors
+///
+/// Returns a [`ReserveTrapped`] saying what failed.
 pub fn sync_mirror(
     world: &mut World,
     view: &ModuleView,
@@ -358,7 +420,12 @@ fn sync_at(
             e.code()
         }
     };
-    put_u32(guest.memory(), m.header_ptr, field::SYNC_CODE, code as u32);
+    put_u32(
+        guest.memory(),
+        m.header_ptr,
+        field::SYNC_CODE,
+        code.cast_unsigned(),
+    );
     Ok(code)
 }
 
@@ -369,7 +436,7 @@ enum SyncFailure {
 
 impl From<MirrorError> for SyncFailure {
     fn from(e: MirrorError) -> Self {
-        SyncFailure::Mirror(e)
+        Self::Mirror(e)
     }
 }
 
@@ -383,6 +450,10 @@ fn layout_of(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one mirror sync: reserve, write rows, publish; the steps share guest state"
+)]
 fn sync_one(
     world: &mut World,
     view: &ModuleView,
@@ -419,7 +490,7 @@ fn sync_one(
         }
         .into());
     }
-    let bytes = mirror_bytes(terms, rows as u32);
+    let bytes = mirror_bytes(terms, crate::abi::u32_of(rows));
     if others.saturating_add(bytes) > max_bytes {
         return Err(MirrorError::TooManyBytes {
             bytes: others.saturating_add(bytes),
@@ -429,7 +500,7 @@ fn sync_one(
     }
 
     if (layout.capacity as usize) < rows {
-        match guest.reserve(m.query, rows as u32) {
+        match guest.reserve(m.query, crate::abi::u32_of(rows)) {
             Ok(0) => {}
             Ok(code) => return Err(MirrorError::ReserveRefused { code }.into()),
             Err(ReserveError::Missing) => return Err(MirrorError::ReserveMissing.into()),
@@ -537,11 +608,16 @@ fn sync_one(
     let memory = guest.memory();
     let flags = if full { MIRROR_FLAG_RESYNCED } else { 0 };
     let (added, removed) = if full {
-        (m.rows.len() as u32, 0)
+        (crate::abi::u32_of(m.rows.len()), 0)
     } else {
         (added, removed)
     };
-    put_u32(memory, m.header_ptr, field::LEN, m.rows.len() as u32);
+    put_u32(
+        memory,
+        m.header_ptr,
+        field::LEN,
+        crate::abi::u32_of(m.rows.len()),
+    );
     put_u32(memory, m.header_ptr, field::FLAGS, flags);
     put_u32(memory, m.header_ptr, field::ADDED, added);
     put_u32(memory, m.header_ptr, field::REMOVED, removed);
@@ -573,7 +649,7 @@ fn rebuild(
     m.rows = matching_rows(world, view.module, view.table, &kinds);
     m.index.clear();
     for (row, (_, entity)) in m.rows.iter().enumerate() {
-        m.index.insert(*entity, row as u32);
+        m.index.insert(*entity, crate::abi::u32_of(row));
     }
 }
 
@@ -596,7 +672,7 @@ fn apply_journal(
         let now = member(world, view, terms, entity);
         match (m.index.get(&entity).copied(), now) {
             (None, Some(handle)) => {
-                let row = m.rows.len() as u32;
+                let row = crate::abi::u32_of(m.rows.len());
                 m.rows.push((handle, entity));
                 m.index.insert(entity, row);
                 fresh.push(row);
@@ -643,8 +719,8 @@ enum Pick {
 impl Pick {
     fn wants(self, changed: Tick) -> bool {
         match self {
-            Pick::All => true,
-            Pick::Changed { last, echo, now } => {
+            Self::All => true,
+            Self::Changed { last, echo, now } => {
                 changed.is_newer_than(last, now) && Some(changed) != echo
             }
         }
@@ -747,7 +823,7 @@ fn put_value(memory: &mut [u8], data: u32, row: u32, value: &[u8]) {
 
 fn put_handle(memory: &mut [u8], handles: u32, row: usize, handle: Handle) {
     let bytes: [u8; HANDLE_LEN] = handle.to_le_bytes();
-    put_value(memory, handles, row as u32, &bytes);
+    put_value(memory, handles, crate::abi::u32_of(row), &bytes);
 }
 
 /// Offsets of the HOST fields of [`MirrorHeader`].
@@ -781,9 +857,13 @@ fn put_u32(memory: &mut [u8], header: u32, offset: usize, value: u32) {
 /// What the last writeback of a mirror did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WritebackStatus {
+    /// 0, or why the writeback or its first bad row was rejected
     pub code: i32,
+    /// dirty rows applied
     pub written: u32,
+    /// dirty rows rejected
     pub rejected: u32,
+    /// the first rejected row, `MIRROR_NO_ROW` if none
     pub first_bad_row: u32,
 }
 
@@ -814,7 +894,7 @@ pub fn writeback_mirrors(
             memory,
             m.header_ptr,
             field::WRITEBACK_CODE,
-            status.code as u32,
+            status.code.cast_unsigned(),
         );
         put_u32(memory, m.header_ptr, field::WRITTEN, status.written);
         put_u32(memory, m.header_ptr, field::REJECTED, status.rejected);
@@ -894,8 +974,8 @@ fn writeback_one(
                     Ok(()) => status.written += 1,
                     Err(code) => {
                         status.rejected += 1;
-                        if (row as u32) < status.first_bad_row {
-                            status.first_bad_row = row as u32;
+                        if (crate::abi::u32_of(row)) < status.first_bad_row {
+                            status.first_bad_row = crate::abi::u32_of(row);
                             status.code = code;
                         }
                     }

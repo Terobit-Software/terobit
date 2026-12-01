@@ -1,5 +1,14 @@
 //! velocity, forces and impulses through the sync
 
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::suboptimal_flops,
+    reason = "expected values are written as the formula they check"
+)]
+
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::{Entity, World};
 use bevy_math::Vec3;

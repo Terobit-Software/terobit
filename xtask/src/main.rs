@@ -54,20 +54,40 @@ enum Command {
 /// a task failed
 #[derive(Debug, Snafu)]
 enum TaskError {
+    /// run failed
     #[snafu(display("run failed"))]
-    Run { source: run::RunError },
+    Run {
+        /// the error underneath
+        source: run::RunError,
+    },
 
+    /// regen failed
     #[snafu(display("regen failed"))]
-    Regen { source: regen::RegenError },
+    Regen {
+        /// the error underneath
+        source: regen::RegenError,
+    },
 
+    /// pkgen failed
     #[snafu(display("pkgen failed"))]
-    Pkgen { source: pkgen::PkgenError },
+    Pkgen {
+        /// the error underneath
+        source: pkgen::PkgenError,
+    },
 
+    /// keygen failed
     #[snafu(display("keygen failed"))]
-    Keygen { source: keygen::KeygenError },
+    Keygen {
+        /// the error underneath
+        source: keygen::KeygenError,
+    },
 
+    /// root failed
     #[snafu(display("root failed"))]
-    Root { source: root::RootError },
+    Root {
+        /// the error underneath
+        source: root::RootError,
+    },
 }
 
 fn main() -> ExitCode {
@@ -86,7 +106,7 @@ fn main() -> ExitCode {
             .context(KeygenSnafu),
         Command::Keygen(args) => keygen::run(&args).map(drop).context(KeygenSnafu),
         Command::Root(command) => root::run(&command).context(RootSnafu),
-        Command::Regen(args) => regen::run(args).context(RegenSnafu),
+        Command::Regen(args) => regen::run(&args).context(RegenSnafu),
     };
 
     match result {

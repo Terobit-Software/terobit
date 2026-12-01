@@ -17,6 +17,19 @@
 //!   verified, its bytes are exactly the oracle's, and a read whose chunks all
 //!   verified and decompressed must succeed
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::missing_panics_doc,
+    reason = "test helper: panicking is how it reports failure"
+)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "a table-driven test reads best as one function"
+)]
+
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -307,7 +320,7 @@ fn build(manifest: &Path, target: Target, chunk_size: u32, signed: bool) -> Opti
     if signed {
         writer = writer.with_signer(signer()?);
     }
-    writer.load_manifest(manifest.to_path_buf()).ok()?;
+    writer.load_manifest(manifest).ok()?;
     writer.build_tbpk(target).ok()?;
     let out = std::env::temp_dir().join(format!(
         "terobit_fuzz_base_{}_{target:?}_{chunk_size}_{signed}.tbpk",
@@ -424,6 +437,7 @@ fn bases() -> &'static [Base] {
 
 /// the seed packs, named, for the `pack_open` corpus and the regression
 /// tests
+#[must_use]
 pub fn seed_packs() -> Vec<(&'static str, Vec<u8>)> {
     bases().iter().map(|b| (b.name, b.bytes.clone())).collect()
 }
@@ -456,133 +470,234 @@ impl Parts {
 /// a change to one part of a pack, applied before it's put back together
 #[derive(Arbitrary, Debug)]
 pub enum Edit {
+    /// sets a manifest file's size
     FileSize {
+        /// which file, modulo the file count
         file: u16,
+        /// the new size in bytes
         size: u64,
     },
+    /// adds to a manifest file's size, wrapping
     FileSizeAdd {
+        /// which file, modulo the file count
         file: u16,
+        /// the amount added
         delta: i32,
     },
+    /// renames a manifest file
     FilePath {
+        /// which file, modulo the file count
         file: u16,
+        /// the new path
         path: String,
     },
+    /// swaps two manifest files
     SwapFiles {
+        /// one file, modulo the file count
         a: u16,
+        /// the other file, modulo the file count
         b: u16,
     },
+    /// removes a manifest file
     DropFile {
+        /// which file, modulo the file count
         file: u16,
     },
+    /// duplicates a manifest file
     DupFile {
+        /// which file, modulo the file count
         file: u16,
     },
+    /// points an asset at another file index
     AssetFile {
+        /// which asset, modulo the asset count
         asset: u16,
+        /// the file index it now names
         file: u32,
     },
+    /// renames an asset
     AssetId {
+        /// which asset, modulo the asset count
         asset: u16,
+        /// the new id
         id: String,
     },
+    /// points a module at another file index
     ModuleFile {
+        /// which module, modulo the module count
         module: u16,
+        /// the file index it now names
         file: u32,
     },
+    /// sets the side the manifest is for
     Target {
+        /// the server side if set, else the client
         server: bool,
     },
+    /// sets the manifest's realm id
     RealmId(u64),
+    /// sets the physics tick rate
     TickRate(u32),
     /// raw bits, so every nan and infinity can come up
     Gravity([u32; 3]),
+    /// sets the index's chunk size
     ChunkSize(u32),
+    /// sets a chunk's offset in the data section
     ChunkOffset {
+        /// which chunk, modulo the chunk count
         chunk: u16,
+        /// the new offset
         value: u64,
     },
+    /// sets a chunk's stored length
     ChunkStoredLen {
+        /// which chunk, modulo the chunk count
         chunk: u16,
+        /// the new stored length
         value: u32,
     },
+    /// sets a chunk's uncompressed length
     ChunkRawLen {
+        /// which chunk, modulo the chunk count
         chunk: u16,
+        /// the new uncompressed length
         value: u32,
     },
+    /// sets how a chunk says it is compressed
     ChunkCompression {
+        /// which chunk, modulo the chunk count
         chunk: u16,
+        /// zstd if set, else stored as is
         zstd: bool,
     },
+    /// sets one byte of a chunk's hash
     ChunkHashByte {
+        /// which chunk, modulo the chunk count
         chunk: u16,
+        /// which hash byte, modulo 32
         at: u8,
+        /// the new byte
         value: u8,
     },
     /// makes the chunk's hash match whatever bytes it now points at
     ChunkRehash {
+        /// which chunk, modulo the chunk count
         chunk: u16,
     },
+    /// removes a chunk from the index
     DropChunk {
+        /// which chunk, modulo the chunk count
         chunk: u16,
     },
+    /// duplicates a chunk in the index
     DupChunk {
+        /// which chunk, modulo the chunk count
         chunk: u16,
     },
     /// replaces a chunk's stored bytes, rehashed, with later chunks moved to
     /// fit
     ChunkStored {
+        /// which chunk, modulo the chunk count
         chunk: u16,
+        /// the new stored bytes
         stored: Vec<u8>,
+        /// the uncompressed length it claims
         raw_len: u32,
+        /// whether it claims zstd compression
         zstd: bool,
     },
     /// replaces a chunk with `raw` compressed by real zstd, so it verifies
     /// and decompresses but may not fit the files that use it
     ChunkZstd {
+        /// which chunk, modulo the chunk count
         chunk: u16,
+        /// the bytes compressed into it
         raw: Vec<u8>,
     },
+    /// moves where a file's bytes start
     FileLocation {
+        /// which file, modulo the file count
         file: u16,
+        /// the chunk it now starts in
         first_chunk: u32,
+        /// the offset it now starts at in that chunk
         offset_in_chunk: u32,
     },
+    /// sets one byte of the data section
     DataByte {
+        /// which byte, modulo the data length
         at: u32,
+        /// the new byte
         value: u8,
     },
+    /// cuts the data section short
     DataTruncate {
+        /// the length kept, modulo the data length
         len: u32,
     },
+    /// appends bytes to the data section
     DataAppend(Vec<u8>),
+    /// sets one byte of the signature section
     SignatureByte {
+        /// which byte, modulo the signature length
         at: u16,
+        /// the new byte
         value: u8,
     },
+    /// replaces the signature section
     SignatureBytes(Vec<u8>),
+    /// removes the signature section
     Unsign,
 }
 
 /// a change made after the pack is laid out, to the outer header or toc
 #[derive(Arbitrary, Debug)]
 pub enum Late {
+    /// sets the common header's version
     HeaderVersion(u16),
+    /// sets the common header's flags
     HeaderFlags(u16),
+    /// sets the common header's header length
     HeaderLength(u32),
+    /// sets the common header's reserved word
     HeaderReserved(u32),
+    /// sets the common header's body length
     HeaderBodyLength(u64),
-    Toc { field: u8, value: u64 },
-    TocAdd { field: u8, delta: i16 },
-    Byte { at: u32, value: u8 },
-    Truncate { len: u32 },
+    /// sets one table of contents field
+    Toc {
+        /// which field, modulo the field count
+        field: u8,
+        /// the new value
+        value: u64,
+    },
+    /// adds to one table of contents field, wrapping
+    TocAdd {
+        /// which field, modulo the field count
+        field: u8,
+        /// the amount added
+        delta: i16,
+    },
+    /// sets one byte of the finished file
+    Byte {
+        /// which byte, modulo the file length
+        at: u32,
+        /// the new byte
+        value: u8,
+    },
+    /// cuts the finished file short
+    Truncate {
+        /// the length kept, modulo the file length
+        len: u32,
+    },
 }
 
 /// `pack_read`'s input: a base pack, edits, how to repair the checksums after
 /// them, and extra ranges to read
 #[derive(Arbitrary, Debug)]
 pub struct PackReadInput {
+    /// which seed pack to start from, modulo the seed count
     pub base: u8,
+    /// edits made to the pack's parts before it is put back together
     pub edits: Vec<Edit>,
     /// point the manifest at the edited index (len and hash), so index edits
     /// get past the index hash
@@ -590,7 +705,9 @@ pub struct PackReadInput {
     /// sign the edited manifest with the dev certified key, so manifest
     /// edits get past the signature
     pub resign: bool,
+    /// edits made to the finished file
     pub late: Vec<Late>,
+    /// extra reads: a file (modulo the file count), an offset and a length
     pub ranges: Vec<(u16, u64, u64)>,
 }
 
@@ -611,11 +728,7 @@ fn stored_chunks(parts: &Parts) -> Vec<Vec<u8>> {
         .map(|c| {
             let start = c.offset as usize;
             let end = start.saturating_add(c.stored_len as usize);
-            parts
-                .data
-                .get(start..end)
-                .map(<[u8]>::to_vec)
-                .unwrap_or_default()
+            parts.data.get(start..end).map_or_default(<[u8]>::to_vec)
         })
         .collect()
 }
@@ -658,7 +771,7 @@ fn apply(parts: &mut Parts, edit: &Edit) {
         }
         Edit::FilePath { file, path } => {
             if let Some(f) = pick(&mut m.files, *file) {
-                f.path = path.clone();
+                f.path.clone_from(path);
             }
         }
         Edit::SwapFiles { a, b } => {
@@ -685,7 +798,7 @@ fn apply(parts: &mut Parts, edit: &Edit) {
         }
         Edit::AssetId { asset, id } => {
             if let Some(a) = pick(&mut m.assets, *asset) {
-                a.id = id.clone();
+                a.id.clone_from(id);
             }
         }
         Edit::ModuleFile { module, file } => {
@@ -765,7 +878,7 @@ fn apply(parts: &mut Parts, edit: &Edit) {
             if let (Some(slot), Some(entry)) =
                 (all.get_mut(chunk), parts.index.chunks.get_mut(chunk))
             {
-                *slot = stored.clone();
+                slot.clone_from(stored);
                 entry.raw_len = *raw_len;
                 entry.compression = if *zstd {
                     Compression::Zstd
@@ -822,12 +935,12 @@ fn apply(parts: &mut Parts, edit: &Edit) {
                 *b = *value;
             }
         }
-        Edit::SignatureBytes(bytes) => parts.signature = bytes.clone(),
+        Edit::SignatureBytes(bytes) => parts.signature.clone_from(bytes),
         Edit::Unsign => parts.signature.clear(),
     }
 }
 
-fn toc_field(toc: &mut TableOfContents, field: u8) -> &mut u64 {
+const fn toc_field(toc: &mut TableOfContents, field: u8) -> &mut u64 {
     match field % 8 {
         0 => &mut toc.manifest_offset,
         1 => &mut toc.manifest_len,
@@ -974,7 +1087,7 @@ pub fn pack_sections(data: &[u8]) {
                 file_len,
             ) {
                 assert_eq!(h.magic, magic);
-                assert!(u64::from(h.header_length) + h.body_length == file_len);
+                assert_eq!(u64::from(h.header_length) + h.body_length, file_len);
             }
         }
         // the table of contents against a file length from the input
@@ -1118,6 +1231,7 @@ pub fn seed_sections() -> Vec<(String, Vec<u8>)> {
 
 /// `pack_read` seeds: each base with no edits, re-signed, and with its index
 /// hash fixed
+#[must_use]
 pub fn seed_reads() -> Vec<(String, Vec<u8>)> {
     let mut seeds = Vec::new();
     for (b, base) in bases().iter().enumerate() {

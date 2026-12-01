@@ -77,10 +77,10 @@ enum BuildProfile {
 impl BuildProfile {
     /// name passed to `cargo build --profile`, also the directory under
     /// `target/` it builds to
-    fn name(&self) -> &'static str {
+    const fn name(&self) -> &'static str {
         match self {
-            BuildProfile::Release => "release",
-            BuildProfile::ReleaseDev => "release-dev",
+            Self::Release => "release",
+            Self::ReleaseDev => "release-dev",
         }
     }
 }
@@ -88,70 +88,128 @@ impl BuildProfile {
 /// the client couldn't be built, staged or run
 #[derive(Debug, Snafu)]
 pub enum ClientError {
+    /// failed to read the current directory, run this from the workspace root
     #[snafu(display("failed to read the current directory, run this from the workspace root"))]
-    CurrentDir { source: io::Error },
+    CurrentDir {
+        /// the error underneath
+        source: io::Error,
+    },
 
+    /// failed to start `command`, is cargo on PATH?
     #[snafu(display("failed to start `{command}`, is cargo on PATH?"))]
-    StartBuild { command: String, source: io::Error },
+    StartBuild {
+        /// the command that was run
+        command: String,
+        /// the error underneath
+        source: io::Error,
+    },
 
+    /// `command` failed with `status`, not running the client, see the cargo
+    /// output above
     #[snafu(display(
         "`{command}` failed with {status}, not running the client, see the cargo output above"
     ))]
-    BuildFailed { command: String, status: ExitStatus },
+    BuildFailed {
+        /// the command that was run
+        command: String,
+        /// how it exited
+        status: ExitStatus,
+    },
 
+    /// failed to clean the old output folder `path`
     #[snafu(display("failed to clean the old output folder `{}`", path.display()))]
-    CleanOut { path: PathBuf, source: io::Error },
+    CleanOut {
+        /// the path involved
+        path: PathBuf,
+        /// the error underneath
+        source: io::Error,
+    },
 
+    /// failed to create the output folder `path`
     #[snafu(display("failed to create the output folder `{}`", path.display()))]
-    CreateOut { path: PathBuf, source: io::Error },
+    CreateOut {
+        /// the path involved
+        path: PathBuf,
+        /// the error underneath
+        source: io::Error,
+    },
 
+    /// failed to copy assets from `from` to `to`
     #[snafu(display("failed to copy assets from `{}` to `{}`", from.display(), to.display()))]
     CopyAssets {
+        /// the source path
         from: PathBuf,
+        /// the destination path
         to: PathBuf,
+        /// the error underneath
         source: io::Error,
     },
 
+    /// failed to copy the built client from `from` to `to`
     #[snafu(display("failed to copy the built client from `{}` to `{}`", from.display(), to.display()))]
     CopyBin {
+        /// the source path
         from: PathBuf,
+        /// the destination path
         to: PathBuf,
+        /// the error underneath
         source: io::Error,
     },
 
+    /// failed to start the client `bin` with flags `flags`
     #[snafu(display("failed to start the client `{}` with flags {flags:?}", bin.display()))]
     StartClient {
+        /// the binary
         bin: PathBuf,
+        /// the flag bits found
         flags: Vec<String>,
+        /// the error underneath
         source: io::Error,
     },
 
+    /// the client `bin` exited with `status`
     #[snafu(display("the client `{}` exited with {status}", bin.display()))]
-    ClientFailed { bin: PathBuf, status: ExitStatus },
+    ClientFailed {
+        /// the binary
+        bin: PathBuf,
+        /// how it exited
+        status: ExitStatus,
+    },
 
+    /// failed to load manifest `path`
     #[snafu(display("failed to load manifest `{}`", path.display()))]
     LoadManifest {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         #[snafu(source(from(ManifestLoadError, Box::new)))]
         source: Box<ManifestLoadError>,
     },
 
+    /// failed to build the client modules
     #[snafu(display("failed to build the client modules"))]
-    BuildModules { source: ModuleError },
+    BuildModules {
+        /// the error underneath
+        source: ModuleError,
+    },
 
+    /// failed to package `manifest`
     #[snafu(display("failed to package `{}`", manifest.display()))]
     Package {
+        /// the manifest path
         manifest: PathBuf,
+        /// the error underneath
         #[snafu(source(from(PkgenError, Box::new)))]
         source: Box<PkgenError>,
     },
 
+    /// pkgen succeeded but returned no client pack, this is a bug in xtask
     #[snafu(display("pkgen succeeded but returned no client pack, this is a bug in xtask"))]
     NoClientPack,
 }
 
 /// `cargo xtask run client`
-pub fn run(args: ClientArgs) -> Result<(), ClientError> {
+pub fn run(args: &ClientArgs) -> Result<(), ClientError> {
     let cwd = std::env::current_dir().context(CurrentDirSnafu)?;
     // absolute, since the client runs with out_dir as its working directory
     let pack_file = cwd.join(&args.pack_file);
@@ -162,7 +220,7 @@ pub fn run(args: ClientArgs) -> Result<(), ClientError> {
 /// directory, or packs it with `--package` (which builds them too), then runs
 /// the client on it
 #[tracing::instrument(skip_all, fields(manifest = ?args.manifest, package = args.package, r#final = args.r#final))]
-pub fn run_build(args: RunBuildClientArgs) -> Result<(), ClientError> {
+pub fn run_build(args: &RunBuildClientArgs) -> Result<(), ClientError> {
     let cwd = std::env::current_dir().context(CurrentDirSnafu)?;
 
     let pack_file = if args.package {
@@ -295,7 +353,10 @@ fn launch(
         .status()
         .context(StartClientSnafu {
             bin: &out_bin,
-            flags: flags.iter().map(|f| f.to_string()).collect::<Vec<_>>(),
+            flags: flags
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>(),
         })?;
     ensure!(
         run_status.success(),

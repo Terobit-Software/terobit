@@ -19,21 +19,23 @@ use crate::physics::HandleError;
 pub struct Entity(Handle);
 
 impl Entity {
-    pub(crate) fn from_handle(handle: Handle) -> Self {
+    pub(crate) const fn from_handle(handle: Handle) -> Self {
         Self(handle)
     }
 
-    pub(crate) const fn handle(&self) -> Handle {
+    pub(crate) const fn handle(self) -> Handle {
         self.0
     }
 
     /// The slot in this module's handle table.
-    pub fn slot(&self) -> u32 {
+    #[must_use]
+    pub const fn slot(&self) -> u32 {
         self.0.slot
     }
 
     /// How many times the slot has been reused.
-    pub fn generation(&self) -> u32 {
+    #[must_use]
+    pub const fn generation(&self) -> u32 {
         self.0.generation
     }
 
@@ -43,13 +45,13 @@ impl Entity {
     /// Takes the entity by value, but it is `Copy`: despawning a copy again is
     /// rejected by the host and logged, nothing else happens.
     pub fn despawn(self) {
-        Commands::push(Despawn::new(self.0));
+        Commands::push(&Despawn::new(self.0));
     }
 
     /// Queues an insert of `component`, replacing it if the entity already has
     /// one. The host applies it when it next reads commands.
     pub fn insert<C: Component + bytemuck::Pod>(self, component: C) {
-        Commands::push(Insert::new(
+        Commands::push(&Insert::new(
             self.0,
             vec![(C::ID, bytemuck::bytes_of(&component).to_vec())],
         ));
@@ -58,6 +60,10 @@ impl Entity {
     /// Reads this entity's `C` now, from the host: `Ok(None)` if it doesn't
     /// have one. Each call is a host call; for many entities use a
     /// [`Query`](crate::ecs::Query) or [`Mirror`](crate::ecs::Mirror).
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn get<C: Component + bytemuck::Pod>(&self) -> Result<Option<C>, HandleError> {
         crate::physics::handle_get(self.0)
     }
@@ -66,7 +72,7 @@ impl Entity {
     /// `entity.remove::<Transform>()`. Components the entity doesn't have are
     /// ignored.
     pub fn remove<C: Components>(self) {
-        Commands::push(Remove::new(self.0, C::IDS));
+        Commands::push(&Remove::new(self.0, C::IDS));
     }
 }
 
@@ -99,11 +105,15 @@ impl EntityBuilder {
     /// the handle is already stale (see [`Commands::last_status`]). Fails if
     /// the handle pool is empty; [`Commands::flush`] refills
     /// it, as does the start of the next stage.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`SpawnError`] saying what failed.
     pub fn spawn(self) -> Result<Entity, SpawnError> {
         let Some(handle) = handles::pop() else {
             return Err(SpawnError { builder: self });
         };
-        Commands::push(Spawn::new(handle, self.components));
+        Commands::push(&Spawn::new(handle, self.components));
         Ok(Entity(handle))
     }
 }

@@ -7,9 +7,13 @@ pub const HEADER_LEN: u32 = 24;
 /// any format, so any set bit is rejected
 pub const KNOWN_HEADER_FLAGS: u16 = 0;
 
+/// format version of `.tbpk` packs this build reads and writes
 pub const TBPK_CURRENT_VERSION: u16 = 1;
+/// format version of `.tbman` manifests this build reads and writes
 pub const TBMAN_CURRENT_VERSION: u16 = 1;
+/// format version of `.tbsig` signatures this build reads and writes
 pub const TBSIG_CURRENT_VERSION: u16 = 1;
+/// format version of `.tblic` licenses this build reads and writes
 pub const TBLIC_CURRENT_VERSION: u16 = 1;
 
 /// size of the table of contents in bytes, right after the common header
@@ -19,22 +23,38 @@ pub const MAX_MANIFEST_LEN: u64 = 64 * MIB;
 /// most bytes the signature section can take, 0 means unsigned
 pub const MAX_SIGNATURE_LEN: u64 = 4 * KIB;
 /// smallest chunk size a reader accepts
-pub const MIN_CHUNK_SIZE: u32 = 64 * KIB as u32;
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "const; asserted to fit below"
+)]
+pub const MIN_CHUNK_SIZE: u32 = (64 * KIB) as u32;
 /// largest chunk size a reader accepts
-pub const MAX_CHUNK_SIZE: u32 = 16 * MIB as u32;
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "const; asserted to fit below"
+)]
+pub const MAX_CHUNK_SIZE: u32 = (16 * MIB) as u32;
 /// chunk size the v1 pack tool writes
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "const; asserted to fit below"
+)]
 pub const DEFAULT_CHUNK_SIZE: u32 = MIB as u32;
+const _: () = assert!(16 * MIB <= u32::MAX as u64);
 
 /// whether readers accept `chunk_size`: a power of two from `MIN_CHUNK_SIZE`
 /// to `MAX_CHUNK_SIZE`. the writer, pkgen and the reader all use this one rule
+#[must_use]
 pub const fn is_valid_chunk_size(chunk_size: u32) -> bool {
     chunk_size.is_power_of_two() && chunk_size >= MIN_CHUNK_SIZE && chunk_size <= MAX_CHUNK_SIZE
 }
 /// most decompressed, verified chunk bytes one open pack keeps in memory, so
-/// small files sharing a chunk don't each decompress it. 64 chunks at the
-/// default chunk size, which holds every shared small-file chunk a typical
-/// scene loads at once, and still 4 of the largest chunks a reader accepts.
-/// it's per pack and only one pack is loaded at a time, so this is the cap
+/// small files sharing a chunk don't each decompress it.
+///
+/// 64 chunks at the default chunk size, which holds every shared small-file
+/// chunk a typical scene loads at once, and still 4 of the largest chunks a
+/// reader accepts. it's per pack and only one pack is loaded at a time, so this
+/// is the cap
 pub const CHUNK_CACHE_BYTES: u64 = 64 * MIB;
 /// files this size or bigger start their own chunks when writing
 pub const LARGE_FILE_THRESHOLD: u64 = 256 * KIB;

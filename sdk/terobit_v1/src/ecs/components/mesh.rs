@@ -23,7 +23,8 @@ impl Component for Mesh {
 
 impl Mesh {
     /// A box `size` wide, high and deep, centered on the entity.
-    pub fn cuboid(size: [f32; 3]) -> Self {
+    #[must_use]
+    pub const fn cuboid(size: [f32; 3]) -> Self {
         Self {
             shape: MESH_SHAPE_CUBOID,
             size,
@@ -31,12 +32,14 @@ impl Mesh {
     }
 
     /// A cube with sides `size` long, centered on the entity.
-    pub fn cube(size: f32) -> Self {
+    #[must_use]
+    pub const fn cube(size: f32) -> Self {
         Self::cuboid([size; 3])
     }
 
     /// A sphere of `radius`, centered on the entity.
-    pub fn sphere(radius: f32) -> Self {
+    #[must_use]
+    pub const fn sphere(radius: f32) -> Self {
         Self {
             shape: MESH_SHAPE_SPHERE,
             size: [radius, 0.0, 0.0],
@@ -44,7 +47,8 @@ impl Mesh {
     }
 
     /// A flat plane facing +Y, `width` along X and `depth` along Z.
-    pub fn plane(width: f32, depth: f32) -> Self {
+    #[must_use]
+    pub const fn plane(width: f32, depth: f32) -> Self {
         Self {
             shape: MESH_SHAPE_PLANE,
             size: [width, 0.0, depth],

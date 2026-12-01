@@ -33,7 +33,9 @@ use plan::{Planner, RecordError, Step};
 /// One record read out of a guest's command buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuestCommand {
+    /// what kind of command it is
     pub opcode: Opcode,
+    /// the command's encoded arguments
     pub payload: Vec<u8>,
 }
 
@@ -49,7 +51,8 @@ pub struct ParsedBuffer {
 
 impl ParsedBuffer {
     /// A buffer that couldn't be read at all.
-    pub fn unreadable() -> Self {
+    #[must_use]
+    pub const fn unreadable() -> Self {
         Self {
             records: Vec::new(),
             malformed_at: Some(NO_RECORD),
@@ -66,31 +69,58 @@ impl From<Vec<GuestCommand>> for ParsedBuffer {
     }
 }
 
+/// a guest's command buffer that couldn't be read or applied
 #[derive(Debug, Snafu)]
 pub enum ReadCommandsError {
+    /// guest is missing command buffer export `name`
     #[snafu(display("guest is missing command buffer export `{}`", name))]
     MissingExport {
+        /// the name involved
         name: &'static str,
+        /// the error underneath
         source: wasmtime::Error,
     },
 
+    /// guest command buffer export `name` failed
     #[snafu(display("guest command buffer export `{}` failed", name))]
     ExportFailed {
+        /// the name involved
         name: &'static str,
+        /// the error underneath
         source: wasmtime::Error,
     },
 
+    /// guest has no exported `memory`
     #[snafu(display("guest has no exported `memory`"))]
     NoMemory,
 
+    /// command buffer `start`..`end` is out of guest memory bounds
     #[snafu(display("command buffer {start}..{end} is out of guest memory bounds"))]
-    OutOfBounds { start: usize, end: usize },
+    OutOfBounds {
+        /// start of the range, in bytes
+        start: usize,
+        /// end of the range, in bytes
+        end: usize,
+    },
 
+    /// malformed command record `record` at byte `offset`
     #[snafu(display("malformed command record {record} at byte {offset}"))]
-    Malformed { record: usize, offset: usize },
+    Malformed {
+        /// index of the command record
+        record: usize,
+        /// offset in bytes
+        offset: usize,
+    },
 
+    /// command buffer too large, size is `size` bytes and the max is `max`
+    /// bytes
     #[snafu(display("command buffer too large, size is {size} bytes and the max is {max} bytes"))]
-    TooLarge { size: usize, max: usize },
+    TooLarge {
+        /// size in bytes
+        size: usize,
+        /// the largest allowed
+        max: usize,
+    },
 }
 
 /// Reads `instance`'s command buffer, parses it into records, then clears it
@@ -100,6 +130,10 @@ pub enum ReadCommandsError {
 /// malformed: a rejected buffer is dropped, and the guest learns why from its
 /// [`CommandStatus`]. A buffer of [`MAX_COMMAND_BUFFER_SIZE`] or more is an
 /// error the caller poisons the module for.
+///
+/// # Errors
+///
+/// Returns a [`ReadCommandsError`] saying what failed.
 pub fn read_commands(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
@@ -112,20 +146,20 @@ pub fn read_commands(
     }
 
     ensure!(
-        (len as u32) < MAX_COMMAND_BUFFER_SIZE,
+        len.cast_unsigned() < MAX_COMMAND_BUFFER_SIZE,
         TooLargeSnafu {
-            size: len as u32 as usize,
+            size: len.cast_unsigned() as usize,
             max: MAX_COMMAND_BUFFER_SIZE as usize,
         }
     );
 
-    let parsed = match instance.get_memory(&mut *store, "memory") {
-        Some(memory) => parse_from_memory(memory.data(&*store), ptr, len),
-        None => {
+    let parsed = instance.get_memory(&mut *store, "memory").map_or_else(
+        || {
             tracing::error!("guest has a command buffer but no exported `memory`, dropping it");
             ParsedBuffer::unreadable()
-        }
-    };
+        },
+        |memory| parse_from_memory(memory.data(&*store), ptr, len),
+    );
 
     let clear = instance
         .get_typed_func::<(), ()>(&mut *store, endpoints::COMMANDS_CLEAR_ENDPOINT)
@@ -143,6 +177,10 @@ pub fn read_commands(
 /// [`CommandStatus`] back to the guest.
 ///
 /// Guests that don't export a command buffer are skipped.
+///
+/// # Errors
+///
+/// Returns a [`ReadCommandsError`] saying what failed.
 pub fn read_and_apply_commands(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
@@ -172,10 +210,14 @@ pub fn read_and_apply_commands(
         apply_buffer(world, data, state, &parsed)
     };
 
-    match instance.get_typed_func::<(), i32>(&mut *store, endpoints::COMMAND_STATUS_PTR_ENDPOINT) {
-        Ok(func) => match func.call(&mut *store, ()) {
+    if let Ok(func) =
+        instance.get_typed_func::<(), i32>(&mut *store, endpoints::COMMAND_STATUS_PTR_ENDPOINT)
+    {
+        match func.call(&mut *store, ()) {
             Ok(ptr) => {
-                if let Err(e) = write_status(memory.data_mut(&mut *store), ptr as u32, &status) {
+                if let Err(e) =
+                    write_status(memory.data_mut(&mut *store), ptr.cast_unsigned(), &status)
+                {
                     tracing::warn!(
                         "Failed to write the guest's command status, it can't see whether its commands applied: {}",
                         snafu::Report::from_error(&e)
@@ -187,11 +229,12 @@ pub fn read_and_apply_commands(
                 endpoints::COMMAND_STATUS_PTR_ENDPOINT,
                 e
             ),
-        },
-        Err(_) => tracing::trace!(
+        }
+    } else {
+        tracing::trace!(
             "guest has no `{}`, skipping its command status",
             endpoints::COMMAND_STATUS_PTR_ENDPOINT
-        ),
+        );
     }
     Ok(())
 }
@@ -244,19 +287,21 @@ pub(crate) fn apply_buffer(
     }
 
     let mut gone = Vec::new();
-    let planned = match parsed.malformed_at {
-        Some(record) => Err(CommandStatus {
-            code: STATUS_MALFORMED_BUFFER,
-            record,
-            opcode: 0,
-        }),
-        None => {
+    let planned = parsed.malformed_at.map_or_else(
+        || {
             let mut planner = Planner::new(handles, world, module);
-            let planned = plan_records(&mut planner, &parsed.records);
+            let result = plan_records(&mut planner, &parsed.records);
             gone.extend_from_slice(planner.gone());
-            planned
-        }
-    };
+            result
+        },
+        |record| {
+            Err(CommandStatus {
+                code: STATUS_MALFORMED_BUFFER,
+                record,
+                opcode: 0,
+            })
+        },
+    );
 
     let status = match planned {
         Ok(steps) => {
@@ -331,17 +376,26 @@ fn release_spawn_handles(handles: &mut crate::handles::HandleTable, records: &[G
 /// The guest's command status couldn't be written.
 #[derive(Debug, Snafu)]
 pub enum WriteStatusError {
+    /// command status `start`..`end` is out of guest memory bounds
+    /// (`memory_len` bytes)
     #[snafu(display(
         "command status {start}..{end} is out of guest memory bounds ({memory_len} bytes)"
     ))]
     StatusOutOfBounds {
+        /// start of the range, in bytes
         start: usize,
+        /// end of the range, in bytes
         end: usize,
+        /// the guest memory's length in bytes
         memory_len: usize,
     },
 }
 
 /// Writes `status` at `ptr` in guest `memory`.
+///
+/// # Errors
+///
+/// Returns a [`WriteStatusError`] saying what failed.
 pub fn write_status(
     memory: &mut [u8],
     ptr: u32,
@@ -378,13 +432,17 @@ pub fn parse_from_memory(memory: &[u8], ptr: i32, len: i32) -> ParsedBuffer {
 }
 
 /// The bytes at `ptr..ptr + len` in guest `memory`.
+///
+/// # Errors
+///
+/// Returns a [`ReadCommandsError`] saying what failed.
 pub fn read_commands_from_memory(
     memory: &[u8],
     ptr: i32,
     len: i32,
 ) -> Result<&[u8], ReadCommandsError> {
-    let start = ptr as u32 as usize;
-    let end = start.saturating_add(len as u32 as usize);
+    let start = ptr.cast_unsigned() as usize;
+    let end = start.saturating_add(len.cast_unsigned() as usize);
     memory
         .get(start..end)
         .context(OutOfBoundsSnafu { start, end })
@@ -392,16 +450,18 @@ pub fn read_commands_from_memory(
 
 /// Splits a raw command buffer into its records, failing at the first that
 /// doesn't fit.
+///
+/// # Errors
+///
+/// Returns a [`ReadCommandsError`] saying what failed.
 pub fn parse_commands(buffer: &[u8]) -> Result<Vec<GuestCommand>, ReadCommandsError> {
     let (records, error) = split_records(buffer);
-    match error {
-        Some(e) => Err(e),
-        None => Ok(records),
-    }
+    error.map_or_else(|| Ok(records), Err)
 }
 
 /// Splits a raw command buffer into the records that fit, noting where it
 /// stopped if it didn't reach the end.
+#[must_use]
 pub fn parse_prefix(buffer: &[u8]) -> ParsedBuffer {
     let (records, error) = split_records(buffer);
     let malformed_at = error.map(|e| match e {

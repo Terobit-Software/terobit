@@ -1,3 +1,6 @@
+//! Developer mode for the client: reading dev directories as packs,
+//! trusting the dev root, and the physics debug view.
+
 use bevy::prelude::*;
 use client_consts::flags::{DEV, PHYSICS_DEBUG};
 use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
@@ -19,7 +22,9 @@ pub struct DeveloperModeStatus {
 }
 
 impl DeveloperModeStatus {
-    pub fn get_value(&self) -> &bool {
+    /// whether developer mode is on
+    #[must_use]
+    pub const fn get_value(&self) -> &bool {
         &self.value
     }
 }
@@ -69,25 +74,24 @@ impl Plugin for ClientDevPlugin {
         // normal mode only reads packs signed under a built in root: no dev
         // directories, no unsigned packs, and never the dev root. these are
         // the defaults, set again so nothing added earlier can loosen them
-        match app
+        if let Some(mut config) = app
             .world_mut()
             .get_resource_mut::<runtime_assets::RuntimePackConfig>()
         {
-            Some(mut config) => {
-                config.set_allow_dir_read(false);
-                config.set_allow_unsigned(false);
-                #[cfg(feature = "dev")]
-                config.set_trust_dev_root(false);
-                if ROOT_PUBLIC_KEYS.is_empty() {
-                    tracing::warn!(
-                        "This build trusts no root keys yet (ROOT_PUBLIC_KEYS is empty), so normal mode will refuse every pack. Until the real root key is added, run a dev build with {} to load packs",
-                        DEV
-                    );
-                }
+            config.set_allow_dir_read(false);
+            config.set_allow_unsigned(false);
+            #[cfg(feature = "dev")]
+            config.set_trust_dev_root(false);
+            if ROOT_PUBLIC_KEYS.is_empty() {
+                tracing::warn!(
+                    "This build trusts no root keys yet (ROOT_PUBLIC_KEYS is empty), so normal mode will refuse every pack. Until the real root key is added, run a dev build with {} to load packs",
+                    DEV
+                );
             }
-            None => tracing::warn!(
+        } else {
+            tracing::warn!(
                 "The RuntimePackConfig resource doesn't exist, so normal mode can't make sure packs are checked. Is RuntimePackReaderPlugin added before ClientDevPlugin?"
-            ),
+            );
         }
         pack_file::load(app);
     }
@@ -102,7 +106,7 @@ mod plugin_tests {
     fn dev_status(args: &[&str]) -> bool {
         let mut app = App::new();
         app.insert_resource(RuntimeFlags::from_args(
-            args.iter().map(|arg| arg.to_string()),
+            args.iter().map(std::string::ToString::to_string),
         ));
         app.add_plugins(ClientDevPlugin);
 
@@ -117,7 +121,7 @@ mod plugin_tests {
     fn app_with_pack_config(args: &[&str]) -> App {
         let mut app = App::new();
         app.insert_resource(RuntimeFlags::from_args(
-            args.iter().map(|arg| arg.to_string()),
+            args.iter().map(std::string::ToString::to_string),
         ));
         app.init_resource::<RuntimePackConfig>();
         app.init_resource::<LoadedPacks>();
@@ -180,7 +184,10 @@ mod plugin_tests {
     #[test]
     fn normal_mode_without_pack_file_loads_nothing() {
         let app = app_with_pack_config(&[]);
-        assert!(app.world().resource::<LoadedPacks>().0.is_empty());
+        assert_eq!(
+            app.world().resource::<LoadedPacks>().0,
+            [] as [std::path::PathBuf; 0]
+        );
     }
 
     #[cfg(not(feature = "dev"))]
@@ -275,7 +282,10 @@ mod plugin_tests {
         fn dev_mode_without_pack_file_loads_nothing() {
             let app = app_with_pack_config(&["--dev"]);
 
-            assert!(app.world().resource::<LoadedPacks>().0.is_empty());
+            assert_eq!(
+                app.world().resource::<LoadedPacks>().0,
+                [] as [std::path::PathBuf; 0]
+            );
         }
 
         #[test]
@@ -283,7 +293,10 @@ mod plugin_tests {
             let app = app_with_pack_config(&["--dev", "--pack-file"]);
 
             assert!(*app.world().resource::<DeveloperModeStatus>().get_value());
-            assert!(app.world().resource::<LoadedPacks>().0.is_empty());
+            assert_eq!(
+                app.world().resource::<LoadedPacks>().0,
+                [] as [std::path::PathBuf; 0]
+            );
         }
     }
 
@@ -340,7 +353,7 @@ mod plugin_tests {
                 writer = writer.with_signer(PackSigner::new(key, cert).unwrap());
             }
             writer
-                .load_manifest(basic1().join("manifest.toml"))
+                .load_manifest(&basic1().join("manifest.toml"))
                 .unwrap();
             writer.build_tbpk(Target::Client).unwrap();
             let out = Temp(std::env::temp_dir().join(format!(
@@ -359,7 +372,7 @@ mod plugin_tests {
         fn reads(args: &[&str]) -> bool {
             let mut app = App::new();
             app.insert_resource(RuntimeFlags::from_args(
-                args.iter().map(|arg| arg.to_string()),
+                args.iter().map(std::string::ToString::to_string),
             ));
             app.add_plugins(RuntimePackReaderPlugin);
             app.init_resource::<ReadPacks>();
@@ -470,7 +483,7 @@ mod plugin_tests {
             paths.push(path(&garbage.0).to_owned());
             paths.push(path(&empty_dir.0).to_owned());
             #[cfg(unix)]
-            paths.extend(["/dev/null".to_string(), "/dev/zero".to_string()]);
+            paths.extend(["/dev/null".to_owned(), "/dev/zero".to_owned()]);
             (garbage, empty_dir, paths)
         }
 

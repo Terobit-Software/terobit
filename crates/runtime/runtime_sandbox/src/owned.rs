@@ -55,7 +55,9 @@ impl ModuleId {
 /// Marks an entity a module spawned, and the handle it is bound to.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModuleOwned {
+    /// the module that spawned it
     pub module: ModuleId,
+    /// the handle it is bound to in that module's table
     pub handle: Handle,
 }
 
@@ -79,10 +81,15 @@ impl ForeignHeld {
     }
 }
 
-/// Logs every holder's handle when an entity loses its [`ForeignHeld`]
-/// marker, which is only by despawning it or by the last release (which
-/// empties the list first). The holders' slots are freed and noticed when
-/// they next drain the log.
+/// Logs every holder's handle when an entity loses its [`ForeignHeld`] marker,
+/// which is only by despawning it or by the last release (which empties the
+/// list first).
+///
+/// The holders' slots are freed and noticed when they next drain the log.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 pub fn on_foreign_held_removed(
     event: On<Remove<ForeignHeld>>,
     held: Query<&ForeignHeld>,
@@ -95,15 +102,14 @@ pub fn on_foreign_held_removed(
     if held.0.is_empty() {
         return;
     }
-    match log {
-        Some(mut log) => {
-            for (module, handle) in &held.0 {
-                log.0.entry(*module).or_default().push((*handle, entity));
-            }
+    if let Some(mut log) = log {
+        for (module, handle) in &held.0 {
+            log.0.entry(*module).or_default().push((*handle, entity));
         }
-        None => tracing::warn!(
+    } else {
+        tracing::warn!(
             "Entity {entity} that modules hold read-only handles to was removed but there is no despawn log, their handles stay until they release them"
-        ),
+        );
     }
 }
 
@@ -126,6 +132,10 @@ impl ModuleDespawnLog {
 
 /// Logs an entity losing its [`ModuleOwned`] marker. Runs on every removal of
 /// the marker, despawns included, so nothing scans the world per frame.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 pub fn on_module_owned_removed(
     event: On<Remove<ModuleOwned>>,
     owned: Query<&ModuleOwned>,
@@ -135,15 +145,15 @@ pub fn on_module_owned_removed(
     let Ok(owned) = owned.get(entity) else {
         return;
     };
-    match log {
-        Some(mut log) => log
-            .0
+    if let Some(mut log) = log {
+        log.0
             .entry(owned.module)
             .or_default()
-            .push((owned.handle, entity)),
-        None => tracing::warn!(
+            .push((owned.handle, entity));
+    } else {
+        tracing::warn!(
             "Module entity {entity} was removed but there is no despawn log, its handle stays bound until the module names it"
-        ),
+        );
     }
 }
 
@@ -156,6 +166,8 @@ pub fn on_module_owned_removed(
 pub struct NoticeQueue(VecDeque<Handle>);
 
 impl NoticeQueue {
+    /// queues a notice for `handle`, dropping the oldest past
+    /// `MAX_MODULE_HANDLES`
     pub fn push(&mut self, handle: Handle) {
         if self.0.len() >= MAX_MODULE_HANDLES as usize {
             self.0.pop_front();
@@ -172,10 +184,14 @@ impl NoticeQueue {
         self.0.iter()
     }
 
+    /// how many notices are queued
+    #[must_use]
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// whether no notices are queued
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -188,7 +204,7 @@ impl NoticeQueue {
         for (slot, handle) in notices.handles.iter_mut().zip(self.0.drain(..n)) {
             *slot = handle;
         }
-        notices.count = n as u32;
+        notices.count = crate::abi::u32_of(n);
         notices.overflow = u32::from(!self.0.is_empty());
         notices
     }
@@ -197,15 +213,17 @@ impl NoticeQueue {
     /// written to the guest.
     pub fn restore(&mut self, notices: &DespawnNotices) {
         let n = (notices.count as usize).min(DESPAWN_NOTICE_CAPACITY);
-        for handle in notices.handles[..n].iter().rev() {
+        for handle in notices.handles.iter().take(n).rev() {
             self.0.push_front(*handle);
         }
     }
 }
 
-/// Frees `handle`'s slot and queues a notice, if it is still bound to
-/// `entity`, or still a read-only handle to it. Anything else (already freed
-/// by the module's own despawn or release, stale, rebound) is ignored.
+/// Frees `handle`'s slot and queues a notice, if it is still bound to `entity`,
+/// or still a read-only handle to it.
+///
+/// Anything else (already freed by the module's own despawn or release, stale,
+/// rebound) is ignored.
 pub fn notice_gone(
     table: &mut HandleTable,
     notices: &mut NoticeQueue,
@@ -244,17 +262,26 @@ pub fn drain_despawns(
 /// The guest's despawn notice buffer couldn't be written.
 #[derive(Debug, Snafu)]
 pub enum WriteNoticesError {
+    /// despawn notices `start`..`end` are out of guest memory bounds
+    /// (`memory_len` bytes)
     #[snafu(display(
         "despawn notices {start}..{end} are out of guest memory bounds ({memory_len} bytes)"
     ))]
     OutOfBounds {
+        /// start of the range, in bytes
         start: usize,
+        /// end of the range, in bytes
         end: usize,
+        /// the guest memory's length in bytes
         memory_len: usize,
     },
 }
 
 /// Writes `notices` at `ptr` in guest `memory`.
+///
+/// # Errors
+///
+/// Returns a [`WriteNoticesError`] saying what failed.
 pub fn write_notices(
     memory: &mut [u8],
     ptr: u32,

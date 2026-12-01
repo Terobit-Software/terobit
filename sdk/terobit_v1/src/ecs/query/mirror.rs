@@ -8,6 +8,10 @@
 
 use core::{cell::RefCell, fmt, marker::PhantomData, ptr::NonNull};
 
+/// a Write column split for writing: its index, data words, dirty bitset
+/// words, and row count
+type WritableColumn<'a> = (usize, &'a mut [u32], &'a mut [u64], usize);
+
 use terobit_v1_abi::{
     ecs::{
         direct::{ACCESS_WRITE, QueryTerm as AbiTerm},
@@ -90,28 +94,41 @@ impl Store {
             registered: false,
             borrowed: false,
         };
-        store.header[word::TERM_COUNT] = terms.len() as u32;
-        store.header[word::FIRST_BAD_ROW] = MIRROR_NO_ROW;
+        store.set_word(word::TERM_COUNT, crate::abi::u32_of(terms.len()));
+        store.set_word(word::FIRST_BAD_ROW, MIRROR_NO_ROW);
         store.publish();
         Some(store)
     }
 
-    fn capacity(&self) -> usize {
+    const fn capacity(&self) -> usize {
         self.handles.len()
+    }
+
+    /// Sets header word `at`. The header is sized for every word its
+    /// terms need, so `at` is always in range.
+    fn set_word(&mut self, at: usize, value: u32) {
+        if let Some(slot) = self.header.get_mut(at) {
+            *slot = value;
+        }
     }
 
     /// Writes capacity and every pointer into the header.
     fn publish(&mut self) {
-        self.header[word::CAPACITY] = self.capacity() as u32;
-        self.header[word::HANDLES] = self.handles.as_ptr() as usize as u32;
-        for (i, column) in self.columns.iter().enumerate() {
-            let at = word::COLUMNS + 2 * i;
-            self.header[at] = column.data.as_ptr() as usize as u32;
-            self.header[at + 1] = if column.access == ACCESS_WRITE {
-                column.dirty.as_ptr() as usize as u32
+        self.set_word(word::CAPACITY, crate::abi::u32_of(self.capacity()));
+        self.set_word(word::HANDLES, crate::abi::addr_u32(self.handles.as_ptr()));
+        for i in 0..self.columns.len() {
+            let Some(column) = self.columns.get(i) else {
+                continue;
+            };
+            let data = crate::abi::addr_u32(column.data.as_ptr());
+            let dirty = if column.access == ACCESS_WRITE {
+                crate::abi::addr_u32(column.dirty.as_ptr())
             } else {
                 0
             };
+            let at = word::COLUMNS + 2 * i;
+            self.set_word(at, data);
+            self.set_word(at + 1, dirty);
         }
     }
 
@@ -155,11 +172,9 @@ impl Store {
 
     /// A field the host writes. Read volatile: it changes during host calls.
     fn host(&self, at: usize) -> u32 {
-        match self.header.get(at) {
-            // SAFETY: `at` is in bounds of the header, which is never freed
-            Some(field) => unsafe { core::ptr::read_volatile(field) },
-            None => 0,
-        }
+        self.header
+            .get(at)
+            .map_or(0, |field| unsafe { core::ptr::read_volatile(field) })
     }
 
     fn set_busy(&mut self, busy: bool) {
@@ -182,7 +197,7 @@ thread_local! {
 }
 
 /// `Ok` for `0`, the error otherwise.
-fn result(code: i32) -> Result<(), QueryError> {
+const fn result(code: i32) -> Result<(), QueryError> {
     match code {
         0 => Ok(()),
         code => Err(QueryError::from_code(code)),
@@ -190,7 +205,7 @@ fn result(code: i32) -> Result<(), QueryError> {
 }
 
 /// Codes after which the host keeps the query mirrored.
-fn stays_mirrored(code: i32) -> bool {
+const fn stays_mirrored(code: i32) -> bool {
     matches!(
         code,
         0 | MIRROR_BAD_HEADER
@@ -242,6 +257,10 @@ impl<F: QueryFilter + 'static> Mirror<F> {
     /// Fails if the host rejected the mirror, or with [`QueryError::Busy`] if
     /// another `Mirror` of the same query is alive. A mirror whose last sync
     /// failed is still returned, empty; see [`status`](Self::status).
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn open() -> Result<Self, QueryError> {
         let id = query_id::<F>()?;
         let index = usize::try_from(id).map_err(|_| QueryError::UnknownQuery)?;
@@ -249,7 +268,7 @@ impl<F: QueryFilter + 'static> Mirror<F> {
             if stores.len() <= index {
                 stores.resize_with(index + 1, || None);
             }
-            let slot = &mut stores[index];
+            let slot = stores.get_mut(index).ok_or(QueryError::UnknownQuery)?;
             if slot.is_none() {
                 let terms = encode_terms(F::TERMS);
                 *slot = Some(Box::new(
@@ -266,7 +285,8 @@ impl<F: QueryFilter + 'static> Mirror<F> {
         // SAFETY: the store is boxed in `STORES` and never dropped, and no
         // reference to it is alive: `STORES` isn't borrowed here
         if !unsafe { store.as_ref() }.registered {
-            let header = unsafe { store.as_ref() }.header.as_ptr() as usize as i32;
+            let header = unsafe { store.as_ref() }.header.as_ptr();
+            let header = crate::abi::addr_u32(header).cast_signed();
             let code = host::mirror_register(id, header);
             // SAFETY: as above; the host's reserve call has returned
             let store = unsafe { store.as_mut() };
@@ -287,6 +307,10 @@ impl<F: QueryFilter + 'static> Mirror<F> {
 impl<F: QueryFilter + 'static> Query<F> {
     /// Switches to MIRROR mode: the same as [`Mirror::open`]. Prefer calling
     /// that directly, which skips binding a DIRECT view first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn mirror(self) -> Result<Mirror<F>, QueryError> {
         Mirror::open()
     }
@@ -320,35 +344,40 @@ pub struct MirrorChanges {
 }
 
 impl<F: QueryFilter> Mirror<F> {
-    fn store(&self) -> &Store {
+    const fn store(&self) -> &Store {
         // SAFETY: the store lives for the life of the module, and this
         // `Mirror` is its only borrower while alive (`borrowed`)
         unsafe { self.store.as_ref() }
     }
 
-    fn store_mut(&mut self) -> &mut Store {
+    const fn store_mut(&mut self) -> &mut Store {
         // SAFETY: as in `store`, and `&mut self` makes this the only borrow
         unsafe { self.store.as_mut() }
     }
 
     /// Number of rows.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.store().len()
     }
 
+    /// whether there are no rows
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// The entity in each row; the identity of a row.
+    #[must_use]
     pub fn handles(&self) -> &[Entity] {
         let store = self.store();
-        let handles = &store.handles[..store.len()];
+        let handles = store.handles.get(..store.len()).unwrap_or_default();
         // SAFETY: `Entity` is a `repr(transparent)` `Handle`
         unsafe { core::slice::from_raw_parts(handles.as_ptr().cast::<Entity>(), handles.len()) }
     }
 
     /// The entity in `row`.
+    #[must_use]
     pub fn entity(&self, row: usize) -> Option<Entity> {
         self.handles().get(row).copied()
     }
@@ -363,6 +392,10 @@ impl<F: QueryFilter> Mirror<F> {
     }
 
     /// Every row's `C`, for any term of the query (With, Read or Write).
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn read<C: Component + bytemuck::Pod>(&self) -> Result<&[C], QueryError> {
         let len = self.len();
         let (_, column) = self.column(C::ID)?;
@@ -374,18 +407,26 @@ impl<F: QueryFilter> Mirror<F> {
     }
 
     /// `row`'s `C`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn get<C: Component + bytemuck::Pod>(&self, row: usize) -> Result<&C, QueryError> {
         self.read::<C>()?.get(row).ok_or(QueryError::RowOutOfRange)
     }
 
     /// A Write column and its dirty bitset, split.
-    fn writable(&mut self, id: u32) -> Result<(usize, &mut [u32], &mut [u64], usize), QueryError> {
+    fn writable(&mut self, id: u32) -> Result<WritableColumn<'_>, QueryError> {
         let len = self.len();
         let (index, column) = self.column(id)?;
         if column.access != ACCESS_WRITE {
             return Err(QueryError::NotWritable);
         }
-        let column = &mut self.store_mut().columns[index];
+        let column = self
+            .store_mut()
+            .columns
+            .get_mut(index)
+            .ok_or(QueryError::UnknownComponent)?;
         let words = column.words;
         let data = column
             .data
@@ -396,6 +437,10 @@ impl<F: QueryFilter> Mirror<F> {
 
     /// `row`'s `C`, marked dirty so the host writes it back. Needs `Write<C>`
     /// in the query.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] saying what failed.
     pub fn get_mut<C: Component + bytemuck::Pod>(
         &mut self,
         row: usize,
@@ -415,6 +460,14 @@ impl<F: QueryFilter> Mirror<F> {
 
     /// Every row's `C`, each marked dirty as it is handed out. Needs
     /// `Write<C>` in the query.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryError`] if `C` isn't a `Write` term of the query.
+    #[allow(
+        clippy::iter_not_returning_iterator,
+        reason = "public SDK API; the iterator is behind a Result for the access check"
+    )]
     pub fn iter_mut<C: Component + bytemuck::Pod>(
         &mut self,
     ) -> Result<impl Iterator<Item = &mut C> + '_, QueryError> {
@@ -428,12 +481,13 @@ impl<F: QueryFilter> Mirror<F> {
     }
 
     /// How the last sync and writeback went.
+    #[must_use]
     pub fn status(&self) -> MirrorStatus {
         let store = self.store();
         let first = store.host(word::FIRST_BAD_ROW);
         MirrorStatus {
-            sync: result(store.host(word::SYNC_CODE) as i32),
-            writeback: result(store.host(word::WRITEBACK_CODE) as i32),
+            sync: result(store.host(word::SYNC_CODE).cast_signed()),
+            writeback: result(store.host(word::WRITEBACK_CODE).cast_signed()),
             written: store.host(word::WRITTEN),
             rejected: store.host(word::REJECTED),
             first_bad_row: (first != MIRROR_NO_ROW).then_some(first),
@@ -441,6 +495,7 @@ impl<F: QueryFilter> Mirror<F> {
     }
 
     /// What the last sync changed.
+    #[must_use]
     pub fn changes(&self) -> MirrorChanges {
         let store = self.store();
         MirrorChanges {
@@ -464,6 +519,8 @@ fn mark(dirty: &mut [u64], row: usize) {
 }
 
 // Name matches `terobit_v1_abi::endpoints::MIRROR_RESERVE_ENDPOINT`.
+/// grows mirror `query` to hold `rows` rows; called by the host. returns 0, or
+/// -1 if it can't
 #[unsafe(no_mangle)]
 pub extern "C" fn _terobit_v1_mirror_reserve(query: i32, rows: i32) -> i32 {
     let (Ok(query), Ok(rows)) = (usize::try_from(query), usize::try_from(rows)) else {
@@ -473,20 +530,18 @@ pub extern "C" fn _terobit_v1_mirror_reserve(query: i32, rows: i32) -> i32 {
         let Ok(mut stores) = stores.try_borrow_mut() else {
             return -1;
         };
-        match stores.get_mut(query).and_then(Option::as_mut) {
-            Some(store) => {
-                if store.grow(rows) {
-                    0
-                } else {
-                    -1
-                }
-            }
-            None => -1,
-        }
+        stores
+            .get_mut(query)
+            .and_then(Option::as_mut)
+            .map_or(-1, |store| if store.grow(rows) { 0 } else { -1 })
     })
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::used_underscore_items,
+    reason = "tests call the exported wasm entry points directly"
+)]
 mod tests {
     use terobit_v1_abi::ecs::direct::{ACCESS_READ, ACCESS_WITH};
 
@@ -507,7 +562,7 @@ mod tests {
         };
         store.registered = true;
         assert!(store.grow(rows));
-        store.header[word::LEN] = rows as u32;
+        store.header[word::LEN] = crate::abi::u32_of(rows);
         let mut boxed = Box::new(store);
         let ptr = NonNull::from(&mut *boxed);
         STORES.with_borrow_mut(|stores| {
@@ -546,7 +601,7 @@ mod tests {
         assert_eq!(store.header[word::CAPACITY], 100);
         assert_eq!(store.columns[0].data.len(), 100 * 4);
         assert_eq!(store.columns[1].data.len(), 100 * 10);
-        assert!(store.columns[0].dirty.is_empty());
+        assert_eq!(store.columns[0].dirty, [] as [u64; 0]);
         assert_eq!(store.columns[1].dirty.len(), 2);
         assert_eq!(store.header[word::COLUMNS + 1], 0, "With has no bitset");
 
@@ -615,8 +670,8 @@ mod tests {
     fn status_reads_the_host_fields() {
         let mut m = mirror(202, 1);
         let h = &mut m.store_mut().header;
-        h[word::SYNC_CODE] = MIRROR_TOO_MANY_ROWS as u32;
-        h[word::WRITEBACK_CODE] = -13i32 as u32;
+        h[word::SYNC_CODE] = MIRROR_TOO_MANY_ROWS.cast_unsigned();
+        h[word::WRITEBACK_CODE] = (-13i32).cast_unsigned();
         h[word::WRITTEN] = 4;
         h[word::REJECTED] = 1;
         h[word::FIRST_BAD_ROW] = 9;

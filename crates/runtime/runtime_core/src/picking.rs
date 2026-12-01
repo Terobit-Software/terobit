@@ -3,6 +3,7 @@ use bevy::{
     picking::DefaultPickingPlugins,
 };
 
+/// bevy's picking plugins, as the runtime uses them
 pub struct RuntimePickingPlugins;
 
 impl PluginGroup for RuntimePickingPlugins {

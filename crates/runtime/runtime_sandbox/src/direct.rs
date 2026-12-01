@@ -44,96 +44,176 @@ use crate::{
 /// A DIRECT call that can't be done. Each maps to one `DIRECT_*` code.
 #[derive(Debug, Snafu)]
 pub enum DirectError {
+    /// guest range `ptr`+`len` is out of guest memory bounds (`memory_len`
+    /// bytes)
     #[snafu(display("guest range {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"))]
     OutOfBounds {
+        /// the guest pointer involved
         ptr: u32,
+        /// length in bytes
         len: usize,
+        /// the guest memory's length in bytes
         memory_len: usize,
     },
 
+    /// length `len` is negative
     #[snafu(display("length {len} is negative"))]
-    NegativeLength { len: i32 },
+    NegativeLength {
+        /// length in bytes
+        len: i32,
+    },
 
+    /// expected `expected` bytes, got `got`
     #[snafu(display("expected {expected} bytes, got {got}"))]
-    WrongLength { expected: usize, got: usize },
+    WrongLength {
+        /// what was expected
+        expected: usize,
+        /// what was given
+        got: usize,
+    },
 
+    /// term list is `len` bytes, not a whole number of `QUERY_TERM_LEN` byte
+    /// terms
     #[snafu(display(
         "term list is {len} bytes, not a whole number of {QUERY_TERM_LEN} byte terms"
     ))]
-    TornTerms { len: usize },
+    TornTerms {
+        /// length in bytes
+        len: usize,
+    },
 
+    /// query has `count` terms, the max is `MAX_QUERY_TERMS`
     #[snafu(display("query has {count} terms, the max is {MAX_QUERY_TERMS}"))]
-    TooManyTerms { count: usize },
+    TooManyTerms {
+        /// the count given
+        count: usize,
+    },
 
+    /// term `index` has unknown access `access`
     #[snafu(display("term {index} has unknown access {access}"))]
-    BadTerm { index: usize, access: u32 },
+    BadTerm {
+        /// the index involved
+        index: usize,
+        /// the access asked for
+        access: u32,
+    },
 
+    /// unknown component id `id`
     #[snafu(display("unknown component id {id}"))]
-    UnknownComponent { id: u32 },
+    UnknownComponent {
+        /// the id involved
+        id: u32,
+    },
 
+    /// query names component `id` more than once
     #[snafu(display("query names component {id} more than once"))]
-    DuplicateComponent { id: u32 },
+    DuplicateComponent {
+        /// the id involved
+        id: u32,
+    },
 
+    /// query asks for Read and Write of component `id`
     #[snafu(display("query asks for Read and Write of component {id}"))]
-    ConflictingAccess { id: u32 },
+    ConflictingAccess {
+        /// the id involved
+        id: u32,
+    },
 
+    /// module already registered the max of `MAX_MODULE_QUERIES` queries
     #[snafu(display("module already registered the max of {MAX_MODULE_QUERIES} queries"))]
     TooManyQueries,
 
+    /// no query has id `query`
     #[snafu(display("no query has id {query}"))]
-    UnknownQuery { query: i32 },
+    UnknownQuery {
+        /// the query involved
+        query: i32,
+    },
 
+    /// view `view` isn't bound in this stage
     #[snafu(display("view {view} isn't bound in this stage"))]
-    StaleView { view: i32 },
+    StaleView {
+        /// the view given
+        view: i32,
+    },
 
+    /// rows `first`+`count` run past the view's `rows` rows
     #[snafu(display("rows {first}+{count} run past the view's {rows} rows"))]
-    RowOutOfRange { first: i32, count: i32, rows: usize },
+    RowOutOfRange {
+        /// the first row asked for
+        first: i32,
+        /// the count given
+        count: i32,
+        /// number of rows
+        rows: usize,
+    },
 
+    /// query didn't declare Read or Write of component `id`
     #[snafu(display("query didn't declare Read or Write of component {id}"))]
-    NotInQuery { id: u32 },
+    NotInQuery {
+        /// the id involved
+        id: u32,
+    },
 
+    /// query declared component `id` Read, not Write
     #[snafu(display("query declared component {id} Read, not Write"))]
-    NotWritable { id: u32 },
+    NotWritable {
+        /// the id involved
+        id: u32,
+    },
 
+    /// set data for component `id` is invalid
     #[snafu(display("set data for component {id} is invalid"))]
     BadComponent {
+        /// the id involved
         id: u32,
+        /// the error underneath
         source: DecodeComponentsError,
     },
 
+    /// the entity of row `row`, or its component, is gone since the bind
     #[snafu(display("the entity of row {row}, or its component, is gone since the bind"))]
-    RowGone { row: usize },
+    RowGone {
+        /// the row involved
+        row: usize,
+    },
 
+    /// range of `count` rows is past the max of `MAX_RANGE_ROWS`
     #[snafu(display("range of {count} rows is past the max of {MAX_RANGE_ROWS}"))]
-    RangeTooLarge { count: i32 },
+    RangeTooLarge {
+        /// the count given
+        count: i32,
+    },
 
+    /// the world isn't reachable outside a module call
     #[snafu(display("the world isn't reachable outside a module call"))]
     Unavailable,
 }
 
 impl DirectError {
     /// The `DIRECT_*` code the guest sees.
-    pub fn code(&self) -> i32 {
+    #[must_use]
+    pub const fn code(&self) -> i32 {
         match self {
-            DirectError::OutOfBounds { .. } => DIRECT_OUT_OF_BOUNDS,
-            DirectError::NegativeLength { .. }
-            | DirectError::WrongLength { .. }
-            | DirectError::TornTerms { .. }
-            | DirectError::TooManyTerms { .. } => DIRECT_BAD_LENGTH,
-            DirectError::BadTerm { .. } => DIRECT_BAD_TERM,
-            DirectError::UnknownComponent { .. } => DIRECT_UNKNOWN_COMPONENT,
-            DirectError::DuplicateComponent { .. } => DIRECT_DUPLICATE_COMPONENT,
-            DirectError::ConflictingAccess { .. } => DIRECT_CONFLICTING_ACCESS,
-            DirectError::TooManyQueries => DIRECT_TOO_MANY_QUERIES,
-            DirectError::UnknownQuery { .. } => DIRECT_UNKNOWN_QUERY,
-            DirectError::StaleView { .. } => DIRECT_STALE_VIEW,
-            DirectError::RowOutOfRange { .. } => DIRECT_ROW_OUT_OF_RANGE,
-            DirectError::NotInQuery { .. } => DIRECT_NOT_IN_QUERY,
-            DirectError::NotWritable { .. } => DIRECT_NOT_WRITABLE,
-            DirectError::BadComponent { .. } => DIRECT_BAD_COMPONENT,
-            DirectError::RowGone { .. } => DIRECT_ROW_GONE,
-            DirectError::RangeTooLarge { .. } => DIRECT_RANGE_TOO_LARGE,
-            DirectError::Unavailable => DIRECT_UNAVAILABLE,
+            Self::OutOfBounds { .. } => DIRECT_OUT_OF_BOUNDS,
+            Self::NegativeLength { .. }
+            | Self::WrongLength { .. }
+            | Self::TornTerms { .. }
+            | Self::TooManyTerms { .. } => DIRECT_BAD_LENGTH,
+            Self::BadTerm { .. } => DIRECT_BAD_TERM,
+            Self::UnknownComponent { .. } => DIRECT_UNKNOWN_COMPONENT,
+            Self::DuplicateComponent { .. } => DIRECT_DUPLICATE_COMPONENT,
+            Self::ConflictingAccess { .. } => DIRECT_CONFLICTING_ACCESS,
+            Self::TooManyQueries => DIRECT_TOO_MANY_QUERIES,
+            Self::UnknownQuery { .. } => DIRECT_UNKNOWN_QUERY,
+            Self::StaleView { .. } => DIRECT_STALE_VIEW,
+            Self::RowOutOfRange { .. } => DIRECT_ROW_OUT_OF_RANGE,
+            Self::NotInQuery { .. } => DIRECT_NOT_IN_QUERY,
+            Self::NotWritable { .. } => DIRECT_NOT_WRITABLE,
+            Self::BadComponent { .. } => DIRECT_BAD_COMPONENT,
+            Self::RowGone { .. } => DIRECT_ROW_GONE,
+            Self::RangeTooLarge { .. } => DIRECT_RANGE_TOO_LARGE,
+            Self::Unavailable => DIRECT_UNAVAILABLE,
         }
     }
 }
@@ -157,8 +237,11 @@ pub fn code(call: &'static str, result: Result<i32, DirectError>) -> i32 {
 /// What a query needs from one component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
+    /// the entity must have it; it can't be read or written
     With,
+    /// the entity must have it; it can be read
     Read,
+    /// the entity must have it; it can be read and written
     Write,
 }
 
@@ -173,7 +256,7 @@ impl Query {
     /// The component `id` names, if this query may read it (and write it, if
     /// `write`).
     fn access(&self, id: i32, write: bool) -> Result<ComponentKind, DirectError> {
-        let id = id as u32;
+        let id = id.cast_unsigned();
         let kind = ComponentKind::from_id(id)
             .ok()
             .context(UnknownComponentSnafu { id })?;
@@ -238,11 +321,14 @@ pub struct QueryRegistry {
 
 impl QueryRegistry {
     /// Number of registered queries.
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.queries.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    /// whether no queries are registered
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.queries.is_empty()
     }
 
@@ -260,6 +346,7 @@ impl QueryRegistry {
     }
 
     /// The decoded terms of registered query `query`, in registration order.
+    #[must_use]
     pub fn terms(&self, query: u32) -> Option<&[(Access, ComponentKind)]> {
         self.queries.get(query as usize).map(|q| q.terms.as_slice())
     }
@@ -283,20 +370,26 @@ impl QueryRegistry {
 
     /// Registers the term list in `bytes`, or finds the same list registered
     /// before. Returns its id.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DirectError`] saying what failed.
     pub fn register(&mut self, bytes: &[u8]) -> Result<u32, DirectError> {
         ensure!(
-            bytes.len() % QUERY_TERM_LEN == 0,
+            bytes.len().is_multiple_of(QUERY_TERM_LEN),
             TornTermsSnafu { len: bytes.len() }
         );
         let count = bytes.len() / QUERY_TERM_LEN;
         ensure!(count <= MAX_QUERY_TERMS, TooManyTermsSnafu { count });
 
         let raw: Vec<QueryTerm> = bytes
-            .chunks_exact(QUERY_TERM_LEN)
-            .map(bytemuck::pod_read_unaligned)
+            .as_chunks::<QUERY_TERM_LEN>()
+            .0
+            .iter()
+            .map(|chunk| bytemuck::pod_read_unaligned(chunk.as_slice()))
             .collect();
         if let Some(id) = self.queries.iter().position(|q| q.raw == raw) {
-            return Ok(id as u32);
+            return Ok(crate::abi::u32_of(id));
         }
 
         let mut terms: Vec<(Access, ComponentKind)> = Vec::with_capacity(count);
@@ -325,7 +418,7 @@ impl QueryRegistry {
         ensure!(self.queries.len() < MAX_MODULE_QUERIES, TooManyQueriesSnafu);
         self.queries.push(Query { raw, terms });
         self.views.push(None);
-        Ok((self.queries.len() - 1) as u32)
+        Ok(crate::abi::u32_of(self.queries.len() - 1))
     }
 
     /// Binds `query`'s view to the module's entities that match it now,
@@ -334,6 +427,10 @@ impl QueryRegistry {
     /// One pass over the archetypes that have the marker and every term's
     /// components, instead of a lookup per handle; rows still come out in
     /// slot order.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DirectError`] saying what failed.
     pub fn bind(
         &mut self,
         world: &mut World,
@@ -343,7 +440,7 @@ impl QueryRegistry {
     ) -> Result<u32, DirectError> {
         let terms: Vec<ComponentKind> = self.query(query)?.terms.iter().map(|(_, k)| *k).collect();
         let rows = matching_rows(world, module, table, &terms);
-        let count = rows.len() as u32;
+        let count = crate::abi::u32_of(rows.len());
         if let Some(view) = usize::try_from(query)
             .ok()
             .and_then(|q| self.views.get_mut(q))
@@ -428,12 +525,12 @@ fn live<'w>(
 
 /// `ptr..ptr + len` in guest memory.
 fn guest_range(memory_len: usize, ptr: i32, len: usize) -> Result<Range<usize>, DirectError> {
-    let start = ptr as u32 as usize;
+    let start = ptr.cast_unsigned() as usize;
     let end = start
         .checked_add(len)
         .filter(|end| *end <= memory_len)
         .context(OutOfBoundsSnafu {
-            ptr: ptr as u32,
+            ptr: ptr.cast_unsigned(),
             len,
             memory_len,
         })?;
@@ -450,6 +547,10 @@ fn exact_len(len: i32, expected: usize) -> Result<usize, DirectError> {
 }
 
 /// `query_register`: reads the term list at `ptr..ptr + len` and registers it.
+///
+/// # Errors
+///
+/// Returns a [`DirectError`] saying what failed.
 pub fn register(
     registry: &mut QueryRegistry,
     memory: &[u8],
@@ -468,14 +569,18 @@ pub fn register(
     );
     let range = guest_range(memory.len(), ptr, len)?;
     let bytes = memory.get(range).context(OutOfBoundsSnafu {
-        ptr: ptr as u32,
+        ptr: ptr.cast_unsigned(),
         len,
         memory_len: memory.len(),
     })?;
-    registry.register(bytes).map(|id| id as i32)
+    registry.register(bytes).map(u32::cast_signed)
 }
 
 /// `view_bind`: binds `query` and returns its row count.
+///
+/// # Errors
+///
+/// Returns a [`DirectError`] saying what failed.
 pub fn bind(
     registry: &mut QueryRegistry,
     world: &mut World,
@@ -485,10 +590,14 @@ pub fn bind(
 ) -> Result<i32, DirectError> {
     registry
         .bind(world, module, table, query)
-        .map(|rows| rows as i32)
+        .map(u32::cast_signed)
 }
 
 /// `row_handle`: writes one row's handle at `out_ptr`.
+///
+/// # Errors
+///
+/// Returns a [`DirectError`] saying what failed.
 pub fn row_handle(
     registry: &QueryRegistry,
     memory: &mut [u8],
@@ -503,6 +612,10 @@ pub fn row_handle(
 }
 
 /// `get`: copies one component of one row to `out_ptr`.
+///
+/// # Errors
+///
+/// Returns a [`DirectError`] saying what failed.
 #[allow(clippy::too_many_arguments)]
 pub fn get(
     registry: &QueryRegistry,
@@ -522,6 +635,10 @@ pub fn get(
 
 /// `get_range`: copies one component of rows `first..first + count` to
 /// `out_ptr`, back to back. Writes nothing unless every row can be read.
+///
+/// # Errors
+///
+/// Returns a [`DirectError`] saying what failed.
 #[allow(clippy::too_many_arguments)]
 pub fn get_range(
     registry: &QueryRegistry,
@@ -542,7 +659,9 @@ pub fn get_range(
     let dst = guest_range(memory.len(), out_ptr, len)?;
 
     let mut out = Vec::with_capacity(len);
-    for (row, (handle, entity)) in bound.rows[rows.clone()].iter().enumerate() {
+    // `bound.range` checked `rows` against the bound rows
+    let bound_rows = bound.rows.get(rows.clone()).unwrap_or_default();
+    for (row, (handle, entity)) in bound_rows.iter().enumerate() {
         let row = rows.start + row;
         let entity = live(world, table, row, *handle, *entity)?;
         ensure!(kind.encode(entity, &mut out), RowGoneSnafu { row });
@@ -552,6 +671,10 @@ pub fn get_range(
 }
 
 /// `set`: replaces one component of one row with the bytes at `in_ptr`.
+///
+/// # Errors
+///
+/// Returns a [`DirectError`] saying what failed.
 #[allow(clippy::too_many_arguments)]
 pub fn set(
     registry: &QueryRegistry,
@@ -572,6 +695,10 @@ pub fn set(
 /// `set_range`: replaces one component of rows `first..first + count` with
 /// the values at `in_ptr`, back to back. Checks every value and row before
 /// writing any.
+///
+/// # Errors
+///
+/// Returns a [`DirectError`] saying what failed.
 #[allow(clippy::too_many_arguments)]
 pub fn set_range(
     registry: &QueryRegistry,
@@ -592,17 +719,17 @@ pub fn set_range(
     let len = exact_len(in_len, rows.len() * size)?;
     let src = guest_range(memory.len(), in_ptr, len)?;
     let bytes = memory.get(src).context(OutOfBoundsSnafu {
-        ptr: in_ptr as u32,
+        ptr: in_ptr.cast_unsigned(),
         len,
         memory_len: memory.len(),
     })?;
 
     let id = kind.id();
     let mut writes = Vec::with_capacity(rows.len());
-    for ((row, (handle, entity)), data) in bound.rows[rows.clone()]
-        .iter()
-        .enumerate()
-        .zip(bytes.chunks_exact(size))
+    // `bound.range` checked `rows` against the bound rows
+    let bound_rows = bound.rows.get(rows.clone()).unwrap_or_default();
+    for ((row, (handle, entity)), data) in
+        bound_rows.iter().enumerate().zip(bytes.chunks_exact(size))
     {
         let row = rows.start + row;
         let value = decode_component(id, data).context(BadComponentSnafu { id })?;
@@ -632,7 +759,7 @@ fn write_guest_range(
     bytes: &[u8],
 ) -> Result<(), DirectError> {
     let memory_len = memory.len();
-    let (ptr, len) = (dst.start as u32, dst.len());
+    let (ptr, len) = (crate::abi::u32_of(dst.start), dst.len());
     let target = memory.get_mut(dst).context(OutOfBoundsSnafu {
         ptr,
         len,

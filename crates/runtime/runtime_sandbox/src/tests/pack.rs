@@ -57,7 +57,7 @@ fn module_pack(dir: &Temp, out: &Path) {
     )
     .unwrap();
     let mut writer = PackWriter::new();
-    writer.load_manifest(dir.0.join("manifest.toml")).unwrap();
+    writer.load_manifest(&dir.0.join("manifest.toml")).unwrap();
     writer.build_tbpk(Target::Client).unwrap();
     writer.write_tbpk_out(out).unwrap();
 }

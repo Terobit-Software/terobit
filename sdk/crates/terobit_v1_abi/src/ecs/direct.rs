@@ -93,7 +93,9 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct QueryTerm {
+    /// one of the `ACCESS_*` values
     pub access: u32,
+    /// the component's id
     pub component: u32,
 }
 
@@ -116,20 +118,37 @@ pub const MAX_MODULE_QUERIES: usize = 256;
 /// Max rows one `get_range` or `set_range` call may copy.
 pub const MAX_RANGE_ROWS: usize = 1_024;
 
+/// the call succeeded
 pub const DIRECT_OK: i32 = 0;
+/// a pointer and length reach outside guest memory
 pub const DIRECT_OUT_OF_BOUNDS: i32 = -1;
+/// a length doesn't match what the call needs
 pub const DIRECT_BAD_LENGTH: i32 = -2;
+/// a query term has an unknown access
 pub const DIRECT_BAD_TERM: i32 = -3;
+/// a component id isn't known
 pub const DIRECT_UNKNOWN_COMPONENT: i32 = -4;
+/// a query names the same component twice
 pub const DIRECT_DUPLICATE_COMPONENT: i32 = -5;
+/// a query asks for two accesses to one component
 pub const DIRECT_CONFLICTING_ACCESS: i32 = -6;
+/// the module has registered `MAX_MODULE_QUERIES` already
 pub const DIRECT_TOO_MANY_QUERIES: i32 = -7;
+/// the query id was never registered
 pub const DIRECT_UNKNOWN_QUERY: i32 = -8;
+/// the view was bound in an earlier stage
 pub const DIRECT_STALE_VIEW: i32 = -9;
+/// the row is past the bound rows
 pub const DIRECT_ROW_OUT_OF_RANGE: i32 = -10;
+/// the component isn't one of the query's terms
 pub const DIRECT_NOT_IN_QUERY: i32 = -11;
+/// the component's term isn't `ACCESS_WRITE`
 pub const DIRECT_NOT_WRITABLE: i32 = -12;
+/// a written component value is invalid
 pub const DIRECT_BAD_COMPONENT: i32 = -13;
+/// the row's entity was despawned or lost the component
 pub const DIRECT_ROW_GONE: i32 = -14;
+/// a range has more than `MAX_RANGE_ROWS` rows
 pub const DIRECT_RANGE_TOO_LARGE: i32 = -15;
+/// the call isn't available in this stage
 pub const DIRECT_UNAVAILABLE: i32 = -16;

@@ -1,6 +1,11 @@
 //! raycasts, shape casts and overlaps: hits, misses, filters, order, the cap
 //! and refused requests
 
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::{Entity, World};
 use bevy_time::TimePlugin;
@@ -96,10 +101,9 @@ fn misses_and_the_max_distance() {
     assert_eq!(world.raycast(&ray([5.0, 10.0, 0.0], DOWN, 100.0)), None);
     assert_eq!(world.raycast(&ray([0.0, 10.0, 0.0], DOWN, 9.4)), None);
     assert!(world.raycast(&ray([0.0, 10.0, 0.0], DOWN, 9.51)).is_some());
-    assert!(
-        world
-            .raycast_all(&ray([0.0, 10.0, 0.0], DOWN, 9.4))
-            .is_empty()
+    assert_eq!(
+        world.raycast_all(&ray([0.0, 10.0, 0.0], DOWN, 9.4)),
+        [] as [crate::query::QueryHit; 0]
     );
 }
 

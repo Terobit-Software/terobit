@@ -10,69 +10,118 @@ use crate::pack::{CommonHeader, MagicValue};
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum HeaderReadError {
+    /// file is `file_len` bytes, too short to hold the `HEADER_LEN` byte common
+    /// header
     #[snafu(display(
         "file is {file_len} bytes, too short to hold the {HEADER_LEN} byte common header"
     ))]
-    TooShort { file_len: u64 },
+    TooShort {
+        /// the file's length in bytes
+        file_len: u64,
+    },
 
+    /// magic is `String::from_utf8_lossy(found)`, but a `expected` file starts
+    /// with `expected.as_str()`
     #[snafu(display(
         "magic is {:?}, but a {expected} file starts with {:?}",
         String::from_utf8_lossy(found),
         expected.as_str()
     ))]
     WrongMagic {
+        /// what was expected
         expected: MagicValue,
+        /// what was found
         found: [u8; 4],
     },
 
+    /// magic `String::from_utf8_lossy(found)` isn't a terobit format
     #[snafu(display("magic {:?} isn't a terobit format", String::from_utf8_lossy(found)))]
-    UnknownMagic { found: [u8; 4] },
+    UnknownMagic {
+        /// what was found
+        found: [u8; 4],
+    },
 
+    /// `magic` file is version `version`, but this build reads at most version
+    /// `newest`, update terobit to open this
     #[snafu(display(
         "{magic} file is version {version}, but this build reads at most version {newest}, update terobit to open this"
     ))]
     VersionTooNew {
+        /// the magic bytes found
         magic: MagicValue,
+        /// the version found
         version: u16,
+        /// the newest entry
         newest: u16,
     },
 
+    /// `magic` file is version `version`, but the oldest version this build
+    /// reads is `oldest`, this is too old
     #[snafu(display(
         "{magic} file is version {version}, but the oldest version this build reads is {oldest}, this is too old"
     ))]
     VersionTooOld {
+        /// the magic bytes found
         magic: MagicValue,
+        /// the version found
         version: u16,
+        /// the oldest entry
         oldest: u16,
     },
 
+    /// `magic` file has flags `flags`, but the only flag bits this build knows
+    /// are `KNOWN_HEADER_FLAGS`
     #[snafu(display(
         "{magic} file has flags {flags:#06x}, but the only flag bits this build knows are {KNOWN_HEADER_FLAGS:#06x}"
     ))]
-    UnknownFlags { magic: MagicValue, flags: u16 },
+    UnknownFlags {
+        /// the magic bytes found
+        magic: MagicValue,
+        /// the flag bits found
+        flags: u16,
+    },
 
+    /// `magic` file has `header_len`, but the common header alone is
+    /// `HEADER_LEN` bytes
     #[snafu(display(
         "{magic} file has header_len {header_len}, but the common header alone is {HEADER_LEN} bytes"
     ))]
-    HeaderLenTooSmall { magic: MagicValue, header_len: u32 },
+    HeaderLenTooSmall {
+        /// the magic bytes found
+        magic: MagicValue,
+        /// the header's length in bytes
+        header_len: u32,
+    },
 
+    /// `magic` file has `header_len` and `body_len`, which
+    /// overflow a u64 when added
     #[snafu(display(
         "{magic} file has header_len {header_len} and body_len {body_len}, which overflow a u64 when added"
     ))]
     LengthOverflow {
+        /// the magic bytes found
         magic: MagicValue,
+        /// the header's length in bytes
         header_len: u32,
+        /// the body's length in bytes
         body_len: u64,
     },
 
+    /// `magic` file is `file_len` bytes, but `header_len` + `body_len`
+    /// `body_len` says it should be `expected`
     #[snafu(display(
         "{magic} file is {file_len} bytes, but header_len {header_len} + body_len {body_len} says it should be {expected}"
     ))]
     LengthMismatch {
+        /// the magic bytes found
         magic: MagicValue,
+        /// the header's length in bytes
         header_len: u32,
+        /// the body's length in bytes
         body_len: u64,
+        /// what was expected
         expected: u64,
+        /// the file's length in bytes
         file_len: u64,
     },
 }
@@ -80,6 +129,10 @@ pub enum HeaderReadError {
 impl CommonHeader {
     /// the reverse of `to_bytes`. only fails on a magic that isn't a terobit
     /// format; nothing else is checked, use `read_checked` on untrusted bytes
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HeaderReadError`] saying what failed.
     pub fn from_bytes(bytes: &[u8; HEADER_LEN as usize]) -> Result<Self, HeaderReadError> {
         let found = [bytes[0], bytes[1], bytes[2], bytes[3]];
         let magic = MagicValue::from_bytes(found).context(UnknownMagicSnafu { found })?;
@@ -102,6 +155,10 @@ impl CommonHeader {
     /// `file_len` is the length of the whole file (or section, for a file
     /// nested in a pack). the body starts at `header_length`, which may be
     /// past these 24 bytes
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HeaderReadError`] saying what failed.
     pub fn read_checked(
         bytes: &[u8; HEADER_LEN as usize],
         expected: MagicValue,
@@ -310,7 +367,7 @@ mod tests {
             ),
             "{err:?}"
         );
-        let message = err.map(|e| e.to_string()).unwrap_or_default();
+        let message = err.map_or_default(|e| e.to_string());
         assert!(
             message.ends_with("update terobit to open this"),
             "{message}"
@@ -333,7 +390,7 @@ mod tests {
             ),
             "{err:?}"
         );
-        let message = err.map(|e| e.to_string()).unwrap_or_default();
+        let message = err.map_or_default(|e| e.to_string());
         assert!(message.ends_with("this is too old"), "{message}");
     }
 

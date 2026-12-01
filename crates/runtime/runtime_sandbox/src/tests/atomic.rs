@@ -1,5 +1,10 @@
 //! All or nothing buffers, the status they report, and no leaked handles.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use bevy::transform::components::Transform;
 use terobit_v1_abi::{
     commands::{
@@ -61,14 +66,7 @@ fn one_bad_record_rejects_the_whole_buffer_and_the_world_is_unchanged() {
             opcode: SPAWN,
         }
     );
-    assert_eq!(
-        snapshot(&h, existing, entity),
-        Snapshot {
-            // the rejected spawn's handle was freed, then the pool refilled
-            live: before.live,
-            ..before
-        }
-    );
+    assert_eq!(snapshot(&h, existing, entity), before);
     assert!(h.world.get_entity(doomed_entity).is_ok());
     assert_eq!(
         h.table().state(doomed),

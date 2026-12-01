@@ -1,6 +1,11 @@
 //! Command buffer, despawn notice and render tests. Each test drives one
 //! module's [`HostState`] against a bare [`World`] through [`Harness`].
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use bevy::{
     ecs::{entity::Entity, world::World},
     transform::components::Transform,
@@ -128,10 +133,10 @@ impl Harness {
         let handle = self.take();
         let status = self.apply(&[spawn_record(handle, components)]);
         assert_eq!(status, CommandStatus::OK);
-        match self.table().resolve(handle, &self.world) {
-            Some(entity) => (handle, entity),
-            None => panic!("spawned handle {handle:?} did not resolve"),
-        }
+        self.table().resolve(handle, &self.world).map_or_else(
+            || panic!("spawned handle {handle:?} did not resolve"),
+            |entity| (handle, entity),
+        )
     }
 
     fn entity_count(&self) -> u32 {

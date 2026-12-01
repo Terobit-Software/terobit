@@ -12,11 +12,15 @@ pub struct TbManifest {
 impl TbManifest {
     /// encodes the whole file once, so the bytes that get signed are the bytes
     /// that get written
-    pub fn encode(body: ManifestV1) -> Result<Signed<TbManifest>, EncodeError> {
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`EncodeError`] saying what failed.
+    pub fn encode(body: ManifestV1) -> Result<Signed<Self>, EncodeError> {
         let (header, raw) = encode_file(MagicValue::TBMN, TBMAN_CURRENT_VERSION, &body)?;
         Ok(Signed {
             raw,
-            parsed: TbManifest { header, body },
+            parsed: Self { header, body },
         })
     }
 }
@@ -35,14 +39,16 @@ pub struct ManifestV1 {
     pub access: Access,
     /// version of this pack's content, bumped on every publish. the client and
     /// server pack from one publish share the same value, and online play
-    /// rejects a client whose pack_version doesn't match the server's.
+    /// rejects a client whose `pack_version` doesn't match the server's.
     /// not related to the format version in the header.
     pub pack_version: u32,
     /// the realm's physics settings, the same in both packs
     pub physics: PhysicsV1,
     /// sorted by path, byte order
     pub files: Vec<FileEntry>,
+    /// every asset, by id
     pub assets: Vec<AssetEntry>,
+    /// every wasm module, by id
     pub modules: Vec<ModuleEntry>,
     /// the pack index, which says where every file's bytes are and holds every
     /// chunk's hash
@@ -53,7 +59,9 @@ pub struct ManifestV1 {
 /// format: `Client` = 0, `Server` = 1
 #[derive(serde::Serialize, serde::Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Target {
+    /// the pack the client loads
     Client = 0,
+    /// the pack the server loads
     Server = 1,
 }
 
@@ -70,6 +78,7 @@ pub enum Access {
     Licensed = 1,
 }
 
+/// one file in the pack
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     /// see path rules in conventions
@@ -78,6 +87,7 @@ pub struct FileEntry {
     pub size: u64,
 }
 
+/// an asset id and the file it names
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AssetEntry {
     /// `namespace:name`, see conventions
@@ -86,6 +96,7 @@ pub struct AssetEntry {
     pub file: u32,
 }
 
+/// a module id and the wasm file it names
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ModuleEntry {
     /// `namespace:name`, see conventions
@@ -94,6 +105,7 @@ pub struct ModuleEntry {
     pub file: u32,
 }
 
+/// where the manifest says the index is, so a signed manifest vouches for it
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct IndexRef {
     /// exact length of the index in bytes

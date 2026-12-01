@@ -16,14 +16,23 @@ thread_local! {
 /// for what each means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {
+    /// the buffer couldn't be parsed
     MalformedBuffer,
+    /// a record has an opcode the host doesn't know
     UnknownOpcode,
+    /// a record's payload is the wrong length or invalid
     BadPayload,
+    /// a handle names no entity this module can use
     UnknownHandle,
+    /// a handle's entity is gone
     StaleHandle,
+    /// a handle can't be used that way, e.g. writing through a read-only one
     WrongHandleState,
+    /// the entity was despawned earlier in the buffer
     EntityGone,
+    /// a component value is invalid
     BadComponent,
+    /// a component id isn't known
     UnknownComponent,
     /// The module would own more rigid bodies or colliders than allowed.
     LimitReached,
@@ -32,7 +41,7 @@ pub enum RejectReason {
 }
 
 impl RejectReason {
-    fn from_code(code: u32) -> Self {
+    const fn from_code(code: u32) -> Self {
         match code {
             STATUS_MALFORMED_BUFFER => Self::MalformedBuffer,
             STATUS_UNKNOWN_OPCODE => Self::UnknownOpcode,
@@ -53,6 +62,7 @@ impl RejectReason {
 /// every entity it spawned is already stale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandRejected {
+    /// why the buffer was rejected
     pub reason: RejectReason,
     /// Index of the failing record in the buffer, if one is to blame.
     pub record: Option<u32>,
@@ -78,7 +88,7 @@ impl core::error::Error for CommandRejected {}
 /// Turns a raw status into a result. The code comes from `code`; record and
 /// opcode come from `status` only if its code agrees, since the guest may
 /// have overwritten it.
-pub(crate) fn to_result(code: u32, status: CommandStatus) -> Result<(), CommandRejected> {
+pub const fn to_result(code: u32, status: CommandStatus) -> Result<(), CommandRejected> {
     if code == STATUS_OK {
         return Ok(());
     }
@@ -95,12 +105,12 @@ pub(crate) fn to_result(code: u32, status: CommandStatus) -> Result<(), CommandR
 }
 
 /// The status the host last wrote.
-pub(crate) fn read() -> CommandStatus {
+pub fn read() -> CommandStatus {
     STATUS.with(|status| *status.borrow())
 }
 
 #[cfg(test)]
-pub(crate) fn write(status: CommandStatus) {
+pub fn write(status: CommandStatus) {
     STATUS.with(|s| *s.borrow_mut() = status);
 }
 
@@ -165,7 +175,7 @@ mod tests {
             };
             assert_eq!(rejected.reason, RejectReason::Other(code));
             // displays without panicking
-            assert!(!rejected.to_string().is_empty());
+            assert_ne!(rejected.to_string(), "");
         }
 
         write(CommandStatus {

@@ -5,6 +5,7 @@ use bevy::{
     input_focus::{InputDispatchPlugin, InputFocusPlugin},
 };
 
+/// bevy's input plugins, as the runtime uses them
 pub struct RuntimeInputPlugins;
 
 impl PluginGroup for RuntimeInputPlugins {

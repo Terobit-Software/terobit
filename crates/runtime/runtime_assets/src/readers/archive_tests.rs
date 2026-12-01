@@ -2,6 +2,12 @@
 //! byte, one test per rejection, and random corruption that must only ever
 //! produce errors
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(clippy::type_complexity, reason = "one-off tables of test cases")]
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -139,7 +145,7 @@ fn build(manifest: &Path, target: Target, chunk_size: u32, signed: bool) -> Vec<
     if signed {
         writer = writer.with_signer(signer());
     }
-    writer.load_manifest(manifest.to_path_buf()).unwrap();
+    writer.load_manifest(manifest).unwrap();
     writer.build_tbpk(target).unwrap();
     let out = Temp::new("built.tbpk");
     writer.write_tbpk_out(&out.0).unwrap();
@@ -593,16 +599,16 @@ impl Parts {
     /// out the way the writer does
     fn assemble(self) -> Vec<u8> {
         let index = postcard::to_allocvec(&self.index).unwrap();
-        self.assemble_with_index(index)
+        self.assemble_with_index(&index)
     }
 
-    fn assemble_with_index(mut self, index: Vec<u8>) -> Vec<u8> {
+    fn assemble_with_index(mut self, index: &[u8]) -> Vec<u8> {
         self.manifest.index = IndexRef {
             len: index.len() as u64,
-            hash: blake3::derive_key(INDEX, &index),
+            hash: blake3::derive_key(INDEX, index),
         };
         let manifest = TbManifest::encode(self.manifest).unwrap().raw;
-        lay_out(&manifest, &self.signature, &index, &self.data)
+        lay_out(&manifest, &self.signature, index, &self.data)
     }
 }
 
@@ -713,7 +719,7 @@ fn truncated_at_every_boundary_is_a_header_error() {
     }
 }
 
-/// truncated, with the header's body_len fixed to match, so the reader gets
+/// truncated, with the header's `body_len` fixed to match, so the reader gets
 /// past the header and has to catch it in the table of contents
 #[test]
 fn truncated_with_a_matching_header_is_rejected() {
@@ -763,7 +769,7 @@ fn oversized_manifest_or_signature_is_rejected() {
         "{err:?}"
     );
     let err = open_err(&with_toc(&bytes, |t| {
-        t.signature_len = MAX_SIGNATURE_LEN + 1
+        t.signature_len = MAX_SIGNATURE_LEN + 1;
     }));
     assert!(
         matches!(err, PackReadError::SignatureTooLarge { len } if len == MAX_SIGNATURE_LEN + 1),
@@ -970,7 +976,7 @@ fn unsorted_or_duplicate_files_are_rejected() {
         "{err:?}"
     );
     let err = open_err(&edited(|p| {
-        p.manifest.files[1].path = p.manifest.files[0].path.clone()
+        p.manifest.files[1].path = p.manifest.files[0].path.clone();
     }));
     assert!(
         matches!(err, PackReadError::FilesNotSorted { file: 1, .. }),
@@ -1008,7 +1014,7 @@ fn out_of_range_file_index_is_rejected() {
 #[test]
 fn duplicate_ids_are_rejected() {
     let err = open_err(&edited(|p| {
-        p.manifest.assets[1].id = p.manifest.assets[0].id.clone()
+        p.manifest.assets[1].id = p.manifest.assets[0].id.clone();
     }));
     assert!(
         matches!(
@@ -1096,7 +1102,7 @@ fn index_with_trailing_bytes_or_garbage_is_rejected() {
     let parts = Parts::of(&rich_client());
     let mut index = postcard::to_allocvec(&parts.index).unwrap();
     index.push(0);
-    let err = open_err(&parts.assemble_with_index(index));
+    let err = open_err(&parts.assemble_with_index(&index));
     assert!(
         matches!(
             err,
@@ -1109,7 +1115,7 @@ fn index_with_trailing_bytes_or_garbage_is_rejected() {
     );
 
     let parts = Parts::of(&rich_client());
-    let err = open_err(&parts.assemble_with_index(vec![0xff; 8]));
+    let err = open_err(&parts.assemble_with_index(&[0xff; 8]));
     assert!(
         matches!(
             err,
@@ -1143,7 +1149,7 @@ fn bad_chunk_size_is_rejected() {
 fn chunks_out_of_order_or_overlapping_are_rejected() {
     let edits: [(&str, fn(&mut Parts)); 3] = [
         ("same offset", |p| {
-            p.index.chunks[1].offset = p.index.chunks[0].offset
+            p.index.chunks[1].offset = p.index.chunks[0].offset;
         }),
         ("overlap", |p| p.index.chunks[1].offset -= 1),
         ("descending", |p| p.index.chunks.swap(0, 1)),
@@ -1317,10 +1323,10 @@ fn every_metadata_byte_flipped_is_handled() {
 fn random_corruption_is_handled() {
     let bytes = rich_client();
     let toc = toc_of(&bytes);
-    let mut rng = Rng(0xc0ffee);
+    let mut rng = Rng(0x00c0_ffee);
     for _ in 0..300 {
         let mut bad = bytes.clone();
-        for _ in 0..1 + rng.below(4) {
+        for _ in 0..=rng.below(4) {
             // mostly metadata, which has the most checks to get past
             let at = if rng.below(4) == 0 {
                 rng.below(bad.len())
@@ -1765,7 +1771,7 @@ fn signature_over_a_re_encoded_manifest_is_rejected() {
 
     // the same manifest with a newer header version claimed: signed bytes
     // differ from stored bytes, even though both decode the same body
-    let mut other_header = manifest_raw.clone();
+    let mut other_header = manifest_raw;
     other_header[4] ^= 0x02;
     let err = signed_err(&resigned(&bytes, &key, cert, &other_header));
     assert!(
@@ -1793,7 +1799,7 @@ fn signature_section_with_a_bad_header_is_rejected() {
         "{err:?}"
     );
 
-    let mut too_new = signature.clone();
+    let mut too_new = signature;
     too_new[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
     let err = signed_err(&with_signature_raw(&bytes, &too_new));
     assert!(
@@ -1938,7 +1944,12 @@ fn errors_never_name_key_material() {
         )),
         open_err_with(&bytes, &RuntimePackConfig::default()),
     ];
-    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let hex = |bytes: &[u8]| {
+        bytes.iter().fold(String::new(), |mut hex, b| {
+            let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
+            hex
+        })
+    };
     for err in errors {
         let message = report(&err);
         for secret in [
@@ -1986,7 +1997,7 @@ fn random_corruption_of_a_signed_pack_is_handled() {
     let mut rng = Rng(0x5167);
     for _ in 0..300 {
         let mut bad = bytes.clone();
-        for _ in 0..1 + rng.below(4) {
+        for _ in 0..=rng.below(4) {
             let at = if rng.below(4) == 0 {
                 rng.below(bad.len())
             } else {
@@ -2104,7 +2115,7 @@ fn corrupted_chunk_is_never_cached() {
     let chunk = first_chunk_of(&clean, "tiny/a.txt") as usize;
     let offset = clean.index().chunks[chunk].offset;
 
-    let mut bad = bytes.clone();
+    let mut bad = bytes;
     bad[(toc.data_offset + offset) as usize] ^= 0x01;
     let (_file, archive) = open_cached(&bad, CHUNK_CACHE_BYTES);
     for read in 1..=3 {
@@ -2183,7 +2194,7 @@ fn index_with_an_overlong_varint_is_rejected() {
         "postcard still accepts the overlong form"
     );
 
-    let err = open_err(&parts.assemble_with_index(overlong));
+    let err = open_err(&parts.assemble_with_index(&overlong));
     assert!(
         matches!(err, PackReadError::NonCanonical { section: "index" }),
         "{err:?}"
@@ -2454,7 +2465,7 @@ fn out_of_range_physics_in_a_pack_is_refused() {
         let err = open_err(&edited(|parts| parts.manifest.physics = physics));
         match &err {
             PackReadError::InvalidPhysics { source } => {
-                assert!(is_expected(source), "{physics:?}: {}", report(&err))
+                assert!(is_expected(source), "{physics:?}: {}", report(&err));
             }
             other => panic!("{physics:?}: {}", report(other)),
         }

@@ -12,9 +12,12 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Mesh {
+    /// one of the mesh `SHAPE_*` values
     pub shape: u32,
+    /// the shape's sizes, as the shape documents; unused parts 0
     pub size: [f32; 3],
 }
+/// the component id of [`Mesh`]
 pub const MESH_COMPONENT_ID: u32 = 2;
 
 /// A box. `size` is its full width, height and depth.

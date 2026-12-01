@@ -72,8 +72,11 @@ pub const DESPAWN_NOTICE_CAPACITY: usize = 64;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct DespawnNotices {
+    /// how many handles are valid, at most [`DESPAWN_NOTICE_CAPACITY`]
     pub count: u32,
+    /// 1 if more are queued, else 0
     pub overflow: u32,
+    /// the despawned handles; only `..count` are valid
     pub handles: [Handle; DESPAWN_NOTICE_CAPACITY],
 }
 
@@ -149,11 +152,17 @@ pub const CONTACT_FLAG_ALL: u32 = CONTACT_SENSOR
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ContactEvent {
+    /// [`CONTACT_STARTED`] or [`CONTACT_STOPPED`]
     pub kind: u32,
+    /// `CONTACT_*` bits
     pub flags: u32,
+    /// the module's own entity
     pub this: Handle,
+    /// the entity it touched
     pub other: Handle,
+    /// the contact point in world space, with [`CONTACT_HAS_POINT`]
     pub point: [f32; 3],
+    /// the unit normal from `other` toward `this`, with [`CONTACT_HAS_POINT`]
     pub normal: [f32; 3],
 }
 
@@ -179,9 +188,13 @@ const _: () = assert!(core::mem::offset_of!(ContactEvent, normal) == 36);
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ContactNotices {
+    /// how many events are valid, at most [`CONTACT_NOTICE_CAPACITY`]
     pub count: u32,
+    /// 1 if more are queued, else 0
     pub overflow: u32,
+    /// events lost to the queue cap since the last write
     pub dropped: u32,
+    /// the events; only `..count` are valid
     pub events: [ContactEvent; CONTACT_NOTICE_CAPACITY],
 }
 

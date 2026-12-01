@@ -12,19 +12,29 @@ use snafu::{ResultExt, Snafu, ensure};
 /// doesn't provide
 #[derive(Debug, Snafu)]
 pub enum ModuleImportError {
+    /// not a valid wasm module
     #[snafu(display("not a valid wasm module"))]
     Parse {
+        /// the error underneath
         source: wasmparser::BinaryReaderError,
     },
 
+    /// is a wasm component, but modules must be core wasm modules
     #[snafu(display("is a wasm component, but modules must be core wasm modules"))]
     Component,
 
+    /// imports `module`::`name`, but modules may only import from
+    /// `allowed_modules()`
     #[snafu(display(
         "imports `{module}::{name}`, but modules may only import from {}",
         allowed_modules()
     ))]
-    ForeignImport { module: String, name: String },
+    ForeignImport {
+        /// the module involved
+        module: String,
+        /// the name involved
+        name: String,
+    },
 }
 
 fn allowed_modules() -> String {
@@ -36,6 +46,10 @@ fn allowed_modules() -> String {
 }
 
 /// fails on the first import whose module isn't in [`HOST_MODULES`]
+///
+/// # Errors
+///
+/// Returns a [`ModuleImportError`] saying what failed.
 pub fn check_module_imports(wasm: &[u8]) -> Result<(), ModuleImportError> {
     for payload in wasmparser::Parser::new(0).parse_all(wasm) {
         match payload.context(ParseSnafu)? {
@@ -62,8 +76,13 @@ pub fn check_module_imports(wasm: &[u8]) -> Result<(), ModuleImportError> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "test values are small, fixed fixtures"
+)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
 
     /// a module importing one `fn()` from each `(module, name)`
     fn module_importing(imports: &[(&str, &str)]) -> Vec<u8> {
@@ -188,7 +207,7 @@ mod tests {
         let wasm = module_importing(&[("terobit_v1", "a"), ("env", "b"), ("wasi", "c")]);
         match check_module_imports(&wasm) {
             Err(ModuleImportError::ForeignImport { module, name }) => {
-                assert_eq!((module.as_str(), name.as_str()), ("env", "b"))
+                assert_eq!((module.as_str(), name.as_str()), ("env", "b"));
             }
             other => panic!("{other:?}"),
         }
@@ -243,7 +262,7 @@ mod tests {
             for value in [0x00, 0x7f, 0x80, 0xff] {
                 let mut bad = wasm.clone();
                 bad[at] = value;
-                if let Ok(()) = check_module_imports(&bad) {
+                if matches!(check_module_imports(&bad), Ok(())) {
                     // whatever still parses may only import host modules
                     for payload in wasmparser::Parser::new(0).parse_all(&bad).flatten() {
                         if let wasmparser::Payload::ImportSection(reader) = payload {
@@ -261,7 +280,7 @@ mod tests {
     fn many_imports_are_checked_one_by_one() {
         let mut text = String::from("(module");
         for i in 0..5_000 {
-            text.push_str(&format!(r#" (import "terobit_v1" "f{i}" (func))"#));
+            let _ = write!(text, r#" (import "terobit_v1" "f{i}" (func))"#);
         }
         text.push_str(r#" (import "env" "last" (func)))"#);
         match check_module_imports(&wat(&text)) {
@@ -285,7 +304,7 @@ mod tests {
     fn imports_are_checked_not_whole_module_validity() {
         // the checker reads structure only, so code that wouldn't validate
         // passes here and is refused when wasmtime compiles it
-        let wasm = wat(r#"(module (func (result i32) i32.const 0))"#);
+        let wasm = wat(r"(module (func (result i32) i32.const 0))");
         check_module_imports(&wasm).unwrap();
     }
 }

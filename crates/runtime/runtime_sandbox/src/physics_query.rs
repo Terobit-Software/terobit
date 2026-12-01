@@ -48,19 +48,25 @@ use crate::{
 /// Which query a call runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryKind {
+    /// the nearest hit along a ray
     Raycast,
+    /// every hit along a ray
     RaycastAll,
+    /// the nearest hit of a swept shape
     Shapecast,
+    /// every collider touching a shape
     Overlap,
 }
 
 impl QueryKind {
-    pub fn name(self) -> &'static str {
+    /// the query's name, for logs
+    #[must_use]
+    pub const fn name(self) -> &'static str {
         match self {
-            QueryKind::Raycast => "raycast",
-            QueryKind::RaycastAll => "raycast_all",
-            QueryKind::Shapecast => "shapecast",
-            QueryKind::Overlap => "overlap",
+            Self::Raycast => "raycast",
+            Self::RaycastAll => "raycast_all",
+            Self::Shapecast => "shapecast",
+            Self::Overlap => "overlap",
         }
     }
 }
@@ -68,60 +74,95 @@ impl QueryKind {
 /// A query call that can't be done. Each maps to one `QUERY_*` code.
 #[derive(Debug, Snafu)]
 pub enum QueryError {
+    /// guest range `ptr`+`len` is out of guest memory bounds (`memory_len`
+    /// bytes)
     #[snafu(display("guest range {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"))]
     OutOfBounds {
+        /// the guest pointer involved
         ptr: u32,
+        /// length in bytes
         len: i64,
+        /// the guest memory's length in bytes
         memory_len: usize,
     },
 
+    /// the request has unknown flags `flags`
     #[snafu(display("the request has unknown flags {flags:#x}"))]
-    UnknownFlags { flags: u32 },
+    UnknownFlags {
+        /// the flag bits found
+        flags: u32,
+    },
 
+    /// the request has unknown shape `shape`
     #[snafu(display("the request has unknown shape {shape}"))]
-    UnknownShape { shape: u32 },
+    UnknownShape {
+        /// the shape involved
+        shape: u32,
+    },
 
+    /// the request's size\[`index`] is set, which its shape doesn't use
     #[snafu(display("the request's size[{index}] is set, which its shape doesn't use"))]
-    UnusedSize { index: usize },
+    UnusedSize {
+        /// the index involved
+        index: usize,
+    },
 
+    /// the request isn't allowed
     #[snafu(display("the request isn't allowed"))]
-    BadRequest { source: QueryRequestError },
+    BadRequest {
+        /// the error underneath
+        source: QueryRequestError,
+    },
 
+    /// the exclude handle {{ slot: `handle.slot`, generation:
+    /// `handle.generation` }} names no entity
     #[snafu(display(
         "the exclude handle {{ slot: {}, generation: {} }} names no entity",
         handle.slot,
         handle.generation
     ))]
-    BadExclude { handle: Handle },
+    BadExclude {
+        /// the handle involved
+        handle: Handle,
+    },
 
+    /// the hit buffer is `len` bytes, too small for one `QUERY_HIT_LEN` byte hit
     #[snafu(display("the hit buffer is {len} bytes, too small for one {QUERY_HIT_LEN} byte hit"))]
-    BufferTooSmall { len: i32 },
+    BufferTooSmall {
+        /// length in bytes
+        len: i32,
+    },
 
+    /// the module already made `MAX_PHYSICS_QUERIES_PER_STAGE` queries this stage
     #[snafu(display("the module already made {MAX_PHYSICS_QUERIES_PER_STAGE} queries this stage"))]
     LimitReached,
 
+    /// the module's queries this stage reached more than
+    /// `MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE` colliders
     #[snafu(display(
         "the module's queries this stage reached more than {MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE} colliders"
     ))]
     BudgetSpent,
 
+    /// there is no physics, or the world isn't reachable outside a module call
     #[snafu(display("there is no physics, or the world isn't reachable outside a module call"))]
     Unavailable,
 }
 
 impl QueryError {
     /// The `QUERY_*` code the guest sees.
-    pub fn code(&self) -> i32 {
+    #[must_use]
+    pub const fn code(&self) -> i32 {
         match self {
-            QueryError::OutOfBounds { .. } => QUERY_OUT_OF_BOUNDS,
-            QueryError::UnknownFlags { .. }
-            | QueryError::UnknownShape { .. }
-            | QueryError::UnusedSize { .. }
-            | QueryError::BadRequest { .. }
-            | QueryError::BadExclude { .. } => QUERY_BAD_REQUEST,
-            QueryError::BufferTooSmall { .. } => QUERY_BUFFER_TOO_SMALL,
-            QueryError::LimitReached | QueryError::BudgetSpent => QUERY_LIMIT_REACHED,
-            QueryError::Unavailable => QUERY_UNAVAILABLE,
+            Self::OutOfBounds { .. } => QUERY_OUT_OF_BOUNDS,
+            Self::UnknownFlags { .. }
+            | Self::UnknownShape { .. }
+            | Self::UnusedSize { .. }
+            | Self::BadRequest { .. }
+            | Self::BadExclude { .. } => QUERY_BAD_REQUEST,
+            Self::BufferTooSmall { .. } => QUERY_BUFFER_TOO_SMALL,
+            Self::LimitReached | Self::BudgetSpent => QUERY_LIMIT_REACHED,
+            Self::Unavailable => QUERY_UNAVAILABLE,
         }
     }
 }
@@ -145,7 +186,7 @@ pub fn query_code(kind: QueryKind, result: Result<i32, QueryError>) -> i32 {
 
 /// The byte range `ptr..ptr + len` of guest memory, if it is inside it.
 fn span(memory_len: usize, ptr: i32, len: i64) -> Option<std::ops::Range<usize>> {
-    let start = ptr as u32 as usize;
+    let start = ptr.cast_unsigned() as usize;
     let len = usize::try_from(len).ok()?;
     let end = start.checked_add(len)?;
     (end <= memory_len).then_some(start..end)
@@ -191,7 +232,9 @@ fn query_shape(request: &QueryRequest) -> Result<QueryShape, QueryError> {
 
 /// What one module call needs from its module for a query.
 pub struct Caller<'a> {
+    /// the calling module
     pub module: ModuleId,
+    /// the calling module's handle table, for handing out handles to hits
     pub table: &'a mut HandleTable,
     /// queries made this stage
     pub queries: &'a mut u32,
@@ -202,7 +245,19 @@ pub struct Caller<'a> {
 /// Runs one query: checks the call count, reads and checks the request,
 /// queries physics, hands out handles for the hits that fit in the buffer
 /// and writes them. Returns how many were written.
+///
+/// # Errors
+///
+/// Returns a [`QueryError`] saying what was wrong with the call.
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one query: validate, dispatch by kind, write hits back"
+)]
 pub fn run(
     kind: QueryKind,
     world: &mut World,
@@ -220,14 +275,18 @@ pub fn run(
     *caller.queries += 1;
 
     let memory_len = memory.len();
-    let request_range =
-        span(memory_len, request_ptr, QUERY_REQUEST_LEN as i64).context(OutOfBoundsSnafu {
-            ptr: request_ptr as u32,
-            len: QUERY_REQUEST_LEN as i64,
-            memory_len,
-        })?;
+    let request_range = span(
+        memory_len,
+        request_ptr,
+        crate::abi::i64_of(QUERY_REQUEST_LEN),
+    )
+    .context(OutOfBoundsSnafu {
+        ptr: request_ptr.cast_unsigned(),
+        len: crate::abi::i64_of(QUERY_REQUEST_LEN),
+        memory_len,
+    })?;
     let hits_range = span(memory_len, hits_ptr, i64::from(hits_len)).context(OutOfBoundsSnafu {
-        ptr: hits_ptr as u32,
+        ptr: hits_ptr.cast_unsigned(),
         len: i64::from(hits_len),
         memory_len,
     })?;
@@ -237,8 +296,8 @@ pub fn run(
         Some(bytes) => bytemuck::pod_read_unaligned(bytes),
         None => {
             return OutOfBoundsSnafu {
-                ptr: request_ptr as u32,
-                len: QUERY_REQUEST_LEN as i64,
+                ptr: request_ptr.cast_unsigned(),
+                len: crate::abi::i64_of(QUERY_REQUEST_LEN),
                 memory_len,
             }
             .fail();
@@ -326,7 +385,7 @@ pub fn run(
     if let Some(dst) = memory.get_mut(hits_range.start..hits_range.start + bytes.len()) {
         dst.copy_from_slice(bytes);
     }
-    Ok(hits.len() as i32)
+    Ok(crate::abi::i32_of(hits.len()))
 }
 
 /// A physics hit in the ABI layout, with the handle the module gets for it.
@@ -398,47 +457,76 @@ pub fn handle_for(
 /// one `HANDLE_*` code.
 #[derive(Debug, Snafu)]
 pub enum HandleCallError {
+    /// guest range `ptr`+`len` is out of guest memory bounds (`memory_len`
+    /// bytes)
     #[snafu(display("guest range {ptr}+{len} is out of guest memory bounds ({memory_len} bytes)"))]
     HandleOutOfBounds {
+        /// the guest pointer involved
         ptr: u32,
+        /// length in bytes
         len: i32,
+        /// the guest memory's length in bytes
         memory_len: usize,
     },
 
+    /// component `id` is `expected` bytes, the out length is `got`
     #[snafu(display("component {id} is {expected} bytes, the out length is {got}"))]
-    HandleBadLength { id: u32, expected: usize, got: i32 },
+    HandleBadLength {
+        /// the id involved
+        id: u32,
+        /// what was expected
+        expected: usize,
+        /// what was given
+        got: i32,
+    },
 
+    /// unknown component id `id`
     #[snafu(display("unknown component id {id}"))]
-    HandleUnknownComponent { id: u32 },
+    HandleUnknownComponent {
+        /// the id involved
+        id: u32,
+    },
 
+    /// handle {{ slot: `handle.slot`, generation: `handle.generation` }} names
+    /// no entity
     #[snafu(display(
         "handle {{ slot: {}, generation: {} }} names no entity",
         handle.slot,
         handle.generation
     ))]
-    Stale { handle: Handle },
+    Stale {
+        /// the handle involved
+        handle: Handle,
+    },
 
+    /// handle {{ slot: `handle.slot`, generation: `handle.generation` }} is the
+    /// module's own, not a read-only one
     #[snafu(display(
         "handle {{ slot: {}, generation: {} }} is the module's own, not a read-only one",
         handle.slot,
         handle.generation
     ))]
-    NotForeign { handle: Handle },
+    NotForeign {
+        /// the handle involved
+        handle: Handle,
+    },
 
+    /// the world isn't reachable outside a module call
     #[snafu(display("the world isn't reachable outside a module call"))]
     HandleUnavailable,
 }
 
 impl HandleCallError {
     /// The `HANDLE_*` code the guest sees.
-    pub fn code(&self) -> i32 {
+    #[must_use]
+    pub const fn code(&self) -> i32 {
         match self {
-            HandleCallError::HandleOutOfBounds { .. } => HANDLE_OUT_OF_BOUNDS,
-            HandleCallError::HandleBadLength { .. } => HANDLE_BAD_LENGTH,
-            HandleCallError::HandleUnknownComponent { .. } => HANDLE_UNKNOWN_COMPONENT,
-            HandleCallError::Stale { .. } => HANDLE_STALE,
-            HandleCallError::NotForeign { .. } => HANDLE_NOT_FOREIGN,
-            HandleCallError::HandleUnavailable => HANDLE_UNAVAILABLE,
+            Self::HandleOutOfBounds { .. } => HANDLE_OUT_OF_BOUNDS,
+            Self::HandleBadLength { .. } => HANDLE_BAD_LENGTH,
+            Self::HandleUnknownComponent { .. } => HANDLE_UNKNOWN_COMPONENT,
+            Self::Stale { .. } => HANDLE_STALE,
+            Self::NotForeign { .. } => HANDLE_NOT_FOREIGN,
+            Self::HandleUnavailable => HANDLE_UNAVAILABLE,
         }
     }
 }
@@ -461,6 +549,10 @@ pub fn handle_code(call: &'static str, result: Result<i32, HandleCallError>) -> 
 /// `handle_get`: copies one component of the entity `handle` names, owned
 /// or read-only, into guest memory. Returns its size, or 0 if the entity
 /// doesn't have it.
+///
+/// # Errors
+///
+/// Returns a [`HandleCallError`] saying what failed.
 #[allow(clippy::too_many_arguments)]
 pub fn get(
     world: &World,
@@ -471,13 +563,13 @@ pub fn get(
     out_ptr: i32,
     out_len: i32,
 ) -> Result<i32, HandleCallError> {
-    let id = component as u32;
+    let id = component.cast_unsigned();
     let kind = ComponentKind::from_id(id)
         .ok()
         .context(HandleUnknownComponentSnafu { id })?;
     let size = kind.size();
     ensure!(
-        i64::from(out_len) == size as i64,
+        i64::from(out_len) == crate::abi::i64_of(size),
         HandleBadLengthSnafu {
             id,
             expected: size,
@@ -486,7 +578,7 @@ pub fn get(
     );
     let memory_len = memory.len();
     let range = span(memory_len, out_ptr, i64::from(out_len)).context(HandleOutOfBoundsSnafu {
-        ptr: out_ptr as u32,
+        ptr: out_ptr.cast_unsigned(),
         len: out_len,
         memory_len,
     })?;
@@ -502,18 +594,22 @@ pub fn get(
         Some(dst) if dst.len() == out.len() => dst.copy_from_slice(&out),
         _ => {
             return HandleOutOfBoundsSnafu {
-                ptr: out_ptr as u32,
+                ptr: out_ptr.cast_unsigned(),
                 len: out_len,
                 memory_len,
             }
             .fail();
         }
     }
-    Ok(size as i32)
+    Ok(crate::abi::i32_of(size))
 }
 
 /// `handle_release`: drops a read-only handle and takes the module off its
 /// entity's [`ForeignHeld`], removing the marker with the last holder.
+///
+/// # Errors
+///
+/// Returns a [`HandleCallError`] saying what failed.
 pub fn release(
     world: &mut World,
     module: ModuleId,

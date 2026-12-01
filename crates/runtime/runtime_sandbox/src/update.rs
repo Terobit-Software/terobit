@@ -16,7 +16,7 @@ use crate::{
 
 /// Writes the next batch of despawn notices, then of contact notices, into
 /// the guest.
-pub(crate) fn deliver_notices(
+pub fn deliver_notices(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
     world: &mut World,
@@ -43,11 +43,11 @@ fn deliver_despawn_notices(
         drain_despawns(world, *id, handles, notices);
     }
 
-    let ptr = match instance
-        .get_typed_func::<(), i32>(&mut *store, endpoints::DESPAWN_NOTICES_PTR_ENDPOINT)
+    let ptr = if let Ok(func) =
+        instance.get_typed_func::<(), i32>(&mut *store, endpoints::DESPAWN_NOTICES_PTR_ENDPOINT)
     {
-        Ok(func) => match func.call(&mut *store, ()) {
-            Ok(ptr) => ptr as u32,
+        match func.call(&mut *store, ()) {
+            Ok(ptr) => ptr.cast_unsigned(),
             Err(e) => {
                 tracing::error!(
                     "guest despawn notices export `{}` failed, keeping its notices queued: {:?}",
@@ -56,11 +56,10 @@ fn deliver_despawn_notices(
                 );
                 return;
             }
-        },
-        Err(_) => {
-            store.data_mut().notices = Default::default();
-            return;
         }
+    } else {
+        store.data_mut().notices = crate::owned::NoticeQueue::default();
+        return;
     };
     let Some(memory) = instance.get_memory(&mut *store, "memory") else {
         return;
@@ -86,12 +85,12 @@ enum Stage {
 }
 
 impl Stage {
-    fn entrypoint(self) -> &'static str {
+    const fn entrypoint(self) -> &'static str {
         match self {
-            Stage::PrePhysics => endpoints::PRE_PHYSICS_ENTRYPOINT,
-            Stage::PostPhysics => endpoints::POST_PHYSICS_ENTRYPOINT,
-            Stage::PreRender => endpoints::PRE_RENDER_ENTRYPOINT,
-            Stage::PostRender => endpoints::POST_RENDER_ENTRYPOINT,
+            Self::PrePhysics => endpoints::PRE_PHYSICS_ENTRYPOINT,
+            Self::PostPhysics => endpoints::POST_PHYSICS_ENTRYPOINT,
+            Self::PreRender => endpoints::PRE_RENDER_ENTRYPOINT,
+            Self::PostRender => endpoints::POST_RENDER_ENTRYPOINT,
         }
     }
 }
@@ -151,21 +150,20 @@ fn call_entrypoint(world: &mut World, stage: Stage) {
                     name,
                     snafu::Report::from_error(&e)
                 );
-                module.poison(&format!("mirror reserve trapped before `{}`", name));
+                module.poison(&format!("mirror reserve trapped before `{name}`"));
                 continue;
             }
             if let Err(e) = with_world(store, world, |store| func.call(store, ())) {
                 tracing::error!("`{}` failed: {:?}", name, e);
-                module.poison(&format!("`{}` trapped", name));
+                module.poison(&format!("`{name}` trapped"));
                 continue;
             }
             // the guest's mirror edits land before its commands do
             mirror::writeback_instance(&instance, store, world);
             if let Err(e) = read_and_apply_commands(&instance, store, world) {
                 tracing::error!("`{}` failed: {:?}", name, e);
-                module.poison(&format!("`{}` trapped", name));
-                continue;
-            };
+                module.poison(&format!("`{name}` trapped"));
+            }
         }
     });
 }

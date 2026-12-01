@@ -15,13 +15,13 @@ use crate::contacts::{ContactEvent, RemovedCollider};
 
 /// a pose in Bevy's types: what physics writes to a `Transform`
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct TickPose {
+pub struct TickPose {
     pub translation: Vec3,
     pub rotation: Quat,
 }
 
 impl TickPose {
-    pub fn of(transform: &Transform) -> Self {
+    pub const fn of(transform: &Transform) -> Self {
         Self {
             translation: transform.translation,
             rotation: transform.rotation,
@@ -34,7 +34,7 @@ impl TickPose {
     }
 
     /// writes this pose into `transform`, keeping its scale
-    pub fn write(&self, transform: &mut Transform) {
+    pub const fn write(&self, transform: &mut Transform) {
         transform.translation = self.translation;
         transform.rotation = self.rotation;
     }
@@ -59,7 +59,7 @@ impl TickPose {
         Some(Pose::from_parts(translation, rotation))
     }
 
-    pub fn from_rapier(pose: &Pose) -> Self {
+    pub const fn from_rapier(pose: &Pose) -> Self {
         Self {
             translation: Vec3::from_array(pose.translation.to_array()),
             rotation: Quat::from_array(pose.rotation.to_array()),
@@ -78,7 +78,7 @@ impl TickPose {
 /// one body: its rapier handle and the poses interpolation and teleport
 /// detection need
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct BodyEntry {
+pub struct BodyEntry {
     pub handle: RigidBodyHandle,
     /// the kind rapier has, to see which fields changed
     pub kind: BodyKind,
@@ -139,14 +139,16 @@ impl PhysicsWorld {
     /// rapier's sets, pipeline, broad and narrow phase, islands, joints, CCD
     /// solver and integration parameters. read only: changes go through the
     /// components
-    pub fn rapier(&self) -> &rapier3d::prelude::PhysicsWorld {
+    pub const fn rapier(&self) -> &rapier3d::prelude::PhysicsWorld {
         &self.rapier
     }
 
+    /// the rapier handle of `entity`'s body, if it has one
     pub fn body_handle(&self, entity: Entity) -> Option<RigidBodyHandle> {
         self.bodies.get(&entity).map(|entry| entry.handle)
     }
 
+    /// the rapier handle of `entity`'s collider, if it has one
     pub fn collider_handle(&self, entity: Entity) -> Option<ColliderHandle> {
         self.colliders.get(&entity).copied()
     }
@@ -170,25 +172,25 @@ impl PhysicsWorld {
     }
 
     /// how many of the last step's events were past the cap and dropped
-    pub fn contact_events_dropped(&self) -> u32 {
+    pub const fn contact_events_dropped(&self) -> u32 {
         self.contact_events_dropped
     }
 
     /// steps run since the world was made, so a reader can tell a new
     /// tick's [`contact_events`](Self::contact_events) from ones it saw
-    pub fn steps(&self) -> u64 {
+    pub const fn steps(&self) -> u64 {
         self.steps
     }
 
     /// entities physics has removed from itself for being crowded,
     /// non-finite or out of bounds since the world was made
-    pub fn removals(&self) -> u64 {
+    pub const fn removals(&self) -> u64 {
         self.removals
     }
 
     /// how long the last rapier step took, wall clock. not deterministic:
     /// for watchdogs and benches, never for simulation
-    pub fn last_step_duration(&self) -> Duration {
+    pub const fn last_step_duration(&self) -> Duration {
         self.last_step
     }
 
@@ -209,6 +211,6 @@ impl PhysicsWorld {
 }
 
 /// what rapier's `user_data` holds for `entity`
-pub(crate) fn user_data(entity: Entity) -> u128 {
+pub fn user_data(entity: Entity) -> u128 {
     u128::from(entity.to_bits())
 }

@@ -49,7 +49,7 @@ static GLOBAL: Tracking = Tracking;
 
 /// runs `f` and returns its result and the largest single allocation this
 /// thread asked for while it ran
-pub(crate) fn largest_allocation<T>(f: impl FnOnce() -> T) -> (T, usize) {
+pub fn largest_allocation<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let _ = LARGEST.try_with(|largest| largest.set(0));
     let out = f();
     (out, LARGEST.try_with(Cell::get).unwrap_or(0))

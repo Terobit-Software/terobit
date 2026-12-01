@@ -15,31 +15,69 @@ pub struct AssetHandle {
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum HandleError {
+    /// handle `handle` is missing a `namespace:` prefix, expected something
+    /// like `self:<handle>`
     #[snafu(display(
         "handle `{handle}` is missing a `namespace:` prefix, expected something like `self:{handle}`"
     ))]
-    MissingNamespace { handle: String },
+    MissingNamespace {
+        /// the handle involved
+        handle: String,
+    },
 
+    /// handle `namespace`:`id` has namespace `namespace`, but a namespace must
+    /// be non-empty and only use lowercase `a-z`, `0-9`, `_` and `-`
     #[snafu(display(
         "handle `{namespace}:{id}` has namespace `{namespace}`, but a namespace must be non-empty and only use lowercase `a-z`, `0-9`, `_` and `-`"
     ))]
-    InvalidNamespace { namespace: String, id: String },
+    InvalidNamespace {
+        /// the namespace involved
+        namespace: String,
+        /// the id involved
+        id: String,
+    },
 
+    /// handle `namespace`:`id` uses namespace `namespace`, but only
+    /// `SELF_NAMESPACE` is supported for now
     #[snafu(display(
         "handle `{namespace}:{id}` uses namespace `{namespace}`, but only `{SELF_NAMESPACE}` is supported for now"
     ))]
-    UnsupportedNamespace { namespace: String, id: String },
+    UnsupportedNamespace {
+        /// the namespace involved
+        namespace: String,
+        /// the id involved
+        id: String,
+    },
 
+    /// handle `namespace`:`id` has id `id`, but an id must be non-empty and
+    /// only use lowercase `a-z`, `0-9`, `_`, `-` and `/`
     #[snafu(display(
         "handle `{namespace}:{id}` has id `{id}`, but an id must be non-empty and only use lowercase `a-z`, `0-9`, `_`, `-` and `/`"
     ))]
-    InvalidId { namespace: String, id: String },
+    InvalidId {
+        /// the namespace involved
+        namespace: String,
+        /// the id involved
+        id: String,
+    },
 
+    /// handle `namespace`:`id` is unknown and not found in the asset registry.
     #[snafu(display("handle `{namespace}:{id}` is unknown and not found in the asset registry."))]
-    UknownHandle { namespace: String, id: String },
+    UknownHandle {
+        /// the namespace involved
+        namespace: String,
+        /// the id involved
+        id: String,
+    },
 }
 
 impl AssetHandle {
+    /// a handle for `namespace:id`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] if either part has characters a handle can't,
+    /// or the namespace isn't supported.
     pub fn new(namespace: &str, id: &str) -> Result<Self, HandleError> {
         let allowed =
             |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
@@ -63,10 +101,14 @@ impl AssetHandle {
         })
     }
 
+    /// the part before the `:`
+    #[must_use]
     pub fn namespace(&self) -> &str {
         &self.namespace
     }
 
+    /// the part after the `:`
+    #[must_use]
     pub fn id(&self) -> &str {
         &self.id
     }

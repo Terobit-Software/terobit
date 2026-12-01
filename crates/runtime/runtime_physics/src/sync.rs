@@ -35,7 +35,7 @@ use crate::contacts::{Collector, RemovedCollider, spawn_order};
 use crate::guard::{RemovalReason, pose_problem, remove_from_physics};
 use crate::world::{BodyEntry, PhysicsWorld, TickPose, user_data};
 
-fn body_type(kind: BodyKind) -> RigidBodyType {
+const fn body_type(kind: BodyKind) -> RigidBodyType {
     match kind {
         BodyKind::Dynamic => RigidBodyType::Dynamic,
         BodyKind::Fixed => RigidBodyType::Fixed,
@@ -68,7 +68,7 @@ fn activation(can_sleep: bool) -> RigidBodyActivation {
     }
 }
 
-fn groups(collider: &PhysicsCollider) -> InteractionGroups {
+const fn groups(collider: &PhysicsCollider) -> InteractionGroups {
     let groups = collider.groups();
     InteractionGroups::new(
         Group::from_bits_retain(groups.memberships),
@@ -79,7 +79,7 @@ fn groups(collider: &PhysicsCollider) -> InteractionGroups {
 
 /// rapier's event flags for a collider: collision events (sensors too) when
 /// it reports them, nothing otherwise
-pub(crate) fn active_events(collider: &PhysicsCollider) -> ActiveEvents {
+pub const fn active_events(collider: &PhysicsCollider) -> ActiveEvents {
     if collider.report_events() {
         ActiveEvents::COLLISION_EVENTS
     } else {
@@ -110,7 +110,15 @@ fn pose_or_origin(entity: Entity, transform: &Transform) -> Pose {
 /// `PhysicsSettings` into rapier: the gravity when it changes, and the step
 /// length every tick from `Time<Fixed>`, so a step is always exactly as long
 /// as the tick that runs it, whatever the tick rate was changed to
-pub(crate) fn apply_settings(
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
+#[allow(
+    clippy::float_cmp,
+    reason = "exact: only a changed value is pushed to rapier"
+)]
+pub fn apply_settings(
     settings: Res<PhysicsSettings>,
     time: Res<Time<Fixed>>,
     mut world: ResMut<PhysicsWorld>,
@@ -146,7 +154,7 @@ pub(crate) fn apply_settings(
 }
 
 /// new bodies are added, changed ones updated
-pub(crate) fn sync_bodies(
+pub fn sync_bodies(
     bodies: Query<(Entity, &PhysicsBody, &Transform), Changed<PhysicsBody>>,
     mut world: ResMut<PhysicsWorld>,
 ) {
@@ -154,52 +162,55 @@ pub(crate) fn sync_bodies(
     if changed.is_empty() {
         return;
     }
-    changed.sort_unstable_by_key(|(entity, ..)| spawn_order(entity));
+    changed.sort_unstable_by_key(|(entity, ..)| spawn_order(*entity));
     let world = &mut *world;
     world.crowd.dirty = true;
     for (entity, body, transform) in changed {
-        match world.bodies.get_mut(&entity) {
-            Some(entry) => update_body(&mut world.rapier, entry, body),
-            None => {
-                let pose = pose_or_origin(entity, transform);
-                let built = RigidBodyBuilder::new(body_type(body.kind()))
-                    .pose(pose)
-                    .gravity_scale(body.gravity_scale())
-                    .linear_damping(body.linear_damping())
-                    .angular_damping(body.angular_damping())
-                    .locked_axes(locks(body.locked_axes()))
-                    .ccd_enabled(body.ccd())
-                    .can_sleep(body.can_sleep())
-                    .user_data(user_data(entity));
-                let handle = world.rapier.bodies.insert(built);
-                // a collider that came first was a fixed one; it joins the body
-                if let Some(&collider) = world.colliders.get(&entity) {
-                    let rapier = &mut world.rapier;
-                    rapier
-                        .colliders
-                        .set_parent(collider, Some(handle), &mut rapier.bodies);
-                    if let Some(collider) = rapier.colliders.get_mut(collider) {
-                        collider.set_position_wrt_parent(Pose::IDENTITY);
-                    }
+        if let Some(entry) = world.bodies.get_mut(&entity) {
+            update_body(&mut world.rapier, entry, body);
+        } else {
+            let pose = pose_or_origin(entity, transform);
+            let built = RigidBodyBuilder::new(body_type(body.kind()))
+                .pose(pose)
+                .gravity_scale(body.gravity_scale())
+                .linear_damping(body.linear_damping())
+                .angular_damping(body.angular_damping())
+                .locked_axes(locks(body.locked_axes()))
+                .ccd_enabled(body.ccd())
+                .can_sleep(body.can_sleep())
+                .user_data(user_data(entity));
+            let handle = world.rapier.bodies.insert(built);
+            // a collider that came first was a fixed one; it joins the body
+            if let Some(&collider) = world.colliders.get(&entity) {
+                let rapier = &mut world.rapier;
+                rapier
+                    .colliders
+                    .set_parent(collider, Some(handle), &mut rapier.bodies);
+                if let Some(collider) = rapier.colliders.get_mut(collider) {
+                    collider.set_position_wrt_parent(Pose::IDENTITY);
                 }
-                let pose = TickPose::from_rapier(&pose);
-                world.bodies.insert(
-                    entity,
-                    BodyEntry {
-                        handle,
-                        kind: body.kind(),
-                        previous: pose,
-                        current: pose,
-                        written: TickPose::of(transform),
-                        velocity: None,
-                    },
-                );
             }
+            let pose = TickPose::from_rapier(&pose);
+            world.bodies.insert(
+                entity,
+                BodyEntry {
+                    handle,
+                    kind: body.kind(),
+                    previous: pose,
+                    current: pose,
+                    written: TickPose::of(transform),
+                    velocity: None,
+                },
+            );
         }
     }
 }
 
 /// a changed `PhysicsBody` into its rapier body, only the parts that differ
+#[allow(
+    clippy::float_cmp,
+    reason = "exact: only a changed value is pushed to rapier"
+)]
 fn update_body(
     rapier: &mut rapier3d::prelude::PhysicsWorld,
     entry: &mut BodyEntry,
@@ -240,7 +251,7 @@ fn update_body(
 }
 
 /// new colliders are added, changed ones updated
-pub(crate) fn sync_colliders(
+pub fn sync_colliders(
     colliders: Query<(Entity, &PhysicsCollider, &Transform), Changed<PhysicsCollider>>,
     mut world: ResMut<PhysicsWorld>,
 ) {
@@ -248,38 +259,35 @@ pub(crate) fn sync_colliders(
     if changed.is_empty() {
         return;
     }
-    changed.sort_unstable_by_key(|(entity, ..)| spawn_order(entity));
+    changed.sort_unstable_by_key(|(entity, ..)| spawn_order(*entity));
     let world = &mut *world;
     world.crowd.dirty = true;
     for (entity, collider, transform) in changed {
         let rapier = &mut world.rapier;
-        match world.colliders.get(&entity) {
-            Some(&handle) => {
-                if let Some(rc) = rapier.colliders.get_mut(handle) {
-                    let built = collider_builder(collider).build();
-                    rc.set_shape(built.shared_shape().clone());
-                    rc.set_density(collider.density());
-                    rc.set_friction(collider.friction());
-                    rc.set_restitution(collider.restitution());
-                    rc.set_sensor(collider.sensor());
-                    rc.set_collision_groups(groups(collider));
-                    rc.set_active_events(active_events(collider));
-                }
+        if let Some(&handle) = world.colliders.get(&entity) {
+            if let Some(rc) = rapier.colliders.get_mut(handle) {
+                let built = collider_builder(collider).build();
+                rc.set_shape(built.shared_shape().clone());
+                rc.set_density(collider.density());
+                rc.set_friction(collider.friction());
+                rc.set_restitution(collider.restitution());
+                rc.set_sensor(collider.sensor());
+                rc.set_collision_groups(groups(collider));
+                rc.set_active_events(active_events(collider));
             }
-            None => {
-                let builder = collider_builder(collider).user_data(user_data(entity));
-                let handle = match world.bodies.get(&entity) {
-                    Some(body) => rapier.colliders.insert_with_parent(
-                        builder,
-                        body.handle,
-                        &mut rapier.bodies,
-                    ),
-                    None => rapier
+        } else {
+            let builder = collider_builder(collider).user_data(user_data(entity));
+            let handle = match world.bodies.get(&entity) {
+                Some(body) => {
+                    rapier
                         .colliders
-                        .insert(builder.position(pose_or_origin(entity, transform))),
-                };
-                world.colliders.insert(entity, handle);
-            }
+                        .insert_with_parent(builder, body.handle, &mut rapier.bodies)
+                }
+                None => rapier
+                    .colliders
+                    .insert(builder.position(pose_or_origin(entity, transform))),
+            };
+            world.colliders.insert(entity, handle);
         }
     }
 }
@@ -302,7 +310,7 @@ type MovedColliders<'w, 's> = Query<
 
 /// `Transform` writes into rapier: a teleport for a body physics owns, a new
 /// pose for a fixed body or collider, a target for a kinematic one
-pub(crate) fn sync_transforms(
+pub fn sync_transforms(
     bodies: MovedBodies,
     colliders: MovedColliders,
     mut world: ResMut<PhysicsWorld>,
@@ -318,7 +326,7 @@ pub(crate) fn sync_transforms(
                 .is_some_and(|entry| !entry.written.is_in(transform))
         })
         .collect();
-    moved.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    moved.sort_unstable_by_key(|(entity, _)| spawn_order(*entity));
     for (entity, transform) in moved {
         let Some(entry) = world.bodies.get_mut(&entity) else {
             continue;
@@ -356,7 +364,7 @@ pub(crate) fn sync_transforms(
     }
 
     let mut moved: Vec<_> = colliders.iter().collect();
-    moved.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    moved.sort_unstable_by_key(|(entity, _)| spawn_order(*entity));
     for (entity, transform) in moved {
         let Some(&handle) = world.colliders.get(&entity) else {
             continue;
@@ -409,12 +417,12 @@ type WrittenImpulses<'w, 's> = Query<
 
 /// velocities written since physics last wrote them into rapier, waking the
 /// body. a body added this tick takes the velocity its entity already has
-pub(crate) fn sync_velocities(velocities: WrittenVelocities, mut world: ResMut<PhysicsWorld>) {
+pub fn sync_velocities(velocities: WrittenVelocities, mut world: ResMut<PhysicsWorld>) {
     let mut changed: Vec<_> = velocities.iter().collect();
     if changed.is_empty() {
         return;
     }
-    changed.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    changed.sort_unstable_by_key(|(entity, _)| spawn_order(*entity));
     let world = &mut *world;
     for (entity, velocity) in changed {
         let Some(entry) = world.bodies.get_mut(&entity) else {
@@ -436,12 +444,12 @@ pub(crate) fn sync_velocities(velocities: WrittenVelocities, mut world: ResMut<P
 /// forces into rapier, which keeps applying them every step until they are
 /// replaced: a changed force, or one on a body that was just added or
 /// changed kind. removal is [`on_force_removed`]
-pub(crate) fn sync_forces(forces: ChangedForces, mut world: ResMut<PhysicsWorld>) {
+pub fn sync_forces(forces: ChangedForces, mut world: ResMut<PhysicsWorld>) {
     let mut changed: Vec<_> = forces.iter().collect();
     if changed.is_empty() {
         return;
     }
-    changed.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    changed.sort_unstable_by_key(|(entity, _)| spawn_order(*entity));
     let world = &mut *world;
     for (entity, force) in changed {
         let Some(entry) = world.bodies.get(&entity) else {
@@ -459,7 +467,7 @@ pub(crate) fn sync_forces(forces: ChangedForces, mut world: ResMut<PhysicsWorld>
 
 /// impulses written since the last tick, applied once. [`reset_impulses`]
 /// sets them back to zero after the step
-pub(crate) fn sync_impulses(impulses: WrittenImpulses, mut world: ResMut<PhysicsWorld>) {
+pub fn sync_impulses(impulses: WrittenImpulses, mut world: ResMut<PhysicsWorld>) {
     let mut changed: Vec<_> = impulses
         .iter()
         .filter(|(_, impulse)| !impulse.is_zero())
@@ -467,7 +475,7 @@ pub(crate) fn sync_impulses(impulses: WrittenImpulses, mut world: ResMut<Physics
     if changed.is_empty() {
         return;
     }
-    changed.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    changed.sort_unstable_by_key(|(entity, _)| spawn_order(*entity));
     let world = &mut *world;
     for (entity, impulse) in changed {
         let Some(entry) = world.bodies.get(&entity) else {
@@ -484,7 +492,7 @@ pub(crate) fn sync_impulses(impulses: WrittenImpulses, mut world: ResMut<Physics
 /// tick's contact events are replaced by this one's. the crowd check runs
 /// first, and colliders rapier paired past `MAX_COLLIDER_PAIRS` anyway are
 /// removed from physics after the step
-pub(crate) fn step(mut world: ResMut<PhysicsWorld>, mut commands: Commands) {
+pub fn step(mut world: ResMut<PhysicsWorld>, mut commands: Commands) {
     let world = &mut *world;
     // a crowd never reaches the broad phase
     #[cfg(test)]
@@ -499,7 +507,7 @@ pub(crate) fn step(mut world: ResMut<PhysicsWorld>, mut commands: Commands) {
             Some((PhysicsWorld::entity_of(collider.user_data)?, pairs))
         })
         .collect();
-    crowded.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    crowded.sort_unstable_by_key(|(entity, _)| spawn_order(*entity));
     for (entity, pairs) in crowded {
         remove_from_physics(
             world,
@@ -556,7 +564,7 @@ fn clamp_length(v: Vector, max: f32) -> Vector {
 /// a body whose pose or velocity isn't finite, or whose pose is past
 /// `MAX_POSITION`, is removed from physics instead, and nothing of it is
 /// written
-pub(crate) fn sync_out(
+pub fn sync_out(
     mut bodies: Query<(Entity, &mut Transform, Option<&mut PhysicsVelocity>), With<PhysicsBody>>,
     mut world: ResMut<PhysicsWorld>,
     mut commands: Commands,
@@ -615,14 +623,14 @@ pub(crate) fn sync_out(
         entry.written = pose;
     }
     // in spawn order, so the warnings and events come out the same each run
-    broken.sort_unstable_by_key(|(entity, _)| spawn_order(entity));
+    broken.sort_unstable_by_key(|(entity, _)| spawn_order(*entity));
     for (entity, reason) in broken {
         remove_from_physics(world, &mut commands, entity, reason);
     }
 }
 
 /// every impulse back to zero once a tick has applied it, on any entity
-pub(crate) fn reset_impulses(mut impulses: Query<&mut PhysicsExternalImpulse>) {
+pub fn reset_impulses(mut impulses: Query<&mut PhysicsExternalImpulse>) {
     for mut impulse in &mut impulses {
         impulse.set_if_neq(PhysicsExternalImpulse::ZERO);
     }
@@ -631,7 +639,11 @@ pub(crate) fn reset_impulses(mut impulses: Query<&mut PhysicsExternalImpulse>) {
 /// a `PhysicsBody` was removed or its entity despawned: its rapier body goes
 /// now, not on the next tick. a collider on the same entity stays, as a fixed
 /// collider where the body was
-pub(crate) fn on_body_removed(event: On<Remove<PhysicsBody>>, world: Option<ResMut<PhysicsWorld>>) {
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
+pub fn on_body_removed(event: On<Remove<PhysicsBody>>, world: Option<ResMut<PhysicsWorld>>) {
     let Some(mut world) = world else {
         return;
     };
@@ -645,7 +657,11 @@ pub(crate) fn on_body_removed(event: On<Remove<PhysicsBody>>, world: Option<ResM
 
 /// a `PhysicsCollider` was removed or its entity despawned: its rapier
 /// collider goes now
-pub(crate) fn on_collider_removed(
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
+pub fn on_collider_removed(
     event: On<Remove<PhysicsCollider>>,
     world: Option<ResMut<PhysicsWorld>>,
 ) {
@@ -670,7 +686,11 @@ pub(crate) fn on_collider_removed(
 }
 
 /// a `PhysicsExternalForce` was removed: the body stops feeling it now
-pub(crate) fn on_force_removed(
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
+pub fn on_force_removed(
     event: On<Remove<PhysicsExternalForce>>,
     world: Option<ResMut<PhysicsWorld>>,
 ) {

@@ -2,6 +2,15 @@
 //! them, the count after the step, bodies whose state blew up, and the
 //! query budget
 
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::suboptimal_flops,
+    reason = "expected values are written as the formula they check"
+)]
+
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::{Entity, On, ResMut, Resource, With, World};
 use bevy_math::Vec3;
@@ -144,7 +153,7 @@ fn many_boxes_on_one_floor_are_left_alone() {
         cube(app.world_mut(), Vec3::new(x, 0.6, z), unit());
     }
     tick(&mut app, 60);
-    assert!(removed(&app).is_empty());
+    assert_eq!(removed(&app), []);
 }
 
 #[test]
@@ -186,7 +195,7 @@ fn a_pile_that_can_never_touch_is_left_alone() {
         ));
     }
     tick(&mut app, 3);
-    assert!(removed(&app).is_empty());
+    assert_eq!(removed(&app), []);
 }
 
 #[test]

@@ -35,26 +35,41 @@ use crate::world::PhysicsWorld;
 #[derive(Debug, Snafu, PartialEq)]
 #[snafu(visibility(pub(crate)))]
 pub enum QueryRequestError {
+    /// `field` has a part that isn't finite
     #[snafu(display("`{field}` has a part that isn't finite"))]
-    NotFinite { field: &'static str },
+    NotFinite {
+        /// the field involved
+        field: &'static str,
+    },
 
+    /// the direction is zero or too short to point anywhere
     #[snafu(display("the direction is zero or too short to point anywhere"))]
     ZeroDirection,
 
+    /// max distance `max_distance` isn't from 0 to `MAX_RAY_LENGTH`
     #[snafu(display("max distance {max_distance} isn't from 0 to {MAX_RAY_LENGTH}"))]
-    BadDistance { max_distance: f32 },
+    BadDistance {
+        /// the distance given
+        max_distance: f32,
+    },
 
+    /// the rotation is zero or too short to normalize
     #[snafu(display("the rotation is zero or too short to normalize"))]
     BadRotation,
 
+    /// the query shape isn't allowed
     #[snafu(display("the query shape isn't allowed"))]
-    BadShape { source: PhysicsValueError },
+    BadShape {
+        /// the error underneath
+        source: PhysicsValueError,
+    },
 }
 
 /// a query reached more colliders than its [`QueryBudget`] had left
 #[derive(Debug, Snafu, PartialEq, Eq)]
 #[snafu(display("the query reached more than the {remaining} colliders its budget had left"))]
 pub struct QueryBudgetExhausted {
+    /// how many colliders the budget had left
     pub remaining: u32,
 }
 
@@ -68,19 +83,24 @@ pub struct QueryBudget {
 
 impl QueryBudget {
     /// no limit, for host code
-    pub fn unlimited() -> Self {
+    #[must_use]
+    pub const fn unlimited() -> Self {
         Self {
             remaining: u32::MAX,
         }
     }
 
-    pub fn new(colliders: u32) -> Self {
+    /// a budget of `colliders` collider visits
+    #[must_use]
+    pub const fn new(colliders: u32) -> Self {
         Self {
             remaining: colliders,
         }
     }
 
-    pub fn remaining(&self) -> u32 {
+    /// how many more colliders queries may reach
+    #[must_use]
+    pub const fn remaining(&self) -> u32 {
         self.remaining
     }
 
@@ -157,6 +177,10 @@ pub struct QueryShape {
 impl QueryShape {
     /// `shape` at `position`, turned by `rotation` (`[x, y, z, w]`, normalized
     /// here). the shape's sizes are checked by the collider constructors
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryRequestError`] saying what failed.
     pub fn new(
         shape: ColliderShape,
         position: [f32; 3],
@@ -174,7 +198,9 @@ impl QueryShape {
         })
     }
 
-    pub fn shape(&self) -> ColliderShape {
+    /// the shape being queried
+    #[must_use]
+    pub const fn shape(&self) -> ColliderShape {
         self.shape
     }
 
@@ -206,7 +232,7 @@ fn checked_shape(shape: ColliderShape) -> Result<ColliderShape, QueryRequestErro
 }
 
 /// rapier's shape for a checked `shape`
-pub(crate) fn shared_shape(shape: ColliderShape) -> SharedShape {
+pub fn shared_shape(shape: ColliderShape) -> SharedShape {
     match shape {
         ColliderShape::Cuboid {
             half_extents: [x, y, z],
@@ -237,6 +263,10 @@ pub struct RayRequest {
 impl RayRequest {
     /// `solid`: a ray starting inside a shape hits it at distance 0. hollow
     /// (`false`): it hits the shape's surface on the way out
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryRequestError`] saying what failed.
     pub fn new(
         origin: [f32; 3],
         direction: [f32; 3],
@@ -254,7 +284,9 @@ impl RayRequest {
         })
     }
 
-    pub fn direction(&self) -> [f32; 3] {
+    /// the unit direction the ray points
+    #[must_use]
+    pub const fn direction(&self) -> [f32; 3] {
         self.direction
     }
 
@@ -277,6 +309,12 @@ pub struct ShapeCastRequest {
 }
 
 impl ShapeCastRequest {
+    /// a cast of `shape` along `direction` for up to `max_distance` meters
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryRequestError`] if `direction` can't be normalized or
+    /// `max_distance` is out of range.
     pub fn new(
         shape: QueryShape,
         direction: [f32; 3],
@@ -300,7 +338,9 @@ pub struct OverlapRequest {
 }
 
 impl OverlapRequest {
-    pub fn new(shape: QueryShape, filter: QueryFilterSpec) -> Self {
+    /// an overlap test of `shape`, keeping what `filter` allows
+    #[must_use]
+    pub const fn new(shape: QueryShape, filter: QueryFilterSpec) -> Self {
         Self { shape, filter }
     }
 }
@@ -308,6 +348,7 @@ impl OverlapRequest {
 /// one thing a query hit
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QueryHit {
+    /// the entity of the collider hit
     pub entity: Entity,
     /// where it was hit, in world space. for an overlap, the hit collider's
     /// center
@@ -363,7 +404,6 @@ impl PhysicsWorld {
     /// `reached` passes `limit`. groups and sensors are checked here, not by
     /// rapier, so filtered out colliders are counted too
     fn with_filter<R>(
-        &self,
         spec: &QueryFilterSpec,
         reached: &Cell<u32>,
         limit: u32,
@@ -389,7 +429,6 @@ impl PhysicsWorld {
     /// runs `query` against `budget`: what it reached is charged, and past
     /// what was left it fails
     fn budgeted<R>(
-        &self,
         budget: &mut QueryBudget,
         query: impl FnOnce(&Cell<u32>, u32) -> R,
     ) -> Result<R, QueryBudgetExhausted> {
@@ -411,14 +450,18 @@ impl PhysicsWorld {
     }
 
     /// [`raycast`](Self::raycast) against `budget`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryBudgetExhausted`] saying what failed.
     pub fn raycast_within(
         &self,
         request: &RayRequest,
         budget: &mut QueryBudget,
     ) -> Result<Option<QueryHit>, QueryBudgetExhausted> {
         let ray = request.ray();
-        self.budgeted(budget, |reached, limit| {
-            let (handle, hit) = self.with_filter(&request.filter, reached, limit, |filter| {
+        Self::budgeted(budget, |reached, limit| {
+            let (handle, hit) = Self::with_filter(&request.filter, reached, limit, |filter| {
                 self.rapier.cast_ray_and_get_normal(
                     &ray,
                     request.max_distance,
@@ -443,14 +486,18 @@ impl PhysicsWorld {
     }
 
     /// [`raycast_all`](Self::raycast_all) against `budget`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryBudgetExhausted`] saying what failed.
     pub fn raycast_all_within(
         &self,
         request: &RayRequest,
         budget: &mut QueryBudget,
     ) -> Result<Vec<QueryHit>, QueryBudgetExhausted> {
         let ray = request.ray();
-        self.budgeted(budget, |reached, limit| {
-            let hits = self.with_filter(&request.filter, reached, limit, |filter| {
+        Self::budgeted(budget, |reached, limit| {
+            let hits = Self::with_filter(&request.filter, reached, limit, |filter| {
                 self.rapier
                     .intersect_ray(ray, request.max_distance, request.solid, filter)
                     .filter_map(|(_, collider, hit)| {
@@ -476,6 +523,10 @@ impl PhysicsWorld {
     }
 
     /// [`shapecast`](Self::shapecast) against `budget`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryBudgetExhausted`] saying what failed.
     pub fn shapecast_within(
         &self,
         request: &ShapeCastRequest,
@@ -489,8 +540,8 @@ impl PhysicsWorld {
             stop_at_penetration: true,
             compute_impact_geometry_on_penetration: true,
         };
-        self.budgeted(budget, |reached, limit| {
-            let (handle, hit) = self.with_filter(&request.filter, reached, limit, |filter| {
+        Self::budgeted(budget, |reached, limit| {
+            let (handle, hit) = Self::with_filter(&request.filter, reached, limit, |filter| {
                 self.rapier.cast_shape(
                     &pose,
                     Vector::from_array(request.direction),
@@ -516,6 +567,10 @@ impl PhysicsWorld {
     }
 
     /// [`overlap`](Self::overlap) against `budget`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`QueryBudgetExhausted`] saying what failed.
     pub fn overlap_within(
         &self,
         request: &OverlapRequest,
@@ -523,8 +578,8 @@ impl PhysicsWorld {
     ) -> Result<Vec<QueryHit>, QueryBudgetExhausted> {
         let shape = shared_shape(request.shape.shape);
         let pose = request.shape.pose();
-        self.budgeted(budget, |reached, limit| {
-            let hits = self.with_filter(&request.filter, reached, limit, |filter| {
+        Self::budgeted(budget, |reached, limit| {
+            let hits = Self::with_filter(&request.filter, reached, limit, |filter| {
                 self.rapier
                     .intersect_shape(pose, &*shape, filter)
                     .filter_map(|(_, collider)| {

@@ -3,6 +3,12 @@
 //! guest buffers are checked at their edges. struct layouts are pinned by the
 //! compile time asserts next to each struct
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 extern crate std;
 
 use std::collections::HashSet;

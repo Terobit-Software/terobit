@@ -6,7 +6,10 @@
 mod entrypoint;
 
 use proc_macro::TokenStream;
-use terobit_v1_abi::endpoints::*;
+use terobit_v1_abi::endpoints::{
+    MAIN_ENTRYPOINT, POST_PHYSICS_ENTRYPOINT, POST_RENDER_ENTRYPOINT, PRE_PHYSICS_ENTRYPOINT,
+    PRE_RENDER_ENTRYPOINT,
+};
 
 /// Declares an entrypoint attribute macro that exports the annotated fn
 /// under the given `terobit_v1_abi::endpoints` constant.

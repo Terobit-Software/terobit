@@ -1,6 +1,14 @@
 //! the spike scene and its state hash, shared by both spike examples and the
 //! determinism tests (`src/tests/sim.rs` includes this file)
 
+#![allow(
+    clippy::print_stdout,
+    reason = "an example reports its results on stdout"
+)]
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
 // each includer uses a different part
 #![allow(dead_code)]
 
@@ -50,18 +58,18 @@ pub fn bodies(count: u32) -> Vec<SceneBody> {
         .map(|i| {
             let (x, z, layer) = (i % 10, (i / 10) % 10, i / 100);
             let position = [
-                x as f32 * 1.5 - 7.0 + rng.next() * 0.2,
-                2.0 + layer as f32 * 1.5,
-                z as f32 * 1.5 - 7.0 + rng.next() * 0.2,
+                rng.next().mul_add(0.2, (x as f32).mul_add(1.5, -7.0)),
+                (layer as f32).mul_add(1.5, 2.0),
+                rng.next().mul_add(0.2, (z as f32).mul_add(1.5, -7.0)),
             ];
             let shape = if i % 2 == 0 {
                 Shape::Cuboid([
-                    0.3 + rng.next() * 0.2,
-                    0.3 + rng.next() * 0.2,
-                    0.3 + rng.next() * 0.2,
+                    rng.next().mul_add(0.2, 0.3),
+                    rng.next().mul_add(0.2, 0.3),
+                    rng.next().mul_add(0.2, 0.3),
                 ])
             } else {
-                Shape::Ball(0.3 + rng.next() * 0.2)
+                Shape::Ball(rng.next().mul_add(0.2, 0.3))
             };
             SceneBody { position, shape }
         })

@@ -1,6 +1,14 @@
 //! DIRECT queries driven through the same functions the crosspoints call:
 //! registration, binding, every access call, and their bounds.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use terobit_v1_abi::{
     ecs::{
         components::{
@@ -567,11 +575,12 @@ fn set_validates_like_spawn_and_respects_access() {
         ],
     );
     assert_eq!(bind(&mut h, q), 1);
-    let before = *h
+    let before = h
         .world
         .entity(entity)
         .get::<Transform>()
-        .unwrap_or(&Transform::default());
+        .copied()
+        .unwrap_or_default();
 
     let nan = abi_transform([f32::NAN, 0.0, 0.0]);
     let zero_quat = transform::Transform {

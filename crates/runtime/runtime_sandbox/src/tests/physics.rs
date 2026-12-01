@@ -2,6 +2,29 @@
 //! every rejection, the per-module caps, and bodies a module makes moving in
 //! a world with physics
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::float_cmp,
+    reason = "checks for an exact, bit-identical result"
+)]
+#![allow(
+    clippy::many_single_char_names,
+    reason = "short names for coordinates and fixtures"
+)]
+#![allow(
+    clippy::suboptimal_flops,
+    reason = "expected values are written as the formula they check"
+)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "a table-driven test reads best as one function"
+)]
+
 use bevy::{math::Quat, transform::components::Transform};
 use runtime_consts::physics::{
     MAX_MODULE_BODIES, MAX_MODULE_COLLIDERS, MAX_WORLD_MODULE_BODIES, MAX_WORLD_MODULE_COLLIDERS,
