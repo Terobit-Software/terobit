@@ -142,8 +142,12 @@ Roughly in the order they depend on each other.
     `PhysicsExternalForce` and `PhysicsExternalImpulse` and a speed limit; the per-module
     body and collider caps (`STATUS_LIMIT_REACHED`); clamping SDK builders; and the
     `physics_cubes1` example.
-  - Step 4: raycast, shapecast and overlap host calls, with read-only handles for hits on
-    other modules' entities.
+  - Step 4 is done: `raycast`, `raycast_all`, `shapecast` and `overlap` on `PhysicsWorld`
+    and as host calls (`QueryRequest` 80 bytes, `QueryHit` 40), read-only handles
+    (`SlotState::Foreign`) for hits on entities the module doesn't own, read through
+    `handle_get` and dropped with `handle_release`, despawn notices through the
+    `ForeignHeld` marker, `STATUS_READ_ONLY_HANDLE`, the foreign handle and per-stage
+    query caps, `terobit_v1::physics`, and a second module in `physics_cubes1`.
   - Step 5: contact notices, capped per tick.
   - Step 6: mesh colliders (convex hulls and triangle meshes from pack assets).
   - Step 7: joints and character controllers.

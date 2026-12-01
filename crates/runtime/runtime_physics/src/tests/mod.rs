@@ -3,5 +3,6 @@
 
 mod components;
 mod motion;
+mod query;
 mod settings;
 mod sim;

@@ -77,6 +77,12 @@ mod same_limits {
     const _: () = assert!(velocity::MAX_ANGULAR_SPEED == host::MAX_ANGULAR_SPEED);
     const _: () = assert!(force::MAX_FORCE == host::MAX_FORCE);
     const _: () = assert!(force::MAX_IMPULSE == host::MAX_IMPULSE);
+    const _: () = assert!(terobit_v1_abi::ecs::physics::MAX_QUERY_HITS == host::MAX_QUERY_HITS);
+    const _: () = assert!(
+        terobit_v1_abi::ecs::physics::MAX_PHYSICS_QUERIES_PER_STAGE
+            == host::MAX_PHYSICS_QUERIES_PER_STAGE
+    );
+    const _: () = assert!(terobit_v1_abi::ecs::physics::MAX_RAY_LENGTH == host::MAX_RAY_LENGTH);
 }
 
 #[derive(Debug, Snafu)]

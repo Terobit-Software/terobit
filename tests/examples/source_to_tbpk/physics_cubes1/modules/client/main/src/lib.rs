@@ -4,11 +4,16 @@
 //!
 //! Everything that moves is driven in the pre-physics stage, which runs once
 //! per physics tick, so it advances by the tick's length, never the frame's.
+//!
+//! Once a second it also raycasts down onto the stack, and onto a row of
+//! cubes the realm's second module (`neighbor`) owns, and logs what it hit:
+//! its own cubes by handle, the neighbor's through a read-only handle.
 
 use std::cell::Cell;
 
 use terobit_v1::{
     ecs::{Entity, EntityBuilder},
+    physics::{self, Target},
     prelude::*,
 };
 
@@ -34,6 +39,11 @@ const PLATFORM_CENTER: [f32; 3] = [7.0, 1.0, 0.0];
 const PLATFORM_SWING: f32 = 3.0;
 /// Radians per second of its swing.
 const PLATFORM_SPEED: f64 = 0.8;
+
+/// Seconds between looks down.
+const LOOK_PERIOD_SECS: f64 = 1.0;
+/// Where the looks start: above the stack, and above the neighbor's row.
+const LOOKS: [(&str, [f32; 3]); 2] = [("stack", [0.0, 20.0, 0.0]), ("row", [0.0, 20.0, -4.0])];
 
 thread_local! {
     static PLATFORM: Cell<Option<Entity>> = const { Cell::new(None) };
@@ -158,6 +168,13 @@ fn drive() {
         platform.insert(Transform::IDENTITY.translation([x + swing, y, z]));
     }
 
+    let ticks_per_look = (LOOK_PERIOD_SECS / info.fixed_delta_secs()).round() as u64;
+    if ticks_per_look > 0 && info.tick().is_multiple_of(ticks_per_look) {
+        for (what, from) in LOOKS {
+            look_down(what, from);
+        }
+    }
+
     let ticks_per_hop = (HOP_PERIOD_SECS / info.fixed_delta_secs()).round() as u64;
     if ticks_per_hop > 0
         && info.tick().is_multiple_of(ticks_per_hop)
@@ -183,4 +200,34 @@ fn hop() -> Result<(), QueryError> {
         hoppers.entity(row)?.insert(ExternalImpulse::linear(push));
     }
     Ok(())
+}
+
+/// Raycasts straight down from `from` and logs what it hit.
+fn look_down(what: &str, from: [f32; 3]) {
+    let Some(hit) = physics::raycast(from, [0.0, -1.0, 0.0], 50.0) else {
+        log(&format!("looking down at the {what}: nothing"));
+        return;
+    };
+    let [x, y, z] = hit.point;
+    let at = format!("({x:.2}, {y:.2}, {z:.2}), {:.2} m down", hit.distance);
+    match hit.target {
+        Some(Target::Own(entity)) => log(&format!(
+            "looking down at the {what}: our cube in slot {} at {at}",
+            entity.slot()
+        )),
+        Some(Target::Foreign(entity)) => {
+            // read-only: we can read where it is, never move it
+            let center = match entity.get::<Transform>() {
+                Ok(Some(t)) => format!("{:.2?}", t.translation),
+                Ok(None) => "somewhere".to_string(),
+                Err(e) => format!("unknown ({e})"),
+            };
+            log(&format!(
+                "looking down at the {what}: another module's cube centered at {center}, hit at {at}"
+            ));
+        }
+        None => log(&format!(
+            "looking down at the {what}: something we have no handle for, at {at}"
+        )),
+    }
 }

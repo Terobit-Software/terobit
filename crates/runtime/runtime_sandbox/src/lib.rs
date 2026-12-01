@@ -34,6 +34,7 @@ mod host;
 mod loader;
 pub mod mirror;
 pub mod owned;
+pub mod physics_query;
 pub mod render;
 #[cfg(test)]
 mod tests;
@@ -128,6 +129,11 @@ impl Plugin for RuntimeSandboxPlugin {
             Err(e) => tracing::error!("FAILED to link host MIRROR query calls with reason {}", e),
         }
 
+        match host::physics::link(&mut linker) {
+            Ok(()) => tracing::info!("Linked host physics query and handle calls"),
+            Err(e) => tracing::error!("FAILED to link host physics query calls with reason {}", e),
+        }
+
         match host::query::link(&mut linker) {
             Ok(()) => tracing::info!("Linked host DIRECT query calls"),
             Err(e) => tracing::error!("FAILED to link host DIRECT query calls with reason {}", e),
@@ -142,6 +148,7 @@ impl Plugin for RuntimeSandboxPlugin {
 
         app.init_resource::<owned::ModuleDespawnLog>();
         app.add_observer(owned::on_module_owned_removed);
+        app.add_observer(owned::on_foreign_held_removed);
         mirror::journal::observe_structure(app.world_mut());
         app.add_observer(observe_load_module_event);
         app.add_observer(observe_pack_read_event);

@@ -29,6 +29,8 @@ pub struct HostState {
     /// set while the host is inside the guest's mirror reserve export, where
     /// query and mirror calls are refused
     pub(crate) in_reserve: bool,
+    /// physics queries made in this stage call, reset by `with_world`
+    pub(crate) physics_queries: u32,
 }
 
 impl HostState {
@@ -44,6 +46,7 @@ impl HostState {
             queries: QueryRegistry::default(),
             mirrors: MirrorRegistry::default(),
             in_reserve: false,
+            physics_queries: 0,
         }
     }
 }
@@ -115,6 +118,7 @@ pub(crate) fn with_world<R>(
 ) -> R {
     let state = store.data_mut();
     state.queries.clear_views();
+    state.physics_queries = 0;
     state.world = Some(NonNull::from(world));
     let result = f(store);
     let state = store.data_mut();

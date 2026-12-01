@@ -124,6 +124,7 @@ impl Guest {
         let mut world = World::new();
         world.init_resource::<ModuleDespawnLog>();
         world.add_observer(on_module_owned_removed);
+        world.add_observer(crate::owned::on_foreign_held_removed);
         Self {
             store,
             instance,

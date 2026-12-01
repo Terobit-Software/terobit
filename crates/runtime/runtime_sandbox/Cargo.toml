@@ -20,7 +20,7 @@ arbitrary = { workspace = true, optional = true }
 
 [features]
 # the differential fuzz harness in `fuzz`, for the cargo-fuzz targets in /fuzz
-fuzzing = ["dep:arbitrary"]
+fuzzing = ["dep:arbitrary", "runtime_physics/test-support"]
 
 [dev-dependencies]
 criterion.workspace = true

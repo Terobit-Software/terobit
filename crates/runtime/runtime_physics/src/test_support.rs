@@ -2,9 +2,61 @@
 //! components (the sandbox). only built for tests and with the
 //! `test-support` feature
 
-use bevy_ecs::prelude::{With, World};
+use bevy_ecs::prelude::{IntoScheduleConfigs, Mut, Resource, Schedule, With, World};
+use bevy_time::{Fixed, Time};
 
-use crate::{PhysicsBody, PhysicsCollider, PhysicsWorld};
+use crate::{PhysicsBody, PhysicsCollider, PhysicsSettings, PhysicsWorld, sync};
+
+/// one tick's systems, in the order `PhysicsPlugin` runs them
+#[derive(Resource)]
+struct StepSchedule(Schedule);
+
+/// physics on a bare `World`, without an `App` or the fixed loop: the
+/// resources and removal observers `PhysicsPlugin` adds, stepped by
+/// [`step`]. for harnesses (the sandbox's fuzzer) that drive worlds by hand.
+///
+/// with `write_back` off, `SyncOut` and the impulse reset don't run: rapier
+/// still steps and queries see it, but no component changes, for a harness
+/// that predicts every component value itself
+pub fn add_physics(world: &mut World, write_back: bool) {
+    let settings = PhysicsSettings::default();
+    world.insert_resource(settings);
+    world.insert_resource(Time::<Fixed>::from_duration(settings.timestep()));
+    world.init_resource::<PhysicsWorld>();
+    world.add_observer(sync::on_body_removed);
+    world.add_observer(sync::on_collider_removed);
+    world.add_observer(sync::on_force_removed);
+    let mut schedule = Schedule::default();
+    schedule.add_systems(
+        (
+            sync::apply_settings,
+            sync::sync_bodies,
+            sync::sync_colliders,
+            sync::sync_transforms,
+            sync::sync_velocities,
+            sync::sync_forces,
+            sync::sync_impulses,
+            sync::step,
+        )
+            .chain(),
+    );
+    if write_back {
+        schedule.add_systems(
+            (sync::sync_out, sync::reset_impulses)
+                .chain()
+                .after(sync::step),
+        );
+    }
+    world.insert_resource(StepSchedule(schedule));
+}
+
+/// one physics tick on a world [`add_physics`] set up; nothing otherwise
+pub fn step(world: &mut World) {
+    if !world.contains_resource::<StepSchedule>() {
+        return;
+    }
+    world.resource_scope(|world, mut schedule: Mut<StepSchedule>| schedule.0.run(world));
+}
 
 /// panics unless every map entry names a live entity with the component and
 /// a live rapier object whose user data names it back, and rapier and the

@@ -10,6 +10,7 @@ pub fn world() -> World {
     let mut world = World::new();
     world.init_resource::<crate::owned::ModuleDespawnLog>();
     world.add_observer(crate::owned::on_module_owned_removed);
+    world.add_observer(crate::owned::on_foreign_held_removed);
     crate::mirror::journal::observe_structure(&mut world);
     world
 }
@@ -41,8 +42,8 @@ pub fn spawn_owned<B: Bundle>(
     out
 }
 
-/// A guest built from `wat`, linked with the log, flush, DIRECT and MIRROR
-/// host calls, in a store holding `state`.
+/// A guest built from `wat`, linked with the log, flush, DIRECT, MIRROR and
+/// physics host calls, in a store holding `state`.
 pub fn wasm_guest(
     wat: &str,
     state: HostState,
@@ -53,6 +54,7 @@ pub fn wasm_guest(
     crate::host::flush::link(&mut linker)?;
     crate::host::query::link(&mut linker)?;
     crate::host::mirror::link(&mut linker)?;
+    crate::host::physics::link(&mut linker)?;
     let module = wasmtime::Module::new(&engine, wat)?;
     let mut store = wasmtime::Store::new(&engine, state);
     let instance = linker.instantiate(&mut store, &module)?;

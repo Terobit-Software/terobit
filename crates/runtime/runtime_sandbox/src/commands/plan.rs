@@ -19,8 +19,9 @@ use snafu::Snafu;
 use terobit_v1_abi::{
     commands::{
         CommandStatus, Opcode, STATUS_BAD_COMPONENT, STATUS_BAD_PAYLOAD, STATUS_ENTITY_GONE,
-        STATUS_LIMIT_REACHED, STATUS_STALE_HANDLE, STATUS_UNKNOWN_COMPONENT, STATUS_UNKNOWN_HANDLE,
-        STATUS_UNKNOWN_OPCODE, STATUS_WRONG_HANDLE_STATE,
+        STATUS_LIMIT_REACHED, STATUS_READ_ONLY_HANDLE, STATUS_STALE_HANDLE,
+        STATUS_UNKNOWN_COMPONENT, STATUS_UNKNOWN_HANDLE, STATUS_UNKNOWN_OPCODE,
+        STATUS_WRONG_HANDLE_STATE,
     },
     handles::{HANDLE_LEN, Handle},
 };
@@ -96,6 +97,11 @@ pub enum RecordError {
     BadComponents { source: DecodeComponentsError },
 
     #[snafu(display(
+        "handle {{ slot: {slot}, generation: {generation} }} is a read-only handle to an entity the module doesn't own"
+    ))]
+    ReadOnly { slot: u32, generation: u32 },
+
+    #[snafu(display(
         "the module would own more than {cap} {what}: {had} before this buffer, {more} more by this record"
     ))]
     LimitReached {
@@ -119,9 +125,11 @@ impl RecordError {
                 HandleError::StaleGeneration { .. } => STATUS_STALE_HANDLE,
                 HandleError::WrongState { .. }
                 | HandleError::CapReached { .. }
-                | HandleError::SlotSpaceExhausted => STATUS_WRONG_HANDLE_STATE,
+                | HandleError::SlotSpaceExhausted
+                | HandleError::ForeignCapReached { .. } => STATUS_WRONG_HANDLE_STATE,
             },
             RecordError::WrongState { .. } => STATUS_WRONG_HANDLE_STATE,
+            RecordError::ReadOnly { .. } => STATUS_READ_ONLY_HANDLE,
             RecordError::EntityGone { .. } => STATUS_ENTITY_GONE,
             RecordError::LimitReached { .. } => STATUS_LIMIT_REACHED,
             RecordError::BadComponents { source } => match source {
@@ -349,7 +357,15 @@ impl<'a> Planner<'a> {
         }
     }
 
+    /// The error for a record that found `handle` in `view`. A foreign
+    /// handle is never in the state a command needs, and gets its own error.
     fn wrong(handle: Handle, view: View, expected: &'static str) -> RecordError {
+        if let View::Table(SlotState::Foreign(_)) = view {
+            return RecordError::ReadOnly {
+                slot: handle.slot,
+                generation: handle.generation,
+            };
+        }
         RecordError::WrongState {
             slot: handle.slot,
             generation: handle.generation,

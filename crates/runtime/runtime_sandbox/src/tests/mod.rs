@@ -27,6 +27,7 @@ mod mirror;
 mod notices;
 mod pack;
 mod physics;
+mod queries;
 mod render;
 mod stages;
 mod wasm;
@@ -69,6 +70,7 @@ impl Harness {
     fn on(mut world: World) -> Self {
         world.init_resource::<ModuleDespawnLog>();
         world.add_observer(on_module_owned_removed);
+        world.add_observer(crate::owned::on_foreign_held_removed);
         crate::mirror::journal::observe_structure(&mut world);
         let mut state = HostState::new();
         state.handles.set_pool_ptr(Some(POOL_PTR));

@@ -24,7 +24,7 @@ use crate::PhysicsSettings;
 use runtime_consts::physics::{MAX_ANGULAR_SPEED, MAX_LINEAR_SPEED};
 
 use crate::components::{
-    BodyKind, ColliderShape, LockedAxes, PhysicsBody, PhysicsCollider, PhysicsExternalForce,
+    BodyKind, LockedAxes, PhysicsBody, PhysicsCollider, PhysicsExternalForce,
     PhysicsExternalImpulse, PhysicsVelocity,
 };
 use crate::world::{BodyEntry, PhysicsWorld, TickPose, user_data};
@@ -80,20 +80,7 @@ fn groups(collider: &PhysicsCollider) -> InteractionGroups {
 }
 
 fn collider_builder(collider: &PhysicsCollider) -> ColliderBuilder {
-    let builder = match collider.shape() {
-        ColliderShape::Cuboid {
-            half_extents: [x, y, z],
-        } => ColliderBuilder::cuboid(x, y, z),
-        ColliderShape::Sphere { radius } => ColliderBuilder::ball(radius),
-        ColliderShape::Capsule {
-            half_height,
-            radius,
-        } => ColliderBuilder::capsule_y(half_height, radius),
-        ColliderShape::Cylinder {
-            half_height,
-            radius,
-        } => ColliderBuilder::cylinder(half_height, radius),
-    };
+    let builder = ColliderBuilder::new(crate::query::shared_shape(collider.shape()));
     builder
         .density(collider.density())
         .friction(collider.friction())

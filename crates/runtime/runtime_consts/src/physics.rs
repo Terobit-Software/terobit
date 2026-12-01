@@ -63,6 +63,12 @@ pub const MAX_RAY_LENGTH: f32 = 10_000.0;
 /// writes hits into guest memory, so this bounds one call's copy
 pub const MAX_QUERY_HITS: u32 = 256;
 
+/// most physics queries (raycasts, shape casts, overlaps) one module may make
+/// in one stage call, `main` included. one query walks the broad phase and
+/// can return `MAX_QUERY_HITS` hits, so this bounds a stage to a few ms of
+/// queries. past it, calls return an error until the next stage
+pub const MAX_PHYSICS_QUERIES_PER_STAGE: u32 = 1_024;
+
 /// most contact notices one module is sent per physics tick. like despawn
 /// notices, the rest are dropped and counted, so a pile of touching bodies
 /// can't make the host write without bound

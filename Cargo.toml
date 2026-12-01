@@ -30,6 +30,7 @@ members = [
     "tests/examples/source_to_tbpk/hello_world1/modules/client/main",
     "tests/examples/source_to_tbpk/hello_cubes1/modules/client/main",
     "tests/examples/source_to_tbpk/physics_cubes1/modules/client/main",
+    "tests/examples/source_to_tbpk/physics_cubes1/modules/client/neighbor",
 
     # tooling
     "xtask",

@@ -8,6 +8,14 @@
 //! bound to the logged entity has its slot freed and a notice queued. A
 //! module's own `DESPAWN` frees the slot before despawning, so its log entry
 //! no longer matches and produces no notice.
+//!
+//! Read-only handles to entities a module doesn't own (physics query hits)
+//! use the same path. The entity gets a [`ForeignHeld`] marker listing every
+//! module holding a handle to it; when it is despawned,
+//! [`on_foreign_held_removed`] logs each holder's handle in
+//! [`ModuleDespawnLog`], and the holders get a notice like for their own
+//! entities. A module that releases its handle takes itself off the list
+//! first, so it gets no notice.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -49,6 +57,54 @@ impl ModuleId {
 pub struct ModuleOwned {
     pub module: ModuleId,
     pub handle: Handle,
+}
+
+/// Every module holding a read-only handle to this entity, which it doesn't
+/// own. Added by the first query hit that hands one out, taken off by the
+/// last release. Never seen by modules.
+#[derive(Component, Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForeignHeld(pub Vec<(ModuleId, Handle)>);
+
+impl ForeignHeld {
+    /// Notes that `module` holds `handle` to this entity, once.
+    pub fn add(&mut self, module: ModuleId, handle: Handle) {
+        if !self.0.contains(&(module, handle)) {
+            self.0.push((module, handle));
+        }
+    }
+
+    /// Takes `module`'s `handle` off the list.
+    pub fn remove(&mut self, module: ModuleId, handle: Handle) {
+        self.0.retain(|held| *held != (module, handle));
+    }
+}
+
+/// Logs every holder's handle when an entity loses its [`ForeignHeld`]
+/// marker, which is only by despawning it or by the last release (which
+/// empties the list first). The holders' slots are freed and noticed when
+/// they next drain the log.
+pub fn on_foreign_held_removed(
+    event: On<Remove<ForeignHeld>>,
+    held: Query<&ForeignHeld>,
+    log: Option<ResMut<ModuleDespawnLog>>,
+) {
+    let entity = event.entity;
+    let Ok(held) = held.get(entity) else {
+        return;
+    };
+    if held.0.is_empty() {
+        return;
+    }
+    match log {
+        Some(mut log) => {
+            for (module, handle) in &held.0 {
+                log.0.entry(*module).or_default().push((*handle, entity));
+            }
+        }
+        None => tracing::warn!(
+            "Entity {entity} that modules hold read-only handles to was removed but there is no despawn log, their handles stay until they release them"
+        ),
+    }
 }
 
 /// Entities that lost their [`ModuleOwned`] marker since the host last looked,
@@ -148,18 +204,19 @@ impl NoticeQueue {
 }
 
 /// Frees `handle`'s slot and queues a notice, if it is still bound to
-/// `entity`. Anything else (already freed by the module's own despawn, stale,
-/// rebound) is ignored.
+/// `entity`, or still a read-only handle to it. Anything else (already freed
+/// by the module's own despawn or release, stale, rebound) is ignored.
 pub fn notice_gone(
     table: &mut HandleTable,
     notices: &mut NoticeQueue,
     handle: Handle,
     entity: Entity,
 ) {
-    if table.state(handle) != Some(SlotState::Bound(entity)) {
+    let state = table.state(handle);
+    if state != Some(SlotState::Bound(entity)) && state != Some(SlotState::Foreign(entity)) {
         return;
     }
-    match table.free_bound(handle) {
+    match table.free(handle) {
         Ok(_) => notices.push(handle),
         Err(e) => tracing::error!(
             "Failed to free the slot of a despawned module entity: {}",

@@ -54,6 +54,13 @@ pub const WASM_MEMORY_LIMIT: usize = (512 * MIB) as usize;
 /// host's table at about 1 MiB per module
 pub const MAX_MODULE_HANDLES: u32 = 65_536;
 
+/// max read-only handles one module may hold to entities it doesn't own
+/// (hits from physics queries). they count against [`MAX_MODULE_HANDLES`]
+/// too; this keeps a module that never releases them from filling its table
+/// with other modules' entities. past it, a query still reports the hit, with
+/// no handle
+pub const MAX_MODULE_FOREIGN_HANDLES: u32 = 8_192;
+
 /// max distinct module mesh shapes, and separately colors, the host keeps a
 /// shared asset for. past this, each new one gets its own asset that is freed
 /// with its entities, so a module can't grow the cache without bound
@@ -72,3 +79,5 @@ pub const MAX_MODULE_MIRROR_BYTES: u64 = 64 * MIB;
 /// this the journal is dropped and every mirror of the module is resynced in
 /// full, so a burst of spawns can't grow it without bound
 pub const MAX_MIRROR_JOURNAL: usize = 16_384;
+
+const _: () = assert!(MAX_MODULE_FOREIGN_HANDLES <= MAX_MODULE_HANDLES);

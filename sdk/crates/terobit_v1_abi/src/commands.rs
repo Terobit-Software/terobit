@@ -176,3 +176,6 @@ pub const STATUS_UNKNOWN_COMPONENT: u32 = 9;
 /// `MAX_MODULE_BODIES` (4,096) or more colliders than `MAX_MODULE_COLLIDERS`
 /// (8,192). Counted record by record, as the buffer would apply.
 pub const STATUS_LIMIT_REACHED: u32 = 10;
+/// A `SPAWN`, `DESPAWN`, `INSERT` or `REMOVE` names a read-only handle: one a
+/// physics query gave the module for an entity it doesn't own.
+pub const STATUS_READ_ONLY_HANDLE: u32 = 11;

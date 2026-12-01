@@ -5,3 +5,4 @@ access = "free"
 
 [client.modules]
 "self:main" = "modules/client/main.wasm"
+"self:neighbor" = "modules/client/neighbor.wasm"

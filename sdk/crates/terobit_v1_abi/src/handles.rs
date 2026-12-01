@@ -1,7 +1,9 @@
 //! Per-module entity handles and the handle pool the HOST fills for the GUEST.
 //!
-//! A [`Handle`] names one of the module's own entities. Slots index that
-//! module's table only, so a handle means nothing to any other module.
+//! A [`Handle`] names one of the module's own entities, or, read-only, an
+//! entity a physics query hit that the module doesn't own (see
+//! [`crate::ecs::physics`]). Slots index that module's table only, so a
+//! handle means nothing to any other module.
 //!
 //! The HOST hands out handles through a [`HandlePool`] the GUEST exports (see
 //! [`HANDLE_POOL_PTR_ENDPOINT`](crate::endpoints::HANDLE_POOL_PTR_ENDPOINT)).
@@ -49,6 +51,34 @@ impl Handle {
         }
     }
 }
+
+/// A handle that names nothing: a query hit the HOST couldn't give a handle
+/// to. No slot ever reaches `u32::MAX`, so it never matches a real handle.
+pub const NULL_HANDLE: Handle = Handle {
+    slot: u32::MAX,
+    generation: u32::MAX,
+};
+
+impl Handle {
+    /// Whether this is [`NULL_HANDLE`].
+    pub const fn is_null(self) -> bool {
+        self.slot == NULL_HANDLE.slot && self.generation == NULL_HANDLE.generation
+    }
+}
+
+/// A pointer or length is outside guest memory, or negative.
+pub const HANDLE_OUT_OF_BOUNDS: i32 = -1;
+/// The output length isn't the component's size.
+pub const HANDLE_BAD_LENGTH: i32 = -2;
+/// The component id isn't one this HOST knows.
+pub const HANDLE_UNKNOWN_COMPONENT: i32 = -3;
+/// The handle was never handed out, is on an old generation, isn't bound
+/// to an entity yet, or its entity is gone.
+pub const HANDLE_STALE: i32 = -4;
+/// The handle is one of the module's own, not a read-only one.
+pub const HANDLE_NOT_FOREIGN: i32 = -5;
+/// The call came from outside a stage.
+pub const HANDLE_UNAVAILABLE: i32 = -6;
 
 /// Max handles the pool holds at once.
 pub const HANDLE_POOL_CAPACITY: usize = 256;

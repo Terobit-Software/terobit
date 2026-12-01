@@ -3,14 +3,15 @@
 How physics works in terobit, what's built, and what's still to come. Open work is
 tracked as [F12](../TODO.md) in the TODO.
 
-**State:** step 3 (ABI components). Modules make and drive bodies with the `RigidBody`,
+**State:** step 4 (queries). Modules make and drive bodies with the `RigidBody`,
 `Collider`, `Velocity`, `ExternalForce` and `ExternalImpulse` components, decoded into the
 host components `PhysicsBody`, `PhysicsCollider`, `PhysicsVelocity`,
 `PhysicsExternalForce` and `PhysicsExternalImpulse`. They are synced into rapier, stepped
 at the realm's tick rate and written back to `Transform`s and velocities, at most four
 ticks a frame, with the client drawing between ticks. Modules' pre-physics and
-post-physics stages run once per tick around the step. Queries and contact notices come
-next.
+post-physics stages run once per tick around the step. Modules can raycast, shape cast
+and overlap against every collider, and get read-only handles to entities they don't
+own. Contact notices come next.
 
 ## Engine
 
@@ -284,17 +285,127 @@ public for host code; changes only go through the components.
   allowed is kept out of rapier with a warning, since the resource can be changed by
   anything
 
-## Queries and notices
+## Queries
 
-Planned host calls (step 4), all bounded by the limits below:
+`PhysicsWorld` answers four queries, returning entities and nothing sandbox specific:
+`raycast` (the nearest hit), `raycast_all`, `shapecast` (the first hit of a shape swept
+along a direction, without turning) and `overlap` (every collider touching a shape at a
+pose). Each hit has the entity, the point, the outward normal and the distance along the
+ray or cast. An overlap's point is the hit collider's center, its normal zero and its
+distance 0; a hit at distance 0 (a solid ray or a cast starting inside) has a zero
+normal.
 
-- `raycast`, `shapecast` and `overlap`, returning at most `MAX_QUERY_HITS` hits. A hit on
-  the module's own entity returns its handle. A hit on another module's entity, or on the
-  host's, returns a read-only handle: the module can read where it is, but commands and
-  `set`s on it are rejected
-- contact notices: started and stopped touching, queued per module per tick and written
-  before the post-physics stage like despawn notices, at most
-  `MAX_CONTACT_EVENTS_PER_TICK` per tick with an overflow flag
+- every request is checked when built (`RayRequest`, `ShapeCastRequest`, `QueryShape`,
+  `OverlapRequest`, failing with a `QueryRequestError`): finite values, a direction that
+  isn't zero (normalized here), a max distance from 0 to `MAX_RAY_LENGTH`, a rotation
+  that isn't zero (normalized), and shape sizes through the collider constructors
+- filters (`QueryFilterSpec`): collision groups (a collider is hit when its memberships
+  share a bit with the query's filter and its filter shares a bit with the query's
+  memberships, the test colliders use with each other), whether sensors count, one
+  entity to exclude, and solid or hollow for rays starting inside a shape
+- results are sorted nearest first, ties by spawn order (entity index, then generation),
+  and capped at `MAX_QUERY_HITS`. Not `Entity`'s own `Ord`, whose bits run against spawn
+  order
+- a query reads rapier as the last step left it. Removals are seen at once (their rapier
+  objects go with the component), but adds and moves only reach the broad phase in the
+  step
+
+What a module's query sees in each stage:
+
+| stage        | sees                                                                  |
+|--------------|-----------------------------------------------------------------------|
+| pre-physics  | the end of the last tick: this tick's spawns, moves and teleports, from this stage or earlier this frame, aren't in it yet |
+| post-physics | this tick's result                                                    |
+| pre-render, post-render | the last tick of the frame                                 |
+
+### From modules
+
+Host calls `raycast`, `raycast_all`, `shapecast` and `overlap` in the `terobit_v1` import
+module, each taking a `QueryRequest` pointer and a `QueryHit` buffer and returning the
+hits written or a negative `QUERY_*` code (`terobit_v1_abi::ecs::physics`). Only the hits
+that fit in the buffer are written, nearest first, and only those get handles. Each
+module call (a stage, or `main`) may make `MAX_PHYSICS_QUERIES_PER_STAGE` queries; past
+that every query returns `QUERY_LIMIT_REACHED` until the next call. Errors never trap or
+poison: a bad pointer or negative length is `OUT_OF_BOUNDS`, any value the request
+checks refuse, an unknown flag or shape, a non-zero unused size, or an exclude handle
+that names nothing is `BAD_REQUEST`, and a buffer under one hit is `BUFFER_TOO_SMALL`.
+Rays ignore the request's rotation and shape fields; overlaps ignore its direction and
+distance.
+
+**`QueryRequest`, 80 bytes**
+
+| offset | type       | field          |
+|--------|------------|----------------|
+| 0      | `[f32; 3]` | `position`     |
+| 12     | `[f32; 4]` | `rotation`     |
+| 28     | `[f32; 3]` | `direction`    |
+| 40     | `f32`      | `max_distance` |
+| 44     | `u32`      | `shape`, a `COLLIDER_SHAPE_*` |
+| 48     | `[f32; 3]` | `size`, as in `Collider` |
+| 60     | `u32`      | `memberships`  |
+| 64     | `u32`      | `filter`       |
+| 68     | `u32`      | `flags`: `SENSORS` 1, `HOLLOW` 2, `EXCLUDE` 4 |
+| 72     | `Handle`   | `exclude`, read with `EXCLUDE` |
+
+**`QueryHit`, 40 bytes**
+
+| offset | type       | field      |
+|--------|------------|------------|
+| 0      | `Handle`   | `handle`   |
+| 8      | `u32`      | `flags`: `HIT_FOREIGN` 1, `HIT_HANDLE_REFUSED` 2 |
+| 12     | `[f32; 3]` | `point`    |
+| 24     | `[f32; 3]` | `normal`   |
+| 36     | `f32`      | `distance` |
+
+| code | name                    |
+|------|-------------------------|
+| -1   | `QUERY_OUT_OF_BOUNDS`   |
+| -2   | `QUERY_BAD_REQUEST`     |
+| -3   | `QUERY_BUFFER_TOO_SMALL`|
+| -4   | `QUERY_LIMIT_REACHED`   |
+| -5   | `QUERY_UNAVAILABLE` (no physics, or outside a module call) |
+
+The SDK's `terobit_v1::physics` has `raycast(origin, direction, max) -> Option<Hit>`,
+`try_raycast`, `raycast_all`, `shapecast` and `overlap` (taking a `Collider` for the
+shape) and a `QueryFilter` builder. A `Hit`'s `target` is `Target::Own(Entity)`,
+`Target::Foreign(ForeignEntity)` or `None` for a refused handle.
+
+### Read-only handles
+
+A query reports hits on every collider, the module's own and every other module's and
+the host's. A hit on the module's own entity carries its normal handle. Any other hit
+carries a read-only handle in the module's own table (`SlotState::Foreign`), with
+`HIT_FOREIGN` set:
+
+- reads work: `handle_get(slot, generation, component, out, len)` copies one component
+  of any entity the module has a handle to, owned or read-only, in the `SPAWN` layout,
+  returning its size, or 0 if the entity doesn't have it. Entity bits never reach the
+  module
+- writes don't: `SPAWN`, `DESPAWN`, `INSERT` and `REMOVE` naming one reject the buffer
+  with `STATUS_READ_ONLY_HANDLE` (11). DIRECT and MIRROR rows are only ever the module's
+  own entities, so a read-only handle is never a row to `set` or write back
+- one handle per entity per module: a map from entity to slot in each `HandleTable`, so
+  the same entity always comes back with the same handle, from any query
+- lifetime: handing one out adds the module and handle to the entity's `ForeignHeld`
+  marker. When the entity is despawned, an observer on removing that marker logs each
+  holder in `ModuleDespawnLog`, and each holder's slot is freed and noticed when it next
+  drains the log, exactly like its own entities' despawns, so the notice comes once.
+  `handle_release(slot, generation)` drops one early: the slot is freed, the module is
+  taken off the marker (the marker goes with the last holder), and no notice follows.
+  Releasing one of the module's own handles is `HANDLE_NOT_FOREIGN`
+- caps: read-only handles count against `MAX_MODULE_HANDLES` like any slot, and a module
+  holds at most `MAX_MODULE_FOREIGN_HANDLES` (8,192). Past either, a hit is still
+  reported, with `NULL_HANDLE` (all bits set) and `HIT_HANDLE_REFUSED`; releasing some
+  lets later hits have them again
+- `handle_get` and `handle_release` return a negative `HANDLE_*` code
+  (`terobit_v1_abi::handles`) for anything else: `OUT_OF_BOUNDS` -1, `BAD_LENGTH` -2,
+  `UNKNOWN_COMPONENT` -3, `STALE` -4, `NOT_FOREIGN` -5, `UNAVAILABLE` -6
+
+## Contact notices (step 5)
+
+Started and stopped touching, queued per module per tick and written before the
+post-physics stage like despawn notices, at most `MAX_CONTACT_EVENTS_PER_TICK` per tick
+with an overflow flag.
 
 ## Limits
 
@@ -326,6 +437,8 @@ In `runtime_consts::physics`, each with its reason in its doc comment:
 | `MAX_SHAPE_SIZE`              | 1,000 m        |
 | `MAX_RAY_LENGTH`              | 10,000 m       |
 | `MAX_QUERY_HITS`              | 256 per query  |
+| `MAX_PHYSICS_QUERIES_PER_STAGE` | 1,024 per module per stage call |
+| `MAX_MODULE_FOREIGN_HANDLES` (`runtime_consts::sandbox`) | 8,192 per module |
 | `MAX_CONTACT_EVENTS_PER_TICK` | 1,024 per module |
 
 ## Realm settings

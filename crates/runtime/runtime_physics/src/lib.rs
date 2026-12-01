@@ -22,6 +22,7 @@ use tracing::info;
 
 mod components;
 mod interpolate;
+mod query;
 mod sync;
 mod world;
 
@@ -34,6 +35,10 @@ pub mod test_support;
 pub use components::{
     BodyKind, ColliderShape, CollisionGroups, LockedAxes, PhysicsBody, PhysicsCollider,
     PhysicsExternalForce, PhysicsExternalImpulse, PhysicsValueError, PhysicsVelocity,
+};
+pub use query::{
+    OverlapRequest, QueryFilterSpec, QueryHit, QueryRequestError, QueryShape, RayRequest,
+    ShapeCastRequest,
 };
 pub use world::PhysicsWorld;
 

@@ -18,6 +18,13 @@
 //! - both sides got the same command statuses and write acceptances
 //! - entities the module doesn't own are untouched
 //! - nothing is left bound after a stage: no world pointer, no DIRECT views
+//! - both sides got the same physics query results and handle call codes,
+//!   and every hit's handle is the module's own for its own entity and a
+//!   read-only one otherwise
+//!
+//! Both worlds have physics, stepped before every stage without writing
+//! anything back, so queries hit the module's colliders and others' while
+//! the model still predicts every component.
 //!
 //! A failed check panics, which the fuzzer records as a crash. Places where
 //! the modes are allowed to differ are named where they are handled: an
@@ -278,6 +285,32 @@ pub enum Op {
         at: u16,
         bytes: Vec<u8>,
     },
+    /// A physics query on both sides: `kind` picks raycast, raycast_all,
+    /// shapecast or overlap; `f` is the position, direction, max distance
+    /// and shape sizes; `tag` the shape and whether to turn it; `flags` the
+    /// request flags; `exclude` a held handle; `capacity` the hits that fit.
+    Query {
+        kind: u8,
+        f: [F; 10],
+        tag: u8,
+        flags: u8,
+        exclude: u8,
+        capacity: u8,
+    },
+    /// `handle_get` of component `kind` through a held handle, own or
+    /// read-only.
+    HandleGet {
+        target: u8,
+        kind: u8,
+    },
+    /// `handle_release` of a held handle, read-only or not.
+    Release(u8),
+    /// An INSERT, REMOVE, DESPAWN or SPAWN naming a read-only handle, which
+    /// must reject its buffer.
+    ForeignCommand {
+        target: u8,
+        which: u8,
+    },
 }
 
 /// What host code does to the module's entities between stages.
@@ -293,6 +326,9 @@ pub enum HostOp {
         kind: u8,
     },
     Despawn(u8),
+    /// Despawns an entity the module doesn't own, which holders of a
+    /// read-only handle to it hear about as a notice.
+    DespawnForeign(u8),
 }
 
 #[derive(Debug, Clone, Arbitrary)]

@@ -114,6 +114,11 @@ impl Collider {
     /// Which collision groups this collider is in, and which it touches. Two
     /// colliders touch when each one's `memberships` shares a bit with the
     /// other's `filter`. Every collider starts in all groups, touching all.
+    /// The shape tag and sizes, for physics queries.
+    pub(crate) fn shape_parts(&self) -> (u32, [f32; 3]) {
+        (self.shape, self.size)
+    }
+
     pub fn groups(mut self, memberships: u32, filter: u32) -> Self {
         self.memberships = memberships;
         self.filter = filter;

@@ -219,8 +219,9 @@ plugin.
 ### Entity handles
 
 A module refers to its own entities with a `Handle { slot: u32, generation: u32 }`. Slots
-index that module's table only, so a module never sees Bevy `Entity` bits or another
-module's entities.
+index that module's table only, so a module never sees Bevy `Entity` bits. It sees other
+modules' and the host's entities only through read-only handles from physics queries
+(below).
 
 - the host reserves slots into a pool the module exports (`_terobit_v1_handle_pool_ptr`,
   a `u32` count plus 256 handles) and refills it before `main`, before every stage, and
@@ -244,6 +245,25 @@ module's entities.
   for one component or a tuple. Components the entity doesn't have are ignored
 
 Query rows name their entities with the same handles.
+
+Read-only handles: a physics query hit on an entity the module doesn't own gets a slot in
+the module's table in a `Foreign(entity)` state, one per entity, found again through a
+per-table map, so the same entity always has the same handle
+([PHYSICS](PHYSICS.md#read-only-handles)).
+
+- `handle_get(slot, generation, component, out, len)` reads one component of any entity
+  the module has a handle to, owned or read-only, and returns its size, or 0 if the
+  entity doesn't have it
+- `SPAWN`, `DESPAWN`, `INSERT` and `REMOVE` through one reject the buffer with
+  `READ_ONLY_HANDLE`. DIRECT and MIRROR rows are only the module's own entities
+- the entity gets a `ForeignHeld` marker listing its holders. Despawning it removes the
+  marker, whose observer logs each holder's handle in `ModuleDespawnLog`, so holders get
+  one despawn notice each and their slots are freed, the same path as their own entities
+- `handle_release(slot, generation)` frees one with no notice
+- they count against `MAX_MODULE_HANDLES`, and at most `MAX_MODULE_FOREIGN_HANDLES`
+  (8,192) are held; past either a hit comes back with `NULL_HANDLE` and
+  `HIT_HANDLE_REFUSED`
+- `NULL_HANDLE` is all bits set; no slot ever reaches `u32::MAX`
 
 ### Command buffers
 
@@ -288,6 +308,7 @@ module exports as `_terobit_v1_command_status_ptr`:
 | 8    | `BAD_COMPONENT`      | a component is malformed, the wrong size, or out of range       |
 | 9    | `UNKNOWN_COMPONENT`  | a component id isn't one this host knows                        |
 | 10   | `LIMIT_REACHED`      | the module would own more rigid bodies or colliders than its caps, counted record by record |
+| 11   | `READ_ONLY_HANDLE`   | a record names a read-only handle from a physics query          |
 
 `flush_commands` now returns the code as an `i32` too, so the SDK's `Commands::flush()`
 returns a `Result`. `Commands::last_status()` reads the struct. Changing the import's
@@ -446,6 +467,26 @@ nothing else is touched.
   `Mirror` sets `busy`: a second one of the same query fails, a flush skips it, and the
   SDK's reserve refuses to move its columns. `status()` and `changes()` read the host's
   fields
+
+### Physics queries
+
+Host calls in the `terobit_v1` import module, next to the DIRECT and MIRROR ones; the
+import check only allows that module, so they need nothing more there. `physics_query.rs`
+holds the host side, `host/physics.rs` links them, and `terobit_v1_abi::ecs::physics`,
+`crosspoints::{physics, handles}` hold the ABI ([PHYSICS](PHYSICS.md#queries)).
+
+| call             | arguments                                     | returns                          |
+|------------------|-----------------------------------------------|----------------------------------|
+| `raycast`        | request pointer, hits pointer, hits length    | hits written (0 or 1), or `QUERY_*` |
+| `raycast_all`    | as `raycast`                                  | hits written, or `QUERY_*`       |
+| `shapecast`      | as `raycast`                                  | hits written (0 or 1), or `QUERY_*` |
+| `overlap`        | as `raycast`                                  | hits written, or `QUERY_*`       |
+| `handle_get`     | slot, generation, component id, out pointer, out length | bytes written, 0 if absent, or `HANDLE_*` |
+| `handle_release` | slot, generation                              | 0, or `HANDLE_*`                 |
+
+Every argument is checked and nothing is written unless the call succeeds; no argument
+traps. A module call (a stage or `main`) may make `MAX_PHYSICS_QUERIES_PER_STAGE` (1,024)
+queries; the count resets in `with_world`.
 
 ### Components
 
