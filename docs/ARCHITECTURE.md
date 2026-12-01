@@ -122,17 +122,32 @@ What happens when you run `terobit_client --pack-file <path>`:
    files the loaded side declares, so a client can't read server files even in dev.
    Folders (`load_folder`) are answered from the same file list
 
+Every section body is decoded with `postcard::take_from_bytes`, must fill its section,
+and must be its own canonical encoding (it's encoded again and compared), so one value
+has exactly one byte string. The reader logs one `info!` line per pack it opens, and
+per-section detail at `debug!` (`RUST_LOG=runtime_assets=debug`).
+
 Reading a file from an archive (`TbpkArchive::read_file`):
 
 - `PackAssetReader` runs it on a blocking thread (`blocking::unblock`), so positional
   reads, hashing and decompression never stall Bevy's async executor
 - each chunk the file touches is read once with a positional read, hash checked in
   memory, then decompressed into exactly `raw_len` bytes
+- the output buffer starts at one chunk at most and grows only as verified chunks are
+  appended, so a file size the manifest claims can't make the reader reserve memory
+  for bytes it hasn't verified
 - chunks a read only used part of (shared by small files) go in a per-archive LRU of
   verified chunks, capped at `CHUNK_CACHE_BYTES` (64 MiB), so the next small file in that
   chunk isn't read or decompressed again. A failed chunk is never cached
 - a read holds its own handle on the pack, so a pack swapped in mid-read can't mix two
   packs' bytes. Assets Bevy already loaded stay in Bevy's own cache after a swap
+
+Tested three ways besides unit tests: golden files (`tests/golden/v1`, checked by
+`readers/golden_tests.rs`), cargo-fuzz targets (`fuzz/`, harness in `readers/fuzz.rs`)
+that check every successful read against an independent re-read of the chunks, and
+random corruption tests. Tests and fuzzing open packs from memory
+(`TbpkArchive::open_bytes`, only compiled for them); every check after the positional
+read is the same code as for a file.
 
 Still to come: the real root key and revocation list (F2), and the license check (F3).
 

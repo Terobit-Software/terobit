@@ -19,3 +19,9 @@ pub use header::*;
 
 mod manifest_reader;
 pub use manifest_reader::*;
+
+#[cfg(test)]
+mod golden_tests;
+
+#[cfg(feature = "fuzzing")]
+pub mod fuzz;

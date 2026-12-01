@@ -2161,3 +2161,109 @@ fn concurrent_reads_of_different_files_are_right() {
         assert!(thread.join().is_ok(), "a reader thread panicked");
     }
 }
+
+// fuzz regressions (fuzz/regressions/pack_*)
+
+/// `pack_sections/overlong_varint_index`: postcard reads `f2 ff ff 00` as the
+/// same number as `f2 ff 7f`, so one index (or manifest) had many encodings.
+/// bodies must now be exactly their canonical encoding
+#[test]
+fn index_with_an_overlong_varint_is_rejected() {
+    let parts = Parts::of(&rich_client());
+    let canonical = postcard::to_allocvec(&parts.index).unwrap();
+    // chunk_size is the first field: 64 KiB is `80 80 04`, padded to
+    // `80 80 84 00` it decodes to the same index
+    assert_eq!(&canonical[..3], &[0x80, 0x80, 0x04]);
+    let mut overlong = vec![0x80, 0x80, 0x84, 0x00];
+    overlong.extend_from_slice(&canonical[3..]);
+    let decoded: IndexV1 = postcard::from_bytes(&overlong).unwrap();
+    assert_eq!(
+        decoded, parts.index,
+        "postcard still accepts the overlong form"
+    );
+
+    let err = open_err(&parts.assemble_with_index(overlong));
+    assert!(
+        matches!(err, PackReadError::NonCanonical { section: "index" }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn manifest_with_an_overlong_varint_is_rejected() {
+    let raw = manifest_raw();
+    // the body starts with the target's variant index, `00` for Client
+    assert_eq!(raw[24], 0x00);
+    let mut overlong = raw[..24].to_vec();
+    overlong.extend_from_slice(&[0x80, 0x00]);
+    overlong.extend_from_slice(&raw[25..]);
+    let body_len = overlong.len() as u64 - 24;
+    overlong[16..24].copy_from_slice(&body_len.to_le_bytes());
+    let err = open_err(&with_manifest_raw(&overlong));
+    assert!(
+        matches!(
+            err,
+            PackReadError::NonCanonical {
+                section: "manifest"
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+/// a tiny unsigned pack whose one file claims 1 GiB: 64 zstd chunks of one
+/// stored byte each, each claiming `MAX_CHUNK_SIZE` raw bytes. every chunk's
+/// hash is right, so the read only fails when the first one won't
+/// decompress
+fn amplifying_pack() -> Vec<u8> {
+    let mut parts = Parts::of(&rich_client());
+    parts.data = (0u8..64).collect();
+    parts.index = IndexV1 {
+        chunk_size: MAX_CHUNK_SIZE,
+        chunks: (0u8..64)
+            .map(|i| ChunkEntry {
+                offset: u64::from(i),
+                stored_len: 1,
+                raw_len: MAX_CHUNK_SIZE,
+                compression: Compression::Zstd,
+                hash: blake3::derive_key(CHUNK, &[i]),
+            })
+            .collect(),
+        files: vec![FileLocation {
+            first_chunk: 0,
+            offset_in_chunk: 0,
+        }],
+    };
+    parts.manifest.files = vec![FileEntry {
+        path: "big.bin".into(),
+        size: 64 * u64::from(MAX_CHUNK_SIZE),
+    }];
+    parts.manifest.assets.clear();
+    parts.manifest.modules.clear();
+    parts.assemble()
+}
+
+/// a 2.7 KB pack claiming a 1 GiB file used to make `read_range` reserve
+/// the whole 1 GiB before verifying a single chunk. the output now grows only
+/// as chunks verify, so the largest allocation is about one chunk
+#[test]
+fn claimed_file_size_isnt_allocated_before_chunks_verify() {
+    let bytes = amplifying_pack();
+    assert!(bytes.len() < 4096);
+    let opened = open(&bytes);
+    let archive = match &opened.result {
+        Ok(archive) => archive,
+        Err(e) => panic!("{}", report(e)),
+    };
+    assert_eq!(archive.manifest().files[0].size, 1 << 30);
+    let (result, largest) = crate::test_alloc::largest_allocation(|| archive.read_file("big.bin"));
+    assert!(
+        matches!(result, Err(PackReadError::Decompress { chunk: 0, .. })),
+        "{result:?}"
+    );
+    // the chunk decompress buffer is MAX_CHUNK_SIZE + 1
+    assert!(
+        largest <= MAX_CHUNK_SIZE as usize + 1,
+        "read asked for {largest} bytes at once"
+    );
+}

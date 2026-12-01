@@ -40,8 +40,13 @@ Roughly in the order they depend on each other.
     the archive and, since step 2, hands it to `PackRegistry`. Tested by round trips of `basic1` and a fixture with
     every file shape through the real writer, a test per rejection, and random corruption.
   - Step 3 is done (F2): the signature section is verified before the manifest is decoded.
-  - Left: check `realm_id` once realms exist. Golden files from
-    [VERSIONING](docs/formats/common/VERSIONING.md#golden-files).
+  - Step 5 is done: golden files for every v1 format the reader decodes are in
+    `tests/golden/v1` (an unsigned server pack, a dev-signed client pack, and its `.tbman`
+    and `.tbsig`), each with a `.toml` of every value it decodes to, checked by
+    `readers/golden_tests.rs`. Regenerate only while v1 is draft (see that file). The
+    reader is fuzzed (`fuzz/`, targets `pack_open`, `pack_read`, `pack_sections`), and
+    section bodies must be their canonical postcard encoding.
+  - Left: check `realm_id` once realms exist.
 
 - [ ] **F2. Signing keys and signature checks.**
   - Done (pack loading step 3): `TbpkArchive::open` verifies every signed pack, dev build
@@ -100,26 +105,21 @@ Roughly in the order they depend on each other.
 - [x] **F9. Folder loading.** `read_directory` and `is_directory` in `PackAssetReader`
   answer from the manifest's file list, for archives and dev directories.
 
-- [ ] **F10. Configurable chunk size.** `PackWriter` always uses 1 MiB and has no setter.
-  `MIN_CHUNK_SIZE` and `MAX_CHUNK_SIZE` are unused until the reader checks them (F1).
+- [x] **F10. Configurable chunk size.** `PackWriter::with_chunk_size` and `cargo x pkgen
+  --chunk-size` take any size readers accept (`runtime_consts::pack::is_valid_chunk_size`,
+  the one rule the writer, pkgen and reader share). Tested writing and reading at
+  `MIN_CHUNK_SIZE`, the default and `MAX_CHUNK_SIZE`.
 
 - [ ] **F11. Installed store.** The client's on-disk store (chunks by hash, partial updates)
   from [tbpk REF](docs/formats/tbpk/REF.md#installed).
 
 ## 2. Cleanup
 
-- [ ] **C1. The chunker logs at `info!` for every file and every chunk.** 29 `info!` calls
-  in `chunker.rs`, several per chunk. Packing the 4 files in `basic1` prints 365 lines, so
-  a real game prints hundreds of thousands. Log levels are also fixed at INFO
-  (`runtime_logging/src/lib.rs:128`, `:139`).
-  - How: move per-file and per-chunk lines to `debug!` or `trace!`, keep the summaries at
-    `info!`, add an `EnvFilter` so `RUST_LOG` works, and allow `debug!`/`trace!` in
-    CONVENTIONS.
-
-- [x] **C2. Fix the 16 compiler warnings in `runtime_assets`.** Mostly unused imports in
-  `pack/writers/tbpk.rs`, plus `PackWriter::header`'s unused `target`, the unused
-  `commands` in `read_pack`, and never-used methods like `ManifestSource::get_v1`.
-  `cargo fix --lib -p runtime_assets` handles 11 of them.
+- [x] **C1. The chunker logs at `info!` for every file and every chunk.** Per-file lines are
+  now `debug!` and per-chunk lines `trace!` in the chunker, writer and reader, with one
+  `info!` summary per pack written or opened. `runtime_logging` has an `EnvFilter`, so
+  `RUST_LOG` works (default INFO), and CONVENTIONS allows `debug!`/`trace!`. Packing
+  `basic1` prints 8 lines, down from 216.
 
 - [ ] **C3. Encode the index once per build.** `encode_index` runs three times per pack
   (manifest, table of contents, write).

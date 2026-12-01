@@ -19,6 +19,7 @@ blake3.workspace = true
 ed25519-dalek.workspace = true
 snafu.workspace = true
 wasmparser.workspace = true
+arbitrary = { workspace = true, optional = true }
 
 [features]
 default = []
@@ -29,3 +30,6 @@ writer = []
 # lets `RuntimePackConfig` trust the insecure dev root, for `--dev` runs.
 # never on in release builds
 dev = []
+# the reader's fuzz harnesses (`readers::fuzz`), for the cargo-fuzz targets in
+# fuzz/. needs the writer to build seed packs and the dev root to sign them
+fuzzing = ["writer", "dev", "dep:arbitrary"]

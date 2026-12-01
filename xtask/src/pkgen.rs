@@ -9,10 +9,12 @@ use std::path::{Path, PathBuf};
 use clap::{Args, ValueEnum};
 use runtime_assets::pack::Target;
 use runtime_assets::pack::writers::{KeyFileError, PackWriter, PackWriterError, load_pack_signer};
-use runtime_consts::pack::ZSTD_LEVEL;
+use runtime_consts::pack::{
+    DEFAULT_CHUNK_SIZE, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE, ZSTD_LEVEL, is_valid_chunk_size,
+};
 use runtime_consts::paths::TBPK_GENERATOR_OUT;
 use snafu::{Report, ResultExt, Snafu, ensure};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::modules::{self, ModuleError};
 
@@ -36,6 +38,12 @@ pub struct PkgenArgs {
     /// hashes, so only use it to test speed and size
     #[arg(long, value_parser = parse_zstd_level, default_value_t = ZstdLevel(Some(ZSTD_LEVEL)))]
     pub zstd_level: ZstdLevel,
+
+    /// Chunk size in bytes: a power of two from 65536 (64 KiB) to 16777216
+    /// (16 MiB). Any other size than the default changes chunk bytes and
+    /// hashes, so only use it to test
+    #[arg(long, value_parser = parse_chunk_size, default_value_t = DEFAULT_CHUNK_SIZE)]
+    pub chunk_size: u32,
 
     /// Pass `--final` to each module's build.py
     #[arg(long = "final")]
@@ -87,6 +95,28 @@ fn parse_zstd_level(value: &str) -> Result<ZstdLevel, ParseIntError> {
         return Ok(ZstdLevel(None));
     }
     value.parse().map(|level| ZstdLevel(Some(level)))
+}
+
+/// a `--chunk-size` readers wouldn't accept
+#[derive(Debug, Snafu)]
+pub enum ChunkSizeArgError {
+    #[snafu(display("`{value}` isn't a chunk size in bytes"))]
+    NotANumber {
+        value: String,
+        source: ParseIntError,
+    },
+
+    #[snafu(display(
+        "{size} isn't a power of two from {MIN_CHUNK_SIZE} to {MAX_CHUNK_SIZE}, readers would reject the pack"
+    ))]
+    OutOfRange { size: u32 },
+}
+
+/// `--chunk-size`: a number readers accept, see `is_valid_chunk_size`
+fn parse_chunk_size(value: &str) -> Result<u32, ChunkSizeArgError> {
+    let size: u32 = value.parse().context(NotANumberSnafu { value })?;
+    ensure!(is_valid_chunk_size(size), OutOfRangeSnafu { size });
+    Ok(size)
 }
 
 /// pack generation stopped or one of the targets failed
@@ -158,13 +188,15 @@ pub enum PkgenError {
 #[tracing::instrument(skip_all, fields(manifest = %args.manifest.display(), r#final = args.r#final))]
 pub fn run(args: &PkgenArgs) -> Result<Vec<PathBuf>, PkgenError> {
     let targets = args.target.targets();
-    info!("Output folder: {}", args.out.display());
-    info!("Targets: {targets:?}");
-    info!("Zstd level: {}", args.zstd_level);
+    debug!("Output folder: {}", args.out.display());
+    debug!("Targets: {targets:?}");
+    debug!("Zstd level: {}", args.zstd_level);
     let start = std::time::Instant::now();
 
     let mut writer = PackWriter::new()
         .with_zstd_level(args.zstd_level.0)
+        .context(SetupWriterSnafu)?
+        .with_chunk_size(args.chunk_size)
         .context(SetupWriterSnafu)?;
     match (&args.signing_key, &args.certificate) {
         (Some(key), Some(cert)) => {
@@ -190,13 +222,13 @@ pub fn run(args: &PkgenArgs) -> Result<Vec<PathBuf>, PkgenError> {
     // `<realm_id>-<pack_version>.<target>.tbpk`, as suggested in the tbpk doc
     let source = writer.get_manifest_source().context(NamePacksSnafu)?;
     let stem = format!("{}-{}", source.get_realm_id(), source.get_pack_version());
-    info!("Packs will be named {stem}.<target>.tbpk");
+    debug!("Packs will be named {stem}.<target>.tbpk");
 
     let mut failed = Vec::new();
     let mut written = Vec::new();
     for &target in targets {
         let target_start = std::time::Instant::now();
-        info!("Generating {target:?} pack");
+        debug!("Generating {target:?} pack");
         let path = args.out.join(format!("{stem}.{}.tbpk", side_name(target)));
         if let Err(e) = write_pack(&mut writer, target, &path, args.r#final) {
             error!(
@@ -207,7 +239,7 @@ pub fn run(args: &PkgenArgs) -> Result<Vec<PathBuf>, PkgenError> {
             failed.push(target);
             continue;
         }
-        info!(
+        debug!(
             "Generated {target:?} pack at {} in {:?}",
             path.display(),
             target_start.elapsed()
@@ -297,6 +329,35 @@ mod fn_tests {
     }
 
     #[test]
+    fn chunk_size_must_be_one_readers_accept() {
+        assert_eq!(
+            parse(&["--manifest", "m"]).unwrap().chunk_size,
+            DEFAULT_CHUNK_SIZE
+        );
+        for ok in [MIN_CHUNK_SIZE, DEFAULT_CHUNK_SIZE, MAX_CHUNK_SIZE] {
+            let size = ok.to_string();
+            let args = parse(&["--manifest", "m", "--chunk-size", &size]).unwrap();
+            assert_eq!(args.chunk_size, ok);
+        }
+        for bad in [
+            "0",
+            "1",
+            "65535",
+            "98304",
+            "32768",
+            "33554432",
+            "-1",
+            "1MiB",
+            "4294967296",
+        ] {
+            assert!(
+                parse(&["--manifest", "m", "--chunk-size", bad]).is_none(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn zstd_level_none_and_number() {
         let args = parse(&["--manifest", "m", "--zstd-level", "none"]).unwrap();
         assert_eq!(args.zstd_level.0, None);
@@ -338,12 +399,21 @@ mod fn_tests {
         }
 
         fn pkgen(out: &Path, keys: Option<(PathBuf, PathBuf)>) -> Result<PathBuf, PkgenError> {
+            pkgen_at(out, keys, DEFAULT_CHUNK_SIZE)
+        }
+
+        fn pkgen_at(
+            out: &Path,
+            keys: Option<(PathBuf, PathBuf)>,
+            chunk_size: u32,
+        ) -> Result<PathBuf, PkgenError> {
             let (signing_key, certificate) = keys.unzip();
             let args = PkgenArgs {
                 manifest: basic1(),
                 out: out.to_path_buf(),
                 target: TargetArg::Client,
                 zstd_level: ZstdLevel(Some(ZSTD_LEVEL)),
+                chunk_size,
                 r#final: false,
                 signing_key,
                 certificate,
@@ -407,6 +477,28 @@ mod fn_tests {
             assert!(
                 TbpkArchive::open(&pack, Target::Client, &RuntimePackConfig::default()).is_err()
             );
+        }
+
+        /// every file reads back byte for byte at the smallest, default and
+        /// largest chunk size, and the index records the size asked for
+        #[test]
+        fn writes_and_reads_at_every_chunk_size_bound() {
+            let root = basic1().parent().unwrap().to_path_buf();
+            for chunk_size in [MIN_CHUNK_SIZE, DEFAULT_CHUNK_SIZE, MAX_CHUNK_SIZE] {
+                let dir = TempDir::new(&format!("chunk_{chunk_size}"));
+                let pack = pkgen_at(&dir.0, None, chunk_size).unwrap();
+                let archive = TbpkArchive::open(&pack, Target::Client, &dev_config(true)).unwrap();
+                assert_eq!(archive.index().chunk_size, chunk_size);
+                for entry in &archive.manifest().files {
+                    let bytes = archive.read_file(&entry.path).unwrap();
+                    assert_eq!(bytes.len() as u64, entry.size);
+                    assert!(
+                        bytes == std::fs::read(root.join(&entry.path)).unwrap(),
+                        "{chunk_size}: `{}`",
+                        entry.path
+                    );
+                }
+            }
         }
 
         #[test]

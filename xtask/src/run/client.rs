@@ -14,7 +14,7 @@ use client_consts::flags::{DEV, PACK_FILE};
 use client_consts::paths::{CLIENT_BIN, CLIENT_OUT};
 use runtime_assets::ManifestSource;
 use runtime_assets::pack::Target;
-use runtime_consts::pack::ZSTD_LEVEL;
+use runtime_consts::pack::{DEFAULT_CHUNK_SIZE, ZSTD_LEVEL};
 use runtime_consts::paths::TBPK_GENERATOR_OUT;
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use tracing::{info, warn};
@@ -171,6 +171,7 @@ pub fn run_build(args: RunBuildClientArgs) -> Result<(), ClientError> {
             out: PathBuf::from(TBPK_GENERATOR_OUT),
             target: TargetArg::Client,
             zstd_level: ZstdLevel(Some(ZSTD_LEVEL)),
+            chunk_size: DEFAULT_CHUNK_SIZE,
             r#final: args.r#final,
             signing_key: None,
             certificate: None,

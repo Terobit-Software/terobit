@@ -46,6 +46,35 @@ pub(crate) fn read_exact_at(_file: &File, _buf: &mut [u8], _offset: u64) -> io::
     ))
 }
 
+/// where an open pack's bytes come from. always a file, except in tests and
+/// fuzzing, which read packs from memory so every run doesn't touch the disk.
+/// both are read the same way, by offset, and everything above this treats
+/// them alike
+pub(crate) enum PackSource {
+    File(File),
+    #[cfg(any(test, feature = "fuzzing"))]
+    Memory(Vec<u8>),
+}
+
+impl PackSource {
+    /// fills `buf` from `offset`, or fails with `UnexpectedEof` past the end
+    pub(crate) fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
+        match self {
+            PackSource::File(file) => read_exact_at(file, buf, offset),
+            #[cfg(any(test, feature = "fuzzing"))]
+            PackSource::Memory(bytes) => {
+                let from = usize::try_from(offset)
+                    .ok()
+                    .and_then(|start| Some((start, start.checked_add(buf.len())?)))
+                    .and_then(|(start, end)| bytes.get(start..end))
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+                buf.copy_from_slice(from);
+                Ok(())
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,6 +100,19 @@ mod tests {
             assert_eq!(&buf, expected);
         }
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn memory_source_reads_like_a_file() {
+        let source = PackSource::Memory(b"0123456789".to_vec());
+        let mut buf = [0u8; 3];
+        assert!(source.read_exact_at(&mut buf, 7).is_ok());
+        assert_eq!(&buf, b"789");
+        for offset in [8, 10, u64::MAX] {
+            let err = source.read_exact_at(&mut buf, offset).err();
+            assert_eq!(err.map(|e| e.kind()), Some(io::ErrorKind::UnexpectedEof));
+        }
+        assert!(source.read_exact_at(&mut [], 10).is_ok());
     }
 
     #[test]

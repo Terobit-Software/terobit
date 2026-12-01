@@ -5,7 +5,7 @@ use snafu::OptionExt;
 use snafu::{ResultExt, Snafu, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use tracing::{info, warn};
+use tracing::{debug, warn};
 
 use crate::pack::{Access, AssetHandle, HandleError, PathError, Target, validate_path};
 #[cfg(feature = "writer")]
@@ -151,7 +151,7 @@ impl ManifestSource {
         let text = std::fs::read_to_string(path).context(ReadFileSnafu { path })?;
 
         match path.canonicalize() {
-            Ok(canon) => info!("Read manifest at path: {}", canon.display()),
+            Ok(canon) => debug!("Read manifest at path: {}", canon.display()),
             Err(e) => warn!(
                 "Read manifest at path {}, but couldn't canonicalize it ({e}), asset paths will be resolved relative to it as given",
                 path.display()
@@ -160,16 +160,16 @@ impl ManifestSource {
 
         let mut manifest = toml::from_str::<Self>(&text).context(ParseSnafu { path })?;
 
-        info!("Converted str source to manifest successfully");
+        debug!("Converted str source to manifest successfully");
 
         manifest.root = path.parent().map(Into::into).unwrap_or_default();
         manifest.validate().context(InvalidSnafu { path })?;
 
-        info!(
+        debug!(
             "Manifest is realm {}, owner {}, pack version {}, access {:?}",
             manifest.realm_id, manifest.owner_id, manifest.pack_version, manifest.access
         );
-        info!(
+        debug!(
             "Manifest has {} shared assets, {} client assets, {} client modules, {} server assets, {} server modules",
             manifest.assets.len(),
             manifest.client.assets.len(),
@@ -293,9 +293,9 @@ impl ManifestSource {
             .collect::<Result<Vec<_>, ManifestSideError>>()?;
 
         for file in &files {
-            info!("{target:?} file `{}` is {} bytes", file.path, file.size);
+            debug!("{target:?} file `{}` is {} bytes", file.path, file.size);
         }
-        info!("{target:?} side has {} files", files.len());
+        debug!("{target:?} side has {} files", files.len());
         Ok(files)
     }
 

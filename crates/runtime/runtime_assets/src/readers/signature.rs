@@ -12,7 +12,7 @@ use std::ops::RangeInclusive;
 use ed25519_dalek::{Signature, VerifyingKey};
 use runtime_consts::pack::TBSIG_CURRENT_VERSION;
 use snafu::{OptionExt, ResultExt, ensure};
-use tracing::info;
+use tracing::debug;
 
 use super::archive::{decode_exact, hex, section_header};
 use crate::RuntimePackConfig;
@@ -96,7 +96,7 @@ pub(crate) fn verify_pack_signature(
         .context(PackSignatureInvalidSnafu {
             key_id: key_id.as_str(),
         })?;
-    info!(
+    debug!(
         "Pack signature verified: {} manifest bytes signed by pack key {key_id}, certified by root {}",
         manifest_raw.len(),
         hex(cert.root_key_id())

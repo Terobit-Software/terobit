@@ -19,10 +19,15 @@ postcard rules worth knowing when reading a version doc:
 |--------------------|-----------------------------------------------------|
 | `u8`, `i8`         | 1 byte                                              |
 | `u16`..`u64`       | varint (small numbers take fewer bytes)             |
-| `[u8; N]`          | N raw bytes, no length                              |
+| `[u8; N]`          | N raw bytes, no length. **except** a field marked `#[serde_as(as = "Bytes")]` (the certificate's keys and signatures, and the `.tbsig` signature): varint length `N`, then N bytes |
 | `String`, `Vec<T>` | varint length, then the items                       |
 | `Option<T>`        | `0` for none, `1` then `T` for some                 |
 | `enum`             | varint variant index, then the variant's fields     |
+
+a body must be the **canonical** encoding of the value it decodes to: varints in their
+shortest form, nothing after the last field. postcard itself accepts overlong varints
+(`80 00` for `0`), so readers encode the decoded value again and reject the body if it
+isn't byte for byte the same. one value has exactly one encoding.
 
 postcard is not self-describing. adding, removing or reordering a field or enum variant
 changes the layout, so it needs a new version (see [versioning](VERSIONING.md)).

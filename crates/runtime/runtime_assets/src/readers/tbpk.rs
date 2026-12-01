@@ -5,7 +5,7 @@ use runtime_consts::pack::{
 use snafu::{ResultExt, Snafu, ensure};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tracing::info;
+use tracing::{debug, info};
 
 use crate::HeaderReadError;
 use crate::TbpkArchive;
@@ -179,6 +179,11 @@ pub enum PackReadError {
         "the {section} section has {len} bytes left over after its body, a body must fill its section exactly"
     ))]
     TrailingBytes { section: &'static str, len: usize },
+
+    #[snafu(display(
+        "the {section} section decodes, but isn't the canonical encoding of what it decodes to (an overlong varint), a body must be encoded exactly as postcard encodes it"
+    ))]
+    NonCanonical { section: &'static str },
 
     #[snafu(display("manifest target is {found:?}, but this is the {expected:?} side"))]
     WrongTarget { expected: Target, found: Target },
@@ -385,7 +390,7 @@ impl PackReader {
         config: &RuntimePackConfig,
         registry: &PackRegistry,
     ) -> Result<(), PackReadError> {
-        info!("Reading pack at path {}", path.display());
+        debug!("Reading pack at path {}", path.display());
 
         if path.is_dir() {
             ensure!(
@@ -393,7 +398,7 @@ impl PackReader {
                 DirReadNotAllowedSnafu { path }
             );
 
-            info!("Path is directory, continuing as a developer package. Assuming newest version");
+            debug!("Path is directory, continuing as a developer package. Assuming newest version");
 
             let manifest = ManifestSource::from_path(&path.join(DEV_MANIFEST_FILE))
                 .context(DevManifestSnafu { path })?;
@@ -402,7 +407,7 @@ impl PackReader {
             return Ok(());
         }
 
-        info!("Path is a file, reading it as a .tbpk archive");
+        debug!("Path is a file, reading it as a .tbpk archive");
 
         let archive = TbpkArchive::open(path, target, config)?;
         info!(

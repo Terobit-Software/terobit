@@ -109,6 +109,7 @@ cargo x pkgen --manifest tests/examples/source_to_tbpk/basic1/manifest.toml
 | `--out`        | folder                   | `out/tbpk_generator`    | created if missing                                        |
 | `--target`     | `client`, `server`, `both` | `both`                |                                                           |
 | `--zstd-level` | a number, or `none`      | `ZSTD_LEVEL` (5)        | any other value changes chunk bytes and hashes, so only use it to test speed and size |
+| `--chunk-size` | bytes, a power of two from 65536 to 16777216 | `DEFAULT_CHUNK_SIZE` (1 MiB) | sizes readers would reject are refused. any other value changes chunk bytes and hashes |
 | `--final`      |                          | off                     | passed to each module's `build.py`                        |
 | `--signing-key`| path to a 32 byte seed   | none                    | signs the packs, needs `--certificate`. without both, packs are unsigned |
 | `--certificate`| path to a certificate    | none                    | the key's postcard `Certificate`, needs `--signing-key`   |
@@ -125,7 +126,8 @@ above writes `out/tbpk_generator/1-1.client.tbpk` and `1-1.server.tbpk`.
    still builds. The task fails if any target failed
 
 See [building a pack](../docs/ARCHITECTURE.md#building-a-pack) for what `PackWriter`
-does inside. It prints a few hundred lines even for a tiny pack (C1).
+does inside. It prints one line per pack; set `RUST_LOG=debug` (or `trace` for every
+chunk) to see what the writer and chunker do.
 
 To sign test packs, make a key with [`keygen`](#keygen) and pass it:
 

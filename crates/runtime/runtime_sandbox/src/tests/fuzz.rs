@@ -1,6 +1,6 @@
 //! The differential fuzz harness (see `crate::fuzz`) on stable: random
 //! inputs as a smoke test, and every crash the fuzzer found, kept as a
-//! regression in `fuzz/regressions/`.
+//! regression in `fuzz/regressions/sandbox_paths/`.
 
 use arbitrary::{Arbitrary, Unstructured};
 
@@ -32,7 +32,8 @@ fn random_inputs_agree_on_both_paths() {
 
 #[test]
 fn fuzz_regressions_stay_fixed() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fuzz/regressions");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fuzz/regressions/sandbox_paths");
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };

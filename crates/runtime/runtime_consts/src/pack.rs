@@ -24,6 +24,12 @@ pub const MIN_CHUNK_SIZE: u32 = 64 * KIB as u32;
 pub const MAX_CHUNK_SIZE: u32 = 16 * MIB as u32;
 /// chunk size the v1 pack tool writes
 pub const DEFAULT_CHUNK_SIZE: u32 = MIB as u32;
+
+/// whether readers accept `chunk_size`: a power of two from `MIN_CHUNK_SIZE`
+/// to `MAX_CHUNK_SIZE`. the writer, pkgen and the reader all use this one rule
+pub const fn is_valid_chunk_size(chunk_size: u32) -> bool {
+    chunk_size.is_power_of_two() && chunk_size >= MIN_CHUNK_SIZE && chunk_size <= MAX_CHUNK_SIZE
+}
 /// most decompressed, verified chunk bytes one open pack keeps in memory, so
 /// small files sharing a chunk don't each decompress it. 64 chunks at the
 /// default chunk size, which holds every shared small-file chunk a typical

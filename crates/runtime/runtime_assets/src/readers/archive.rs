@@ -18,14 +18,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use runtime_consts::integrity::{CHUNK, INDEX};
 use runtime_consts::pack::{
     CHUNK_CACHE_BYTES, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
-    MIN_CHUNK_SIZE, MODULE_EXTENSION, TBMAN_CURRENT_VERSION, TBPK_CURRENT_VERSION, TOC_LEN,
+    MODULE_EXTENSION, TBMAN_CURRENT_VERSION, TBPK_CURRENT_VERSION, TOC_LEN, is_valid_chunk_size,
 };
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use snafu::{OptionExt, ResultExt, ensure};
-use tracing::{info, warn};
+use tracing::{debug, warn};
 
 use super::chunk_cache::ChunkCache;
-use super::pread::read_exact_at;
+use super::pread::PackSource;
 use crate::pack::{
     CommonHeader, Compression, IndexV1, MagicValue, ManifestV1, SignatureV1, TableOfContents,
     Target, validate_path,
@@ -44,7 +45,7 @@ const TBMAN_VERSIONS: RangeInclusive<u16> = 1..=TBMAN_CURRENT_VERSION;
 /// `read_range`, which take `&self` so reads can run in parallel
 pub struct TbpkArchive {
     /// only ever read with positional reads, never seeked
-    file: File,
+    file: PackSource,
     header: CommonHeader,
     toc: TableOfContents,
     manifest: ManifestV1,
@@ -96,14 +97,51 @@ impl TbpkArchive {
     ) -> Result<Self, PackReadError> {
         let file = File::open(path).context(OpenSnafu { path })?;
         let file_len = file.metadata().context(MetadataSnafu { path })?.len();
-        info!("Opening pack file, {file_len} bytes");
+        debug!("Opening pack file, {file_len} bytes");
+        Self::open_source(
+            PackSource::File(file),
+            file_len,
+            path,
+            target,
+            config,
+            cache_bytes,
+        )
+    }
 
+    /// opens a pack held in memory, for tests and fuzzing. every check is the
+    /// same as `open`'s, `path` only names the pack in errors
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn open_bytes(
+        bytes: Vec<u8>,
+        path: &Path,
+        target: Target,
+        config: &RuntimePackConfig,
+    ) -> Result<Self, PackReadError> {
+        let file_len = bytes.len() as u64;
+        Self::open_source(
+            PackSource::Memory(bytes),
+            file_len,
+            path,
+            target,
+            config,
+            CHUNK_CACHE_BYTES,
+        )
+    }
+
+    fn open_source(
+        file: PackSource,
+        file_len: u64,
+        path: &Path,
+        target: Target,
+        config: &RuntimePackConfig,
+        cache_bytes: u64,
+    ) -> Result<Self, PackReadError> {
         // header. a file shorter than the header reads as zeros past its end,
         // and `read_checked` rejects it on its length before looking at them
         let mut header_bytes = [0u8; HEADER_LEN as usize];
         let have = file_len.min(u64::from(HEADER_LEN)) as usize;
         if let Some(head) = header_bytes.get_mut(..have) {
-            read_exact_at(&file, head, 0).context(ReadSectionSnafu {
+            file.read_exact_at(head, 0).context(ReadSectionSnafu {
                 section: "header",
                 offset: 0u64,
                 len: have as u64,
@@ -208,7 +246,14 @@ impl TbpkArchive {
         let end = offset.checked_add(len).with_context(range_error)?;
         ensure!(end <= entry.size, range_error());
 
-        let mut out = with_capacity(len, "the requested file range")?;
+        // the length comes from the manifest, which a hostile pack controls,
+        // so only one chunk's worth is reserved up front. the rest is reserved
+        // as verified chunks are appended, so a pack can't make a read ask for
+        // more memory than the bytes it actually verified
+        let mut out = with_capacity(
+            len.min(u64::from(MAX_CHUNK_SIZE)),
+            "the requested file range",
+        )?;
         if len == 0 {
             return Ok(out);
         }
@@ -253,6 +298,10 @@ impl TbpkArchive {
                 .map(|rest| &rest[..rest.len().min(wanted)])
                 .filter(|bytes| !bytes.is_empty())
                 .with_context(past_chunks)?;
+            out.try_reserve(bytes.len()).context(AllocateSnafu {
+                what: "the requested file range",
+                len,
+            })?;
             out.extend_from_slice(bytes);
             // a read that used all of a chunk won't need it again, only a
             // chunk shared with other files is worth keeping
@@ -287,11 +336,13 @@ impl TbpkArchive {
 
         self.chunk_reads.fetch_add(1, Ordering::Relaxed);
         let mut stored = zeroed(u64::from(entry.stored_len), "a chunk's stored bytes")?;
-        read_exact_at(&self.file, &mut stored, offset).context(ReadChunkSnafu {
-            chunk,
-            offset,
-            len: entry.stored_len,
-        })?;
+        self.file
+            .read_exact_at(&mut stored, offset)
+            .context(ReadChunkSnafu {
+                chunk,
+                offset,
+                len: entry.stored_len,
+            })?;
 
         let actual = blake3::derive_key(CHUNK, &stored);
         ensure!(
@@ -336,7 +387,7 @@ impl TbpkArchive {
 /// in order, starting right after it, with no gaps or overlaps, ending
 /// exactly at the end of the file
 fn read_toc(
-    file: &File,
+    file: &PackSource,
     header: &CommonHeader,
     file_len: u64,
 ) -> Result<TableOfContents, PackReadError> {
@@ -347,13 +398,28 @@ fn read_toc(
     ensure!(toc_end <= file_len, TocTruncatedSnafu { file_len, toc_end });
 
     let mut bytes = [0u8; TOC_LEN as usize];
-    read_exact_at(file, &mut bytes, toc_start).context(ReadSectionSnafu {
-        section: "table of contents",
-        offset: toc_start,
-        len: TOC_LEN,
-    })?;
+    file.read_exact_at(&mut bytes, toc_start)
+        .context(ReadSectionSnafu {
+            section: "table of contents",
+            offset: toc_start,
+            len: TOC_LEN,
+        })?;
     let toc = TableOfContents::from_bytes(&bytes);
+    check_toc(&toc, toc_end, file_len)?;
+    debug!(
+        "Table of contents: manifest {} bytes, signature {} bytes, index {} bytes, data {} bytes",
+        toc.manifest_len, toc.signature_len, toc.index_len, toc.data_len
+    );
+    Ok(toc)
+}
 
+/// the table of contents' limits and layout: sections in order from
+/// `toc_end`, with no gaps or overlaps, ending exactly at `file_len`
+pub(super) fn check_toc(
+    toc: &TableOfContents,
+    toc_end: u64,
+    file_len: u64,
+) -> Result<(), PackReadError> {
     ensure!(
         toc.manifest_len <= MAX_MANIFEST_LEN,
         ManifestTooLargeSnafu {
@@ -395,19 +461,14 @@ fn read_toc(
             file_len
         }
     );
-
-    info!(
-        "Table of contents: manifest {} bytes, signature {} bytes, index {} bytes, data {} bytes",
-        toc.manifest_len, toc.signature_len, toc.index_len, toc.data_len
-    );
-    Ok(toc)
+    Ok(())
 }
 
 /// reads and verifies the signature section over `manifest_raw`. `None` if
 /// it's empty, which is only accepted when unsigned packs are allowed. a
 /// signed pack is always verified, dev build or not
 fn read_signature(
-    file: &File,
+    file: &PackSource,
     toc: &TableOfContents,
     manifest_raw: &[u8],
     config: &RuntimePackConfig,
@@ -425,7 +486,7 @@ fn read_signature(
 
 /// checks the manifest section's common header, decodes it and enforces the
 /// tbman v1 rules. only call it once the signature, if any, is verified
-fn decode_manifest(raw: &[u8], target: Target) -> Result<ManifestV1, PackReadError> {
+pub(super) fn decode_manifest(raw: &[u8], target: Target) -> Result<ManifestV1, PackReadError> {
     let header =
         section_header(raw, MagicValue::TBMN, TBMAN_VERSIONS).context(SectionHeaderSnafu {
             section: "manifest",
@@ -433,7 +494,7 @@ fn decode_manifest(raw: &[u8], target: Target) -> Result<ManifestV1, PackReadErr
     let body = raw.get(header.header_length as usize..).unwrap_or_default();
     let manifest: ManifestV1 = decode_exact("manifest", body)?;
     check_manifest(&manifest, target)?;
-    info!(
+    debug!(
         "Manifest: {:?} side, realm {}, pack version {}, {} files, {} assets, {} modules",
         manifest.target,
         manifest.realm_id,
@@ -446,7 +507,7 @@ fn decode_manifest(raw: &[u8], target: Target) -> Result<ManifestV1, PackReadErr
 }
 
 /// the "rules" in docs/formats/tbman/v1.md
-fn check_manifest(manifest: &ManifestV1, target: Target) -> Result<(), PackReadError> {
+pub(super) fn check_manifest(manifest: &ManifestV1, target: Target) -> Result<(), PackReadError> {
     ensure!(
         manifest.target == target,
         WrongTargetSnafu {
@@ -525,7 +586,7 @@ fn check_manifest(manifest: &ManifestV1, target: Target) -> Result<(), PackReadE
 /// before decoding it, then enforces the tbpk v1 index rules. returns the
 /// index and where each chunk starts in the raw bytes
 fn read_index(
-    file: &File,
+    file: &PackSource,
     toc: &TableOfContents,
     manifest: &ManifestV1,
 ) -> Result<(IndexV1, Vec<u64>), PackReadError> {
@@ -547,7 +608,7 @@ fn read_index(
     );
     let index: IndexV1 = decode_exact("index", &raw)?;
     let raw_starts = check_index(&index, manifest, toc.data_len)?;
-    info!(
+    debug!(
         "Index: chunk size {}, {} chunks, {} raw bytes",
         index.chunk_size,
         index.chunks.len(),
@@ -557,14 +618,14 @@ fn read_index(
 }
 
 /// the index rules in docs/formats/tbpk/v1.md
-fn check_index(
+pub(super) fn check_index(
     index: &IndexV1,
     manifest: &ManifestV1,
     data_len: u64,
 ) -> Result<Vec<u64>, PackReadError> {
     let chunk_size = index.chunk_size;
     ensure!(
-        chunk_size.is_power_of_two() && (MIN_CHUNK_SIZE..=MAX_CHUNK_SIZE).contains(&chunk_size),
+        is_valid_chunk_size(chunk_size),
         InvalidChunkSizeSnafu { chunk_size }
     );
 
@@ -709,7 +770,11 @@ pub(super) fn section_header(
 }
 
 /// decodes exactly one `T` that fills `bytes`
-pub(super) fn decode_exact<T: DeserializeOwned>(
+/// decodes exactly one `T` that fills `bytes`, in its one canonical
+/// encoding. postcard accepts overlong varints (`0x80 0x00` for `0`), so a
+/// value is encoded again and must give back `bytes`, or one value would have
+/// many byte strings
+pub(super) fn decode_exact<T: DeserializeOwned + Serialize>(
     section: &'static str,
     bytes: &[u8],
 ) -> Result<T, PackReadError> {
@@ -722,23 +787,27 @@ pub(super) fn decode_exact<T: DeserializeOwned>(
             len: rest.len()
         }
     );
+    // the encoding is never longer than `bytes`, which are already in memory
+    let canonical = postcard::to_allocvec(&value).context(DecodeSectionSnafu { section })?;
+    ensure!(canonical == bytes, NonCanonicalSnafu { section });
     Ok(value)
 }
 
 /// reads a whole section into memory. the caller has checked it lies inside
 /// the file
 fn read_section(
-    file: &File,
+    file: &PackSource,
     section: &'static str,
     offset: u64,
     len: u64,
 ) -> Result<Vec<u8>, PackReadError> {
     let mut bytes = zeroed(len, section)?;
-    read_exact_at(file, &mut bytes, offset).context(ReadSectionSnafu {
-        section,
-        offset,
-        len,
-    })?;
+    file.read_exact_at(&mut bytes, offset)
+        .context(ReadSectionSnafu {
+            section,
+            offset,
+            len,
+        })?;
     Ok(bytes)
 }
 

@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, ValueEnum};
-use runtime_consts::pack::{LARGE_FILE_THRESHOLD, ZSTD_LEVEL};
+use runtime_consts::pack::{DEFAULT_CHUNK_SIZE, LARGE_FILE_THRESHOLD, ZSTD_LEVEL};
 use runtime_consts::paths::TBPK_GENERATOR_OUT;
 use runtime_consts::units::{KIB, MIB};
 use snafu::{Report, ResultExt, Snafu, ensure};
@@ -559,6 +559,7 @@ fn pkgen(root: &Path, name: &str, dir: &Path) -> Result<(), pkgen::PkgenError> {
         out: root.join(PACKS_DIR).join(name),
         target: pkgen::TargetArg::Both,
         zstd_level: pkgen::ZstdLevel(Some(ZSTD_LEVEL)),
+        chunk_size: DEFAULT_CHUNK_SIZE,
         r#final: false,
         signing_key: None,
         certificate: None,

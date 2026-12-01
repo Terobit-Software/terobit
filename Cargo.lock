@@ -5833,6 +5833,7 @@ dependencies = [
 name = "runtime_assets"
 version = "0.1.0"
 dependencies = [
+ "arbitrary",
  "bevy",
  "blake3",
  "blocking",

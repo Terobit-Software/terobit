@@ -10,13 +10,13 @@ use ed25519_dalek::{Signer, SigningKey};
 use runtime_consts::integrity::INDEX;
 use runtime_consts::pack::{
     DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
-    MIN_CHUNK_SIZE, TBPK_CURRENT_VERSION, TOC_LEN, ZSTD_LEVEL,
+    MIN_CHUNK_SIZE, TBPK_CURRENT_VERSION, TOC_LEN, ZSTD_LEVEL, is_valid_chunk_size,
 };
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 /// a signing key and certificate that can't be used together to sign packs
 #[derive(Debug, Snafu)]
@@ -220,7 +220,7 @@ impl PackSigner {
                 signing_key: hex(key.verifying_key().as_bytes()),
             }
         );
-        info!(
+        debug!(
             "Created pack signer with public key {}",
             hex(key.verifying_key().as_bytes())
         );
@@ -232,7 +232,7 @@ impl PackSigner {
     pub fn sign(&self, manifest: &Signed<TbManifest>) -> SignatureV1 {
         let digest = pack_digest(&manifest.raw);
         let signature = self.key.sign(&digest).to_bytes();
-        info!(
+        debug!(
             "Signed {} manifest bytes, digest {}",
             manifest.raw.len(),
             hex(&digest)
@@ -273,7 +273,7 @@ impl PackWriter {
     }
 
     pub fn with_signer(mut self, signer: PackSigner) -> Self {
-        info!("Pack writer will sign packs");
+        debug!("Pack writer will sign packs");
         self.signer = Some(signer);
         self
     }
@@ -300,7 +300,7 @@ impl PackWriter {
                          only use this to test speed and size"
                     );
                 }
-                info!("Pack writer will compress chunks at zstd level {level}");
+                debug!("Pack writer will compress chunks at zstd level {level}");
             }
             None => {
                 warn!(
@@ -319,7 +319,7 @@ impl PackWriter {
     /// it's for tests that need files to span chunks
     pub fn with_chunk_size(mut self, chunk_size: u32) -> Result<Self, PackWriterError> {
         ensure!(
-            chunk_size.is_power_of_two() && (MIN_CHUNK_SIZE..=MAX_CHUNK_SIZE).contains(&chunk_size),
+            is_valid_chunk_size(chunk_size),
             InvalidChunkSizeSnafu { chunk_size }
         );
         if chunk_size != DEFAULT_CHUNK_SIZE {
@@ -333,9 +333,9 @@ impl PackWriter {
     }
 
     pub fn load_manifest(&mut self, path: PathBuf) -> Result<(), PackWriterError> {
-        info!("Loading manifest from {}", path.display());
+        debug!("Loading manifest from {}", path.display());
         let src = ManifestSource::from_path(&path).context(LoadManifestSnafu)?;
-        info!("Asset paths are relative to {}", src.get_root().display());
+        debug!("Asset paths are relative to {}", src.get_root().display());
         self.manifest_source = Some(src);
         Ok(())
     }
@@ -368,7 +368,7 @@ impl PackWriter {
             })?;
             count += 1;
         }
-        info!("Checked the imports of {count} {target:?} modules");
+        debug!("Checked the imports of {count} {target:?} modules");
         Ok(())
     }
 
@@ -376,7 +376,7 @@ impl PackWriter {
     /// chunked
     fn chunk(&mut self, target: Target) -> Result<Vec<FileEntry>, PackWriterError> {
         self.check_modules(target)?;
-        info!("Chunking {target:?} files");
+        debug!("Chunking {target:?} files");
         let source = self.get_manifest_source()?;
         let files = source
             .get_side_files(target)
@@ -385,7 +385,7 @@ impl PackWriter {
         let chunks = chunk_files(root, &files, self.chunk_size, self.zstd_level)
             .context(ChunkSnafu { target, root })?;
 
-        info!(
+        debug!(
             "Chunked {} files into {} chunks for {target:?}",
             files.len(),
             chunks.entries.len()
@@ -450,10 +450,10 @@ impl PackWriter {
         let data_offset = index_offset + index_len;
         let data_len = self.get_chunks(target)?.data_len();
 
-        info!("{target:?} manifest section at {manifest_offset}, {manifest_len} bytes");
-        info!("{target:?} signature section at {signature_offset}, {signature_len} bytes");
-        info!("{target:?} index section at {index_offset}, {index_len} bytes");
-        info!("{target:?} data section at {data_offset}, {data_len} bytes");
+        debug!("{target:?} manifest section at {manifest_offset}, {manifest_len} bytes");
+        debug!("{target:?} signature section at {signature_offset}, {signature_len} bytes");
+        debug!("{target:?} index section at {index_offset}, {index_len} bytes");
+        debug!("{target:?} data section at {data_offset}, {data_len} bytes");
 
         Ok(TableOfContents {
             manifest_offset,
@@ -481,7 +481,7 @@ impl PackWriter {
             len: index.len() as u64,
             hash: blake3::derive_key(INDEX, &index),
         };
-        info!(
+        debug!(
             "{target:?} index is {} bytes, hash {}",
             index_ref.len,
             hex(&index_ref.hash)
@@ -490,7 +490,7 @@ impl PackWriter {
         let manifest = source
             .get_v1_side(target, files, index_ref)
             .context(BuildManifestSnafu { target })?;
-        info!(
+        debug!(
             "Built {target:?} manifest with {} files, {} assets, {} modules",
             manifest.files.len(),
             manifest.assets.len(),
@@ -506,7 +506,7 @@ impl PackWriter {
     ) -> Result<Signed<TbManifest>, PackWriterError> {
         let manifest = TbManifest::encode(self.get_manifest(target, files)?)
             .context(EncodeManifestSnafu { target })?;
-        info!(
+        debug!(
             "Encoded {target:?} manifest to {} bytes",
             manifest.raw.len()
         );
@@ -536,7 +536,7 @@ impl PackWriter {
 
     #[tracing::instrument(skip(self))]
     pub fn build_tbpk(&mut self, target: Target) -> Result<(), PackWriterError> {
-        info!("Building {target:?} pack");
+        debug!("Building {target:?} pack");
         // the index comes from the chunks, and the manifest holds the index's
         // hash
         let files = self.chunk(target)?;
@@ -560,7 +560,7 @@ impl PackWriter {
 
         self.tbpk = Some(tbpk);
 
-        info!(
+        debug!(
             "Built {target:?} pack, {} bytes total",
             HEADER_LEN as u64 + body_length
         );
@@ -574,7 +574,7 @@ impl PackWriter {
         let toc = &tbpk_value.toc;
         let target = tbpk_value.manifest.parsed.body.target;
         let chunks = self.get_chunks(target)?;
-        info!("Writing {target:?} pack to {}", path.display());
+        debug!("Writing {target:?} pack to {}", path.display());
 
         let index =
             postcard::to_allocvec(&tbpk_value.index).context(EncodeIndexSnafu { target })?;
@@ -606,7 +606,7 @@ impl PackWriter {
                 len: bytes.len(),
                 path,
             })?;
-            info!("Wrote {section} section, {} bytes", bytes.len());
+            debug!("Wrote {section} section, {} bytes", bytes.len());
         }
 
         let spool = chunks.data.path();
@@ -620,10 +620,21 @@ impl PackWriter {
                 expected: toc.data_len
             }
         );
-        info!("Wrote data section, {data_len} bytes");
+        debug!("Wrote data section, {data_len} bytes");
         out.flush().context(FlushOutputSnafu { path })?;
 
-        info!("Wrote tbpk to {}", path.display());
+        info!(
+            "Wrote {target:?} pack to {}: {} bytes, {} files, {} chunks, {}",
+            path.display(),
+            HEADER_LEN as u64 + tbpk_value.header.body_length,
+            tbpk_value.manifest.parsed.body.files.len(),
+            tbpk_value.index.chunks.len(),
+            if tbpk_value.signature.is_some() {
+                "signed"
+            } else {
+                "unsigned"
+            }
+        );
         Ok(())
     }
 }
