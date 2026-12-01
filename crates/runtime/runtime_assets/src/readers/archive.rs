@@ -3,9 +3,10 @@
 //! every byte of the file is hostile until a check vouches for it: lengths are
 //! checked before anything is allocated, every addition is checked, the table
 //! of contents is only trusted after its layout is checked against the real
-//! file length, and every chunk is hashed in memory, exactly as it will be
-//! used, before it is decompressed. nothing is memory mapped and nothing is
-//! read from disk twice
+//! file length, the signature is verified over the manifest bytes exactly as
+//! read before the manifest is decoded, and every chunk is hashed in memory,
+//! exactly as it will be used, before it is decompressed. nothing is memory
+//! mapped and nothing is read from disk twice
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -26,9 +27,10 @@ use tracing::{info, warn};
 use super::chunk_cache::ChunkCache;
 use super::pread::read_exact_at;
 use crate::pack::{
-    CommonHeader, Compression, IndexV1, MagicValue, ManifestV1, TableOfContents, Target,
-    validate_path,
+    CommonHeader, Compression, IndexV1, MagicValue, ManifestV1, SignatureV1, TableOfContents,
+    Target, validate_path,
 };
+use crate::readers::signature::verify_pack_signature;
 use crate::readers::tbpk::*;
 use crate::{HeaderReadError, RuntimePackConfig};
 
@@ -37,8 +39,8 @@ const TBPK_VERSIONS: RangeInclusive<u16> = 1..=TBPK_CURRENT_VERSION;
 /// `.tbman` versions this build reads
 const TBMAN_VERSIONS: RangeInclusive<u16> = 1..=TBMAN_CURRENT_VERSION;
 
-/// a `.tbpk` file whose header, table of contents, manifest and index have
-/// been checked. file data is read chunk by chunk with `read_file` and
+/// a `.tbpk` file whose header, table of contents, signature, manifest and
+/// index have been checked. file data is read chunk by chunk with `read_file` and
 /// `read_range`, which take `&self` so reads can run in parallel
 pub struct TbpkArchive {
     /// only ever read with positional reads, never seeked
@@ -47,9 +49,9 @@ pub struct TbpkArchive {
     toc: TableOfContents,
     manifest: ManifestV1,
     index: IndexV1,
-    /// the signature section exactly as stored, `None` if the pack is
-    /// unsigned. not verified yet, see pack loading step 3
-    signature: Option<Vec<u8>>,
+    /// the verified signature, `None` if the pack is unsigned (only accepted
+    /// with `allow_unsigned`)
+    signature: Option<SignatureV1>,
     /// `raw_starts[i]` is where chunk `i` starts in the raw bytes of all
     /// chunks laid end to end. one longer than `index.chunks`, the last entry
     /// is the total
@@ -74,7 +76,7 @@ impl std::fmt::Debug for TbpkArchive {
 
 impl TbpkArchive {
     /// opens the pack at `path` for the `target` side and checks everything
-    /// "reading a pack" lists, except the signature (step 3) and the license
+    /// "reading a pack" lists, except the license
     #[tracing::instrument(skip_all, fields(pack = %path.display(), ?target))]
     pub fn open(
         path: &Path,
@@ -112,8 +114,11 @@ impl TbpkArchive {
                 .context(HeaderSnafu { path })?;
 
         let toc = read_toc(&file, &header, file_len)?;
-        let signature = read_signature(&file, &toc, config)?;
-        let manifest = read_manifest(&file, &toc, target)?;
+        // the manifest is read once, the signature is checked over exactly
+        // those bytes, and only then are they decoded
+        let manifest_raw = read_section(&file, "manifest", toc.manifest_offset, toc.manifest_len)?;
+        let signature = read_signature(&file, &toc, &manifest_raw, config)?;
+        let manifest = decode_manifest(&manifest_raw, target)?;
         let (index, raw_starts) = read_index(&file, &toc, &manifest)?;
 
         Ok(Self {
@@ -162,10 +167,9 @@ impl TbpkArchive {
         &self.index
     }
 
-    /// the signature section exactly as stored, `None` if the pack is
-    /// unsigned. NOT verified yet
-    pub fn signature_raw(&self) -> Option<&[u8]> {
-        self.signature.as_deref()
+    /// the verified signature, `None` if the pack is unsigned
+    pub fn signature(&self) -> Option<&SignatureV1> {
+        self.signature.as_ref()
     }
 
     /// the whole file at `path`, a path from the manifest's `files`
@@ -399,13 +403,15 @@ fn read_toc(
     Ok(toc)
 }
 
-/// the signature section's bytes, `None` if it's empty. an empty one is only
-/// accepted when unsigned packs are allowed
+/// reads and verifies the signature section over `manifest_raw`. `None` if
+/// it's empty, which is only accepted when unsigned packs are allowed. a
+/// signed pack is always verified, dev build or not
 fn read_signature(
     file: &File,
     toc: &TableOfContents,
+    manifest_raw: &[u8],
     config: &RuntimePackConfig,
-) -> Result<Option<Vec<u8>>, PackReadError> {
+) -> Result<Option<SignatureV1>, PackReadError> {
     if toc.signature_len == 0 {
         ensure!(*config.get_allow_unsigned(), UnsignedNotAllowedSnafu);
         warn!(
@@ -413,33 +419,15 @@ fn read_signature(
         );
         return Ok(None);
     }
-    // TODO(pack loading step 3): verify the signature before the manifest is
-    // decoded, reject the pack if it doesn't verify, and remove
-    // `require_verified_signature`
-    ensure!(
-        !*config.get_require_verified_signature(),
-        SignatureNotVerifiedSnafu {
-            len: toc.signature_len
-        }
-    );
     let raw = read_section(file, "signature", toc.signature_offset, toc.signature_len)?;
-    warn!(
-        "Pack has a {} byte signature section, but signatures aren't checked yet (pack loading step 3). It is only accepted because `require_verified_signature` is off, which only dev builds do",
-        raw.len()
-    );
-    Ok(Some(raw))
+    verify_pack_signature(&raw, manifest_raw, config).map(Some)
 }
 
-/// reads the manifest section, checks its common header, decodes it and
-/// enforces the tbman v1 rules
-fn read_manifest(
-    file: &File,
-    toc: &TableOfContents,
-    target: Target,
-) -> Result<ManifestV1, PackReadError> {
-    let raw = read_section(file, "manifest", toc.manifest_offset, toc.manifest_len)?;
+/// checks the manifest section's common header, decodes it and enforces the
+/// tbman v1 rules. only call it once the signature, if any, is verified
+fn decode_manifest(raw: &[u8], target: Target) -> Result<ManifestV1, PackReadError> {
     let header =
-        section_header(&raw, MagicValue::TBMN, TBMAN_VERSIONS).context(SectionHeaderSnafu {
+        section_header(raw, MagicValue::TBMN, TBMAN_VERSIONS).context(SectionHeaderSnafu {
             section: "manifest",
         })?;
     let body = raw.get(header.header_length as usize..).unwrap_or_default();
@@ -707,7 +695,7 @@ fn check_index(
 /// checks the common header of a file nested in a section. a section
 /// shorter than a header reads as zeros past its end, and is rejected on its
 /// length before they are looked at
-fn section_header(
+pub(super) fn section_header(
     raw: &[u8],
     magic: MagicValue,
     versions: RangeInclusive<u16>,
@@ -721,7 +709,7 @@ fn section_header(
 }
 
 /// decodes exactly one `T` that fills `bytes`
-fn decode_exact<T: DeserializeOwned>(
+pub(super) fn decode_exact<T: DeserializeOwned>(
     section: &'static str,
     bytes: &[u8],
 ) -> Result<T, PackReadError> {
@@ -776,7 +764,7 @@ fn zeroed(len: u64, what: &'static str) -> Result<Vec<u8>, PackReadError> {
 }
 
 /// lowercase hex, for hashes in errors
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

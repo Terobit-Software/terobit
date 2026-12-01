@@ -6,6 +6,9 @@ pub use archive::*;
 
 mod pread;
 
+mod signature;
+pub use signature::RevokedKeys;
+
 mod chunk_cache;
 
 mod plugin;

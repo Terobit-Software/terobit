@@ -71,7 +71,6 @@ fn app() -> App {
     app.insert_resource(Time::<()>::default());
     let mut config = app.world_mut().resource_mut::<RuntimePackConfig>();
     config.set_allow_unsigned(true);
-    config.set_require_verified_signature(false);
     app
 }
 

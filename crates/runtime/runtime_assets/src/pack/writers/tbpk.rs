@@ -758,12 +758,9 @@ mod tests {
     #[test]
     fn signed_server_pack_reads_back() {
         let key = SigningKey::from_bytes(&[7; 32]);
-        let cert = Certificate::new(
-            Purpose::Pack,
-            key.verifying_key().to_bytes(),
-            [0; 8],
-            [0; 64],
-        );
+        let root = SigningKey::from_bytes(&crate::pack::insecure_dev_root::DEV_ROOT_SEED);
+        let cert =
+            crate::pack::writers::certify(&root, Purpose::Pack, key.verifying_key().to_bytes());
         let signer = ok(PackSigner::new(key, cert));
         round_trip("signed_server", Target::Server, Some(signer));
     }

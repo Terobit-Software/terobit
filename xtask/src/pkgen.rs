@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, ValueEnum};
 use runtime_assets::pack::Target;
-use runtime_assets::pack::writers::{PackWriter, PackWriterError};
+use runtime_assets::pack::writers::{KeyFileError, PackWriter, PackWriterError, load_pack_signer};
 use runtime_consts::pack::ZSTD_LEVEL;
 use runtime_consts::paths::TBPK_GENERATOR_OUT;
 use snafu::{Report, ResultExt, Snafu, ensure};
@@ -40,6 +40,16 @@ pub struct PkgenArgs {
     /// Pass `--final` to each module's build.py
     #[arg(long = "final")]
     pub r#final: bool,
+
+    /// Signing key file (a raw 32 byte ed25519 seed) to sign the packs with.
+    /// Needs `--certificate`. Without both, packs are written unsigned
+    #[arg(long, requires = "certificate")]
+    pub signing_key: Option<PathBuf>,
+
+    /// The signing key's certificate file (a postcard encoded `Certificate`),
+    /// as `cargo xtask keygen` writes. Needs `--signing-key`
+    #[arg(long, requires = "signing_key")]
+    pub certificate: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -87,6 +97,9 @@ pub enum PkgenError {
         #[snafu(source(from(PackWriterError, Box::new)))]
         source: Box<PackWriterError>,
     },
+
+    #[snafu(display("failed to load the signing key and certificate"))]
+    LoadSigner { source: KeyFileError },
 
     #[snafu(display("failed to load manifest `{}`", path.display()))]
     LoadManifest {
@@ -150,12 +163,22 @@ pub fn run(args: &PkgenArgs) -> Result<Vec<PathBuf>, PkgenError> {
     info!("Zstd level: {}", args.zstd_level);
     let start = std::time::Instant::now();
 
-    // TODO: pass a PackSigner with `.with_signer()` once keys can be loaded,
-    // until then packs are written unsigned
-    warn!("No signing key loaded, writing unsigned packs");
     let mut writer = PackWriter::new()
         .with_zstd_level(args.zstd_level.0)
         .context(SetupWriterSnafu)?;
+    match (&args.signing_key, &args.certificate) {
+        (Some(key), Some(cert)) => {
+            info!(
+                "Signing with key `{}` and certificate `{}`",
+                key.display(),
+                cert.display()
+            );
+            writer = writer.with_signer(load_pack_signer(key, cert).context(LoadSignerSnafu)?);
+        }
+        _ => warn!(
+            "No --signing-key and --certificate given, writing unsigned packs. Only dev builds in --dev mode load them"
+        ),
+    }
     writer
         .load_manifest(args.manifest.clone())
         .context(LoadManifestSnafu {
@@ -253,6 +276,24 @@ mod fn_tests {
         assert!(matches!(args.target, TargetArg::Both));
         assert_eq!(args.zstd_level.0, Some(ZSTD_LEVEL));
         assert!(!args.r#final);
+        assert!(args.signing_key.is_none() && args.certificate.is_none());
+    }
+
+    #[test]
+    fn signing_key_and_certificate_come_together() {
+        let args = parse(&[
+            "--manifest",
+            "m",
+            "--signing-key",
+            "k.seed",
+            "--certificate",
+            "k.cert",
+        ])
+        .unwrap();
+        assert_eq!(args.signing_key.as_deref(), Some(Path::new("k.seed")));
+        assert_eq!(args.certificate.as_deref(), Some(Path::new("k.cert")));
+        assert!(parse(&["--manifest", "m", "--signing-key", "k.seed"]).is_none());
+        assert!(parse(&["--manifest", "m", "--certificate", "k.cert"]).is_none());
     }
 
     #[test]
@@ -261,6 +302,135 @@ mod fn_tests {
         assert_eq!(args.zstd_level.0, None);
         let args = parse(&["--manifest", "m", "--zstd-level", "19"]).unwrap();
         assert_eq!(args.zstd_level.0, Some(19));
+    }
+
+    /// pkgen and keygen run for real, then the packs opened with the real
+    /// reader
+    mod signing {
+        use runtime_assets::pack::insecure_dev_root::DEV_ROOT_PUBLIC_KEY;
+        use runtime_assets::pack::key_id;
+        use runtime_assets::{PackReadError, RuntimePackConfig, TbpkArchive};
+
+        use super::*;
+        use crate::keygen::{self, KeygenArgs, PurposeArg};
+
+        fn basic1() -> PathBuf {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../tests/examples/source_to_tbpk/basic1/manifest.toml")
+        }
+
+        /// a fresh folder in the temp dir, removed when dropped
+        struct TempDir(PathBuf);
+
+        impl TempDir {
+            fn new(name: &str) -> Self {
+                let path = std::env::temp_dir()
+                    .join(format!("terobit_pkgen_{}_{name}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&path);
+                Self(path)
+            }
+        }
+
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        fn pkgen(out: &Path, keys: Option<(PathBuf, PathBuf)>) -> Result<PathBuf, PkgenError> {
+            let (signing_key, certificate) = keys.unzip();
+            let args = PkgenArgs {
+                manifest: basic1(),
+                out: out.to_path_buf(),
+                target: TargetArg::Client,
+                zstd_level: ZstdLevel(Some(ZSTD_LEVEL)),
+                r#final: false,
+                signing_key,
+                certificate,
+            };
+            run(&args).map(|packs| packs.into_iter().next().unwrap())
+        }
+
+        fn keygen(out: &Path, purpose: PurposeArg) -> (PathBuf, PathBuf) {
+            let files = keygen::run(&KeygenArgs {
+                purpose,
+                out: out.to_path_buf(),
+                name: None,
+                root: None,
+            })
+            .unwrap();
+            (files.seed, files.certificate)
+        }
+
+        /// `--dev`'s config: the dev root trusted, unsigned packs allowed
+        /// only if `allow_unsigned`
+        fn dev_config(allow_unsigned: bool) -> RuntimePackConfig {
+            let mut config = RuntimePackConfig::default();
+            config.set_trust_dev_root(true);
+            config.set_allow_unsigned(allow_unsigned);
+            config
+        }
+
+        #[test]
+        fn without_keys_writes_an_unsigned_pack() {
+            let dir = TempDir::new("unsigned");
+            let pack = pkgen(&dir.0, None).unwrap();
+            let archive = TbpkArchive::open(&pack, Target::Client, &dev_config(true)).unwrap();
+            assert!(archive.signature().is_none());
+            assert!(matches!(
+                TbpkArchive::open(&pack, Target::Client, &dev_config(false)),
+                Err(PackReadError::UnsignedNotAllowed)
+            ));
+        }
+
+        #[test]
+        fn with_keys_writes_a_pack_signed_under_the_dev_root() {
+            let dir = TempDir::new("signed");
+            let keys = keygen(&dir.0.join("keys"), PurposeArg::Pack);
+            let pack = pkgen(&dir.0.join("packs"), Some(keys)).unwrap();
+
+            let archive = match TbpkArchive::open(&pack, Target::Client, &dev_config(false)) {
+                Ok(archive) => archive,
+                Err(e) => panic!("{}", Report::from_error(&e)),
+            };
+            let signature = archive.signature().unwrap();
+            assert_eq!(
+                signature.cert().root_key_id(),
+                &key_id(&DEV_ROOT_PUBLIC_KEY)
+            );
+            let mesh = archive.read_file("meshes/mesh.obj").unwrap();
+            let expected =
+                std::fs::read(basic1().parent().unwrap().join("meshes/mesh.obj")).unwrap();
+            assert_eq!(mesh, expected);
+
+            // the default config doesn't trust the dev root
+            assert!(
+                TbpkArchive::open(&pack, Target::Client, &RuntimePackConfig::default()).is_err()
+            );
+        }
+
+        #[test]
+        fn license_key_cant_sign_packs() {
+            let dir = TempDir::new("license");
+            let keys = keygen(&dir.0.join("keys"), PurposeArg::License);
+            let err = pkgen(&dir.0.join("packs"), Some(keys)).err();
+            assert!(
+                matches!(err, Some(PkgenError::LoadSigner { .. })),
+                "{err:?}"
+            );
+            assert!(!dir.0.join("packs").exists(), "nothing should be written");
+        }
+
+        #[test]
+        fn missing_key_file_fails_before_writing() {
+            let dir = TempDir::new("missing");
+            let keys = (dir.0.join("nope.seed"), dir.0.join("nope.cert"));
+            let err = pkgen(&dir.0.join("packs"), Some(keys)).err();
+            assert!(
+                matches!(err, Some(PkgenError::LoadSigner { .. })),
+                "{err:?}"
+            );
+        }
     }
 
     #[test]

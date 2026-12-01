@@ -39,16 +39,33 @@ Roughly in the order they depend on each other.
     `RuntimePackConfig::allow_unsigned` (dev builds and tests only). `read_pack` opens
     the archive and, since step 2, hands it to `PackRegistry`. Tested by round trips of `basic1` and a fixture with
     every file shape through the real writer, a test per rejection, and random corruption.
-  - Left: verify the signature section (step 3, F2); it's read and kept but **not
-    checked**, so until then any non-empty signature section is accepted even with
-    `allow_unsigned` off, unless `require_verified_signature` (step 2) refuses it.
-    Check `realm_id` once realms exist. Golden files from
+  - Step 3 is done (F2): the signature section is verified before the manifest is decoded.
+  - Left: check `realm_id` once realms exist. Golden files from
     [VERSIONING](docs/formats/common/VERSIONING.md#golden-files).
 
 - [ ] **F2. Signing keys and signature checks.**
-  `PackSigner` can sign, but nothing loads a key (`xtask/src/pkgen.rs` has a TODO for it),
-  nothing verifies a `.tbsig`, no root public keys are built in, and the revocation list
-  has no format yet.
+  - Done (pack loading step 3): `TbpkArchive::open` verifies every signed pack, dev build
+    or not (`readers/signature.rs`). It finds the root by `root_key_id`, checks the
+    certificate's root signature, purpose and revocation, then the pack signature over the
+    manifest bytes exactly as read, with `verify_strict` and weak keys refused. Each failure
+    has its own `PackReadError` variant. `require_verified_signature` is gone;
+    `allow_unsigned` stays for dev builds. `ROOT_PUBLIC_KEYS` (`runtime_consts::integrity`)
+    holds the trusted roots. The insecure dev root (`pack::insecure_dev_root`, seed public
+    on purpose) is only trusted after `RuntimePackConfig::set_trust_dev_root(true)`, which
+    only exists with the `dev` feature and only `--dev` calls. `RevokedKeys` in
+    `RuntimePackConfig` refuses signing and root keys. `cargo x keygen` makes dev-root
+    certified keys, `cargo x pkgen --signing-key --certificate` signs with them.
+  - Left:
+    - **the real root key.** `ROOT_PUBLIC_KEYS` is empty, so normal mode refuses every pack
+      until it's generated offline and added (see the doc comment on `ROOT_PUBLIC_KEYS`).
+    - **the revocation list format** and fetching or caching it. `RevokedKeys` is only a
+      hook, empty unless code sets it (the TODO in `readers/signature.rs` points here).
+    - the common header's `reserved` field isn't checked on read, and neither the pack's
+      header nor the signature section's header is signed, so those 4 bytes can change
+      in a signed pack unnoticed. Harmless today (nothing reads them), but decide whether
+      readers should reject non-zero `reserved` as HEADER.md's table says.
+    - licenses (F3) will need `check_certificate` with `Purpose::License`; it returns
+      `PackReadError` today, split its errors out when F3 needs them.
 
 - [ ] **F3. Licenses (`.tblic`).**
   `LicenseV1` is a bare struct: no serde, no encode or decode, no check. The signed "last
@@ -57,10 +74,12 @@ Roughly in the order they depend on each other.
 
 - [ ] **F4. Load packs without `--dev`.**
   - Done: normal mode loads `--pack-file` as the client side with `allow_dir_read` and
-    `allow_unsigned` off and the new `require_verified_signature` on. The flag parsing is
-    shared with dev mode (`client_dev/src/pack_file.rs`).
-  - Left: signatures aren't verified (F2), so `require_verified_signature` makes normal
-    mode refuse **every** pack until then. F2 replaces the flag with real verification.
+    `allow_unsigned` off, and trusts only `ROOT_PUBLIC_KEYS` (never the dev root, even in a
+    dev build). Signatures are verified (F2). `--dev` loads dev directories, unsigned packs
+    and packs signed under the dev root. The flag parsing is shared with dev mode
+    (`client_dev/src/pack_file.rs`).
+  - Left: `ROOT_PUBLIC_KEYS` is empty until the real root key is added (F2), so normal mode
+    still refuses every pack, and says so in the error.
 
 - [ ] **F5. Server.** `terobit_server` prints "Hello, world!". See its
   [README](bins/terobit_server/README.md) for the plan.

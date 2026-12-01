@@ -16,13 +16,16 @@ tracing.workspace = true
 toml.workspace = true
 serde_with.workspace = true
 blake3.workspace = true
-ed25519-dalek = { workspace = true, optional = true }
+ed25519-dalek.workspace = true
 snafu.workspace = true
 wasmparser.workspace = true
 
 [features]
 default = []
-# the pack writer (`pack::writers`). off so the client doesn't ship it
-# ed25519 is only used to sign packs for now. the reader needs it once it
-# verifies signatures (pack loading step 3), which makes it non optional again
-writer = ["dep:ed25519-dalek"]
+# the pack writer (`pack::writers`) and the insecure dev root's private seed.
+# off so the client doesn't ship them. ed25519 is a normal dependency, the
+# reader verifies signatures with it
+writer = []
+# lets `RuntimePackConfig` trust the insecure dev root, for `--dev` runs.
+# never on in release builds
+dev = []

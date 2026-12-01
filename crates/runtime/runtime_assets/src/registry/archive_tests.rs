@@ -86,7 +86,6 @@ fn app(pack: &Path) -> App {
     {
         let mut config = app.world_mut().resource_mut::<RuntimePackConfig>();
         config.set_allow_unsigned(true);
-        config.set_require_verified_signature(false);
     }
     load(&mut app, pack);
     app

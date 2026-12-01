@@ -2348,6 +2348,7 @@ dependencies = [
  "client_consts",
  "ed25519-dalek",
  "runtime_assets",
+ "runtime_consts",
  "runtime_run_flags",
  "tracing",
 ]
@@ -8183,6 +8184,8 @@ dependencies = [
  "blake3",
  "clap",
  "client_consts",
+ "ed25519-dalek",
+ "getrandom 0.4.3",
  "runtime_assets",
  "runtime_consts",
  "runtime_logging",

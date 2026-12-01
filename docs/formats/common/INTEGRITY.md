@@ -88,12 +88,23 @@ enum Purpose {
 
 checking a certificate:
 
-1. find the built-in root key matching `root_key_id`. none: reject
+1. find the built-in root key matching `root_key_id`. none: reject. if the root key itself
+   is in the cached revocation list, reject
 2. verify `root_signature` over `hash(CERT, ...)` of the 33 bytes: the purpose as one byte,
-   then the 32 public key bytes
+   then the 32 public key bytes. the purpose byte is the one stored in the certificate, so
+   a changed purpose fails here, before step 3
 3. `purpose` must be what the caller expects. a license key can't sign packs, and a pack
    key can't sign licenses
 4. `public_key` must not be in the cached revocation list
+5. `public_key` must be a valid ed25519 point that isn't of small order (weak)
+
+every ed25519 check (the root signature here, and the signature over what the key signs)
+uses strict verification: a non-canonical signature or a small-order key or `R` point is
+rejected. in `ed25519-dalek` that's `verify_strict`.
+
+a pack signature covers the whole manifest, its common header included, but not the
+`.tbsig`'s own header or the outer `.tbpk` header and table of contents. those are fully
+checked against the file instead. the one header field no check covers is `reserved`.
 
 ### no expiry dates
 

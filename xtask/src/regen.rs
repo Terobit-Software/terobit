@@ -560,6 +560,8 @@ fn pkgen(root: &Path, name: &str, dir: &Path) -> Result<(), pkgen::PkgenError> {
         target: pkgen::TargetArg::Both,
         zstd_level: pkgen::ZstdLevel(Some(ZSTD_LEVEL)),
         r#final: false,
+        signing_key: None,
+        certificate: None,
     };
     info!("Packing {name}, packs go to {}", args.out.display());
     pkgen::run(&args).map(drop)

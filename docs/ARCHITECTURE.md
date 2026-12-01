@@ -50,7 +50,7 @@ client uses (`crates/server` and `crates/editor` will follow the same pattern).
 | `runtime_logging`   | terminal and daily log file output, plus a panic hook that logs panics       |
 | `runtime_sandbox`   | runs wasm modules: loading, update stages, the command buffer and per-module entity handles. See [Modules](#modules) (F6) |
 | `client_consts`     | dependency free, `no_std` client constants: run flag names, the client's log names, binary name and output folder |
-| `client_dev`        | the client's `--pack-file` handling in both modes, and `--dev`, which is compiled only with its `dev` feature |
+| `client_dev`        | the client's `--pack-file` handling in both modes, and `--dev`, which is compiled only with its `dev` feature (which also turns on `runtime_assets/dev`, the only way to trust the dev root) |
 
 ### Why the plugin groups share a crate
 
@@ -85,7 +85,8 @@ This part works. `PackWriter` in `runtime_assets::pack::writers` does it, and
       to a temp spool file, so memory stays around one chunk however big the pack is
    3. encode the index and hash it
    4. build and encode the manifest, which holds the index hash
-   5. sign the manifest bytes if a `PackSigner` was given (none is yet, F2)
+   5. sign the manifest bytes if a `PackSigner` was given (`cargo x pkgen --signing-key
+      --certificate`, keys from `cargo x keygen`)
    6. lay out the table of contents
 3. `write_tbpk_out(path)` writes the header, table of contents, manifest, signature and
    index, then copies the data section from the spool file
@@ -97,18 +98,21 @@ What happens when you run `terobit_client --pack-file <path>`:
 1. `RuntimeRunFlagsPlugin` stores the command line in `RuntimeFlags`
 2. `ClientDevPlugin` sets `RuntimePackConfig` for the mode, then triggers
    `LoadPackFileEvent` with the first `--pack-file` path as the client side
-   - normal mode: `allow_dir_read` and `allow_unsigned` off, `require_verified_signature`
-     on. Signatures aren't verified yet (F2), so **normal mode refuses every pack** until
-     they are: a directory, an unsigned pack and a signed one alike
-   - `--dev` (builds with `--features dev`): all three loosened, so dev directories,
-     unsigned packs and signed packs (signature unchecked) load
+   - normal mode: `allow_dir_read` and `allow_unsigned` off, and only `ROOT_PUBLIC_KEYS`
+     trusted. That list is empty until the real root key is added (F2), so **normal mode
+     refuses every pack** for now, and the error says why
+   - `--dev` (builds with `--features dev`): dev directories and unsigned packs load, and
+     the insecure dev root is trusted too. Signed packs are still verified
 3. `RuntimePackReaderPlugin`'s observer calls `PackReader::read_pack`
    - a directory: parses and validates `manifest.toml`, then puts the shared and
      `[client.*]` entries in `PackRegistry`
-   - a file: `TbpkArchive::open` checks the header, table of contents, signature
-     section against the config, the manifest and its rules, and the index and its hash
-     ([tbpk v1](formats/tbpk/v1.md#reading-a-pack)), then the archive goes in
-     `PackRegistry`. Nothing is read from the data section yet
+   - a file: `TbpkArchive::open` checks the header and table of contents, reads the
+     manifest section into memory, verifies the signature over exactly those bytes
+     (`readers/signature.rs`: root by key id, certificate root signature, `Pack` purpose,
+     `RevokedKeys`, then the pack signature, all `verify_strict`), and only then decodes
+     the manifest and checks its rules, then the index and its hash
+     ([tbpk v1](formats/tbpk/v1.md#reading-a-pack)). The archive goes in `PackRegistry`.
+     Nothing is read from the data section yet
    - either way the registry's previous pack is replaced whole, and `PackReadEvent` fires
 4. `runtime_sandbox` hears `PackReadEvent` and loads every module with
    `PackRegistry::read_module`, checks its imports on the bytes it will compile, and
@@ -130,7 +134,7 @@ Reading a file from an archive (`TbpkArchive::read_file`):
 - a read holds its own handle on the pack, so a pack swapped in mid-read can't mix two
   packs' bytes. Assets Bevy already loaded stay in Bevy's own cache after a swap
 
-Still to come: signature verification (F2) and the license check (F3).
+Still to come: the real root key and revocation list (F2), and the license check (F3).
 
 ## Modules
 

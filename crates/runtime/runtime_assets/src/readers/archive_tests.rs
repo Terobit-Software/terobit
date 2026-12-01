@@ -13,10 +13,15 @@ use runtime_consts::pack::{
 };
 
 use super::*;
-use crate::pack::writers::{PackSigner, PackWriter};
+use crate::RevokedKeys;
+use crate::pack::insecure_dev_root::{DEV_ROOT_PUBLIC_KEY, DEV_ROOT_SEED};
+use crate::pack::writers::{PackSigner, PackWriter, certify};
 use crate::pack::{
     AssetEntry, Certificate, ChunkEntry, FileEntry, FileLocation, IndexRef, Purpose, TbManifest,
+    TbSignature, key_id, pack_digest,
 };
+use ed25519_dalek::Signer as _;
+use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -112,14 +117,19 @@ fn rich_dir() -> Temp {
     dir
 }
 
+/// the key every signed test pack is signed with
+fn signing_key() -> SigningKey {
+    SigningKey::from_bytes(&[7; 32])
+}
+
+fn dev_root() -> SigningKey {
+    SigningKey::from_bytes(&DEV_ROOT_SEED)
+}
+
+/// `signing_key`, certified for packs by the dev root
 fn signer() -> PackSigner {
-    let key = SigningKey::from_bytes(&[7; 32]);
-    let cert = Certificate::new(
-        Purpose::Pack,
-        key.verifying_key().to_bytes(),
-        [0; 8],
-        [0; 64],
-    );
+    let key = signing_key();
+    let cert = certify(&dev_root(), Purpose::Pack, key.verifying_key().to_bytes());
     PackSigner::new(key, cert).unwrap()
 }
 
@@ -148,12 +158,12 @@ fn rich_client() -> Vec<u8> {
     )
 }
 
-/// step 1 behavior: signed packs are read without verifying them. the
-/// default config, which refuses them, has its own tests
+/// a config that trusts the dev root, like `--dev`. the default config,
+/// which trusts only `ROOT_PUBLIC_KEYS`, has its own tests
 fn config(allow_unsigned: bool) -> RuntimePackConfig {
     let mut config = RuntimePackConfig::default();
     config.set_allow_unsigned(allow_unsigned);
-    config.set_require_verified_signature(false);
+    config.set_trust_dev_root(true);
     config
 }
 
@@ -210,7 +220,7 @@ fn round_trip(manifest: &Path, chunk_size: u32, signed: bool) {
             Ok(archive) => archive,
             Err(e) => panic!("{target:?}: {}", report(e)),
         };
-        assert_eq!(archive.signature_raw().is_some(), signed);
+        assert_eq!(archive.signature().is_some(), signed);
         assert_eq!(archive.index().chunk_size, chunk_size);
         assert_reads_back(archive, root);
     }
@@ -321,15 +331,23 @@ fn read_range_matches_slices_of_the_file() {
 }
 
 #[test]
-fn signed_pack_is_accepted_but_not_verified() {
+fn dev_root_signed_basic1_opens_with_its_verified_signature() {
     let bytes = build(&basic1(), Target::Client, DEFAULT_CHUNK_SIZE, true);
     let opened = open_with(&bytes, Target::Client, false);
-    let archive = opened.result.as_ref().unwrap();
-    assert!(
-        archive
-            .signature_raw()
-            .is_some_and(|s| s.starts_with(b"TBSG"))
+    let archive = match &opened.result {
+        Ok(archive) => archive,
+        Err(e) => panic!("{}", report(e)),
+    };
+    let signature = archive.signature().unwrap();
+    assert_eq!(
+        signature.cert().public_key(),
+        signing_key().verifying_key().as_bytes()
     );
+    assert_eq!(
+        signature.cert().root_key_id(),
+        &key_id(&DEV_ROOT_PUBLIC_KEY)
+    );
+    assert_reads_back(archive, basic1().parent().unwrap());
 }
 
 // reading files
@@ -1334,22 +1352,560 @@ fn random_garbage_is_handled() {
     }
 }
 
-// signature gate
+// signature verification
 
-/// signatures aren't verified until pack loading step 3, so the default
-/// config refuses every signed pack
+/// the common header's `reserved` field. HEADER.md says it must be 0, but
+/// its reading rules don't check it, and neither the pack's own header nor the
+/// signature section's header is covered by the signature, so flipping these
+/// bytes is the one change a signed pack doesn't notice
+const RESERVED: std::ops::Range<usize> = 12..16;
+
+/// the rich pack, signed by `signer`. built once per call
+fn signed_client() -> Vec<u8> {
+    let dir = rich_dir();
+    build(
+        &dir.0.join("manifest.toml"),
+        Target::Client,
+        MIN_CHUNK_SIZE,
+        true,
+    )
+}
+
+/// a pack's four sections exactly as stored: manifest, signature, index, data
+fn raw_sections(bytes: &[u8]) -> [Vec<u8>; 4] {
+    let toc = toc_of(bytes);
+    let section = |offset: u64, len: u64| bytes[offset as usize..(offset + len) as usize].to_vec();
+    [
+        section(toc.manifest_offset, toc.manifest_len),
+        section(toc.signature_offset, toc.signature_len),
+        section(toc.index_offset, toc.index_len),
+        section(toc.data_offset, toc.data_len),
+    ]
+}
+
+/// `bytes` with its signature section replaced by `signature`
+fn with_signature_raw(bytes: &[u8], signature: &[u8]) -> Vec<u8> {
+    let [manifest, _, index, data] = raw_sections(bytes);
+    lay_out(&manifest, signature, &index, &data)
+}
+
+/// `bytes` with its manifest section replaced by `manifest`, keeping the
+/// signature
+fn with_signed_manifest_raw(bytes: &[u8], manifest: &[u8]) -> Vec<u8> {
+    let [_, signature, index, data] = raw_sections(bytes);
+    lay_out(manifest, &signature, &index, &data)
+}
+
+/// the decoded signature of a signed pack
+fn signature_of(bytes: &[u8]) -> SignatureV1 {
+    let [_, signature, ..] = raw_sections(bytes);
+    postcard::from_bytes(&signature[HEADER_LEN as usize..]).unwrap()
+}
+
+/// a whole signature section for `body`
+fn signature_section(body: SignatureV1) -> Vec<u8> {
+    TbSignature::new(body).unwrap().to_bytes().unwrap()
+}
+
+/// `bytes` re-signed over `message` by `key` under `cert`
+fn resigned(bytes: &[u8], key: &SigningKey, cert: Certificate, message: &[u8]) -> Vec<u8> {
+    let signature = key.sign(&pack_digest(message)).to_bytes();
+    with_signature_raw(bytes, &signature_section(SignatureV1::new(cert, signature)))
+}
+
+/// `bytes` re-signed over its own manifest by `key` under `cert`
+fn signed_with(bytes: &[u8], key: &SigningKey, cert: Certificate) -> Vec<u8> {
+    let [manifest, ..] = raw_sections(bytes);
+    resigned(bytes, key, cert, &manifest)
+}
+
+/// `bytes` with its certificate replaced, keeping the pack signature
+fn with_cert(bytes: &[u8], cert: Certificate) -> Vec<u8> {
+    let signature = signature_of(bytes);
+    with_signature_raw(
+        bytes,
+        &signature_section(SignatureV1::new(cert, *signature.signature())),
+    )
+}
+
+/// the error opening `bytes` with `config`, panics if it opens
+fn open_err_with(bytes: &[u8], config: &RuntimePackConfig) -> PackReadError {
+    let file = Temp::new("signed.tbpk");
+    std::fs::write(&file.0, bytes).unwrap();
+    match TbpkArchive::open(&file.0, Target::Client, config) {
+        Ok(archive) => panic!("expected an error, opened {archive:?}"),
+        Err(e) => e,
+    }
+}
+
+/// the error opening `bytes` the way `--dev` does: dev root trusted, unsigned
+/// packs refused so nothing can slip through unsigned
+fn signed_err(bytes: &[u8]) -> PackReadError {
+    open_err_with(bytes, &config(false))
+}
+
+/// opens with the dev root trusted and unsigned packs refused
+fn opens_signed(bytes: &[u8]) -> bool {
+    let file = Temp::new("signed_ok.tbpk");
+    std::fs::write(&file.0, bytes).unwrap();
+    TbpkArchive::open(&file.0, Target::Client, &config(false)).is_ok()
+}
+
 #[test]
-fn signed_pack_is_rejected_by_the_default_config() {
-    let bytes = build(&basic1(), Target::Client, DEFAULT_CHUNK_SIZE, true);
-    let file = Temp::new("signed_default.tbpk");
-    std::fs::write(&file.0, &bytes).unwrap();
-    let err = TbpkArchive::open(&file.0, Target::Client, &RuntimePackConfig::default()).err();
+fn rebuilt_signed_pack_still_opens() {
+    let bytes = signed_client();
+    // the helpers rebuild packs the same way the writer lays them out
+    let [manifest, signature, index, data] = raw_sections(&bytes);
+    assert_eq!(lay_out(&manifest, &signature, &index, &data), bytes);
+    assert!(opens_signed(&signed_with(
+        &bytes,
+        &signing_key(),
+        signature_of(&bytes).cert().clone()
+    )));
+}
+
+#[test]
+fn every_flipped_manifest_byte_fails_the_signature() {
+    let bytes = signed_client();
+    let [manifest, ..] = raw_sections(&bytes);
+    // every byte, header included: the signature is checked before the
+    // manifest's header or body is looked at
+    for at in 0..manifest.len() {
+        let mut bad = manifest.clone();
+        bad[at] ^= 0x01;
+        let err = signed_err(&with_signed_manifest_raw(&bytes, &bad));
+        assert!(
+            matches!(err, PackReadError::PackSignatureInvalid { .. }),
+            "byte {at}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn manifest_signed_then_extended_fails_the_signature() {
+    let bytes = signed_client();
+    let [mut manifest, ..] = raw_sections(&bytes);
+    manifest.push(0);
+    let err = signed_err(&with_signed_manifest_raw(&bytes, &manifest));
     assert!(
-        matches!(err, Some(PackReadError::SignatureNotVerified { .. })),
+        matches!(err, PackReadError::PackSignatureInvalid { .. }),
         "{err:?}"
     );
-    let message = err.map(|e| e.to_string()).unwrap_or_default();
-    assert!(message.contains("can't check signatures yet"), "{message}");
+}
+
+#[test]
+fn every_flipped_signature_byte_is_rejected() {
+    let bytes = signed_client();
+    let original = signature_of(&bytes);
+    for at in 0..64 {
+        let mut signature = *original.signature();
+        signature[at] ^= 0x01;
+        let bad = with_signature_raw(
+            &bytes,
+            &signature_section(SignatureV1::new(original.cert().clone(), signature)),
+        );
+        let err = signed_err(&bad);
+        assert!(
+            matches!(err, PackReadError::PackSignatureInvalid { .. }),
+            "byte {at}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn every_flipped_signature_section_byte_is_rejected() {
+    // raw flips anywhere in the section: header, lengths, certificate and
+    // signature. each must be refused, by whichever check sees it first
+    let bytes = signed_client();
+    let [_, signature, ..] = raw_sections(&bytes);
+    for at in (0..signature.len()).filter(|at| !RESERVED.contains(at)) {
+        let mut bad = signature.clone();
+        bad[at] ^= 0x01;
+        assert!(
+            !opens_signed(&with_signature_raw(&bytes, &bad)),
+            "flipping byte {at} of the signature section still opened"
+        );
+    }
+}
+
+#[test]
+fn every_flipped_certificate_key_or_root_signature_byte_is_rejected() {
+    let bytes = signed_client();
+    let cert = signature_of(&bytes).cert().clone();
+    for at in 0..32 {
+        let mut public_key = *cert.public_key();
+        public_key[at] ^= 0x01;
+        let bad = with_cert(
+            &bytes,
+            Certificate::new(
+                cert.purpose(),
+                public_key,
+                *cert.root_key_id(),
+                *cert.root_signature(),
+            ),
+        );
+        let err = signed_err(&bad);
+        assert!(
+            matches!(err, PackReadError::CertificateSignatureInvalid { .. }),
+            "public key byte {at}: {err:?}"
+        );
+    }
+    for at in 0..64 {
+        let mut root_signature = *cert.root_signature();
+        root_signature[at] ^= 0x01;
+        let bad = with_cert(
+            &bytes,
+            Certificate::new(
+                cert.purpose(),
+                *cert.public_key(),
+                *cert.root_key_id(),
+                root_signature,
+            ),
+        );
+        let err = signed_err(&bad);
+        assert!(
+            matches!(err, PackReadError::CertificateSignatureInvalid { .. }),
+            "root signature byte {at}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn flipped_certificate_purpose_is_rejected() {
+    let bytes = signed_client();
+    let cert = signature_of(&bytes).cert().clone();
+    // the root signed the purpose, so changing it breaks the certificate
+    let bad = with_cert(
+        &bytes,
+        Certificate::new(
+            Purpose::License,
+            *cert.public_key(),
+            *cert.root_key_id(),
+            *cert.root_signature(),
+        ),
+    );
+    let err = signed_err(&bad);
+    assert!(
+        matches!(err, PackReadError::CertificateSignatureInvalid { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn every_flipped_root_key_id_byte_is_an_unknown_root() {
+    let bytes = signed_client();
+    let cert = signature_of(&bytes).cert().clone();
+    for at in 0..8 {
+        let mut root_key_id = *cert.root_key_id();
+        root_key_id[at] ^= 0x01;
+        let bad = with_cert(
+            &bytes,
+            Certificate::new(
+                cert.purpose(),
+                *cert.public_key(),
+                root_key_id,
+                *cert.root_signature(),
+            ),
+        );
+        let err = signed_err(&bad);
+        assert!(
+            matches!(err, PackReadError::UnknownRoot { trusted, .. } if trusted == ROOT_PUBLIC_KEYS.len() + 1),
+            "byte {at}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn certificate_from_an_untrusted_root_is_an_unknown_root() {
+    let bytes = signed_client();
+    let other_root = SigningKey::from_bytes(&[42; 32]);
+    let key = signing_key();
+    let cert = certify(&other_root, Purpose::Pack, key.verifying_key().to_bytes());
+    let err = signed_err(&signed_with(&bytes, &key, cert));
+    assert!(matches!(err, PackReadError::UnknownRoot { .. }), "{err:?}");
+}
+
+#[test]
+fn certificate_signed_by_a_different_root_is_rejected() {
+    // claims the dev root's id, but another root signed it
+    let bytes = signed_client();
+    let other_root = SigningKey::from_bytes(&[42; 32]);
+    let key = signing_key();
+    let forged = certify(&other_root, Purpose::Pack, key.verifying_key().to_bytes());
+    let cert = Certificate::new(
+        Purpose::Pack,
+        *forged.public_key(),
+        key_id(&DEV_ROOT_PUBLIC_KEY),
+        *forged.root_signature(),
+    );
+    let err = signed_err(&signed_with(&bytes, &key, cert));
+    assert!(
+        matches!(err, PackReadError::CertificateSignatureInvalid { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn license_certificate_cant_sign_a_pack() {
+    let bytes = signed_client();
+    let key = signing_key();
+    let cert = certify(
+        &dev_root(),
+        Purpose::License,
+        key.verifying_key().to_bytes(),
+    );
+    let err = signed_err(&signed_with(&bytes, &key, cert));
+    assert!(
+        matches!(
+            err,
+            PackReadError::WrongCertificatePurpose {
+                expected: Purpose::Pack,
+                found: Purpose::License
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn certified_key_that_didnt_sign_is_rejected() {
+    // a real certificate, but the signature is by another key
+    let bytes = signed_client();
+    let cert = signature_of(&bytes).cert().clone();
+    let err = signed_err(&signed_with(
+        &bytes,
+        &SigningKey::from_bytes(&[8; 32]),
+        cert,
+    ));
+    assert!(
+        matches!(err, PackReadError::PackSignatureInvalid { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn revoked_signing_key_is_rejected() {
+    let bytes = signed_client();
+    let mut config = config(false);
+    config.set_revoked_keys(RevokedKeys::from_iter([signing_key()
+        .verifying_key()
+        .to_bytes()]));
+    let err = open_err_with(&bytes, &config);
+    assert!(
+        matches!(err, PackReadError::RevokedSigningKey { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn revoked_root_is_rejected() {
+    let bytes = signed_client();
+    let mut config = config(false);
+    config.set_revoked_keys(RevokedKeys::from_iter([DEV_ROOT_PUBLIC_KEY]));
+    let err = open_err_with(&bytes, &config);
+    assert!(matches!(err, PackReadError::RevokedRoot { .. }), "{err:?}");
+}
+
+#[test]
+fn revoking_another_key_changes_nothing() {
+    let bytes = signed_client();
+    let mut config = config(false);
+    config.set_revoked_keys(RevokedKeys::from_iter([[1; 32]]));
+    let file = Temp::new("revoked_other.tbpk");
+    std::fs::write(&file.0, &bytes).unwrap();
+    assert!(TbpkArchive::open(&file.0, Target::Client, &config).is_ok());
+}
+
+#[test]
+fn weak_signing_key_is_rejected() {
+    // the identity point, small order: any "signature" could verify under it
+    let mut weak = [0u8; 32];
+    weak[0] = 1;
+    let bytes = signed_client();
+    let cert = certify(&dev_root(), Purpose::Pack, weak);
+    let err = signed_err(&with_cert(&bytes, cert));
+    assert!(
+        matches!(err, PackReadError::WeakSigningKey { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn signing_key_that_isnt_a_curve_point_is_rejected() {
+    let invalid = (0u8..=255)
+        .map(|b| [b; 32])
+        .find(|key| ed25519_dalek::VerifyingKey::from_bytes(key).is_err())
+        .unwrap();
+    let bytes = signed_client();
+    let cert = certify(&dev_root(), Purpose::Pack, invalid);
+    let err = signed_err(&with_cert(&bytes, cert));
+    assert!(
+        matches!(err, PackReadError::InvalidSigningKey { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn signature_over_a_re_encoded_manifest_is_rejected() {
+    let bytes = signed_client();
+    let [manifest_raw, ..] = raw_sections(&bytes);
+    let manifest: ManifestV1 = postcard::from_bytes(&manifest_raw[HEADER_LEN as usize..]).unwrap();
+    let key = signing_key();
+    let cert = signature_of(&bytes).cert().clone();
+
+    // the decoded manifest encoded again without its header: a verifier that
+    // re-encoded what it parsed, or skipped the header, would accept this
+    let body = postcard::to_allocvec(&manifest).unwrap();
+    let err = signed_err(&resigned(&bytes, &key, cert.clone(), &body));
+    assert!(
+        matches!(err, PackReadError::PackSignatureInvalid { .. }),
+        "{err:?}"
+    );
+
+    // the same manifest with a newer header version claimed: signed bytes
+    // differ from stored bytes, even though both decode the same body
+    let mut other_header = manifest_raw.clone();
+    other_header[4] ^= 0x02;
+    let err = signed_err(&resigned(&bytes, &key, cert, &other_header));
+    assert!(
+        matches!(err, PackReadError::PackSignatureInvalid { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn signature_section_with_a_bad_header_is_rejected() {
+    let bytes = signed_client();
+    let [_, signature, ..] = raw_sections(&bytes);
+
+    let mut wrong_magic = signature.clone();
+    wrong_magic[0..4].copy_from_slice(b"TBMN");
+    let err = signed_err(&with_signature_raw(&bytes, &wrong_magic));
+    assert!(
+        matches!(
+            &err,
+            PackReadError::SectionHeader {
+                section: "signature",
+                source: HeaderReadError::WrongMagic { .. }
+            }
+        ),
+        "{err:?}"
+    );
+
+    let mut too_new = signature.clone();
+    too_new[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+    let err = signed_err(&with_signature_raw(&bytes, &too_new));
+    assert!(
+        matches!(
+            &err,
+            PackReadError::SectionHeader {
+                section: "signature",
+                source: HeaderReadError::VersionTooNew { .. }
+            }
+        ),
+        "{err:?}"
+    );
+
+    let err = signed_err(&with_signature_raw(&bytes, &[0; 10]));
+    assert!(
+        matches!(
+            &err,
+            PackReadError::SectionHeader {
+                section: "signature",
+                source: HeaderReadError::TooShort { file_len: 10 }
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn signature_section_with_trailing_bytes_is_rejected() {
+    let bytes = signed_client();
+    let [_, mut signature, ..] = raw_sections(&bytes);
+    signature.push(0);
+    let body_len = signature.len() as u64 - u64::from(HEADER_LEN);
+    signature[16..24].copy_from_slice(&body_len.to_le_bytes());
+    let err = signed_err(&with_signature_raw(&bytes, &signature));
+    assert!(
+        matches!(
+            err,
+            PackReadError::TrailingBytes {
+                section: "signature",
+                len: 1
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn signature_section_that_doesnt_decode_is_rejected() {
+    let bytes = signed_client();
+    let mut garbage = CommonHeader::new(MagicValue::TBSG, 1, 4)
+        .to_bytes()
+        .to_vec();
+    garbage.extend_from_slice(&[0xff; 4]);
+    let err = signed_err(&with_signature_raw(&bytes, &garbage));
+    assert!(
+        matches!(
+            err,
+            PackReadError::DecodeSection {
+                section: "signature",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn random_signature_sections_never_open() {
+    let bytes = signed_client();
+    let mut rng = Rng(0x516);
+    for _ in 0..200 {
+        let len = rng.below(400);
+        let mut garbage = rng.bytes(len);
+        // most get a valid header, so the body decoder and checks are reached
+        if len >= 24 && rng.below(4) != 0 {
+            garbage[..24].copy_from_slice(
+                &CommonHeader::new(MagicValue::TBSG, 1, len as u64 - 24).to_bytes(),
+            );
+        }
+        assert!(!opens_signed(&with_signature_raw(&bytes, &garbage)));
+    }
+}
+
+#[test]
+fn signed_pack_is_verified_even_with_allow_unsigned() {
+    let bytes = signed_client();
+    let [mut manifest, ..] = raw_sections(&bytes);
+    let last = manifest.len() - 1;
+    manifest[last] ^= 0x01;
+    let err = open_err_with(&with_signed_manifest_raw(&bytes, &manifest), &config(true));
+    assert!(
+        matches!(err, PackReadError::PackSignatureInvalid { .. }),
+        "{err:?}"
+    );
+}
+
+/// the default config trusts only `ROOT_PUBLIC_KEYS`, which never holds the
+/// dev root. so a dev root signed pack is refused by every build's defaults,
+/// and by every config of a build without the `dev` feature
+#[test]
+fn default_config_doesnt_trust_the_dev_root() {
+    let bytes = build(&basic1(), Target::Client, DEFAULT_CHUNK_SIZE, true);
+    let err = open_err_with(&bytes, &RuntimePackConfig::default());
+    if ROOT_PUBLIC_KEYS.is_empty() {
+        assert!(
+            matches!(err, PackReadError::NoTrustedRoots { .. }),
+            "{err:?}"
+        );
+        let message = err.to_string();
+        assert!(message.contains("ROOT_PUBLIC_KEYS` is empty"), "{message}");
+    } else {
+        assert!(matches!(err, PackReadError::UnknownRoot { .. }), "{err:?}");
+    }
 }
 
 #[test]
@@ -1361,6 +1917,94 @@ fn unsigned_pack_is_rejected_by_the_default_config() {
         matches!(err, Some(PackReadError::UnsignedNotAllowed)),
         "{err:?}"
     );
+}
+
+#[test]
+fn errors_never_name_key_material() {
+    let bytes = signed_client();
+    let key = signing_key();
+    let public = key.verifying_key().to_bytes();
+    let errors = [
+        signed_err(&signed_with(
+            &bytes,
+            &SigningKey::from_bytes(&[8; 32]),
+            signature_of(&bytes).cert().clone(),
+        )),
+        signed_err(&signed_with(
+            &bytes,
+            &key,
+            certify(&dev_root(), Purpose::License, public),
+        )),
+        open_err_with(&bytes, &RuntimePackConfig::default()),
+    ];
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    for err in errors {
+        let message = report(&err);
+        for secret in [
+            hex(&public),
+            hex(&DEV_ROOT_PUBLIC_KEY),
+            hex(&DEV_ROOT_SEED),
+            hex(&key.to_bytes()),
+        ] {
+            assert!(!message.contains(&secret), "{message}");
+        }
+    }
+}
+
+// corruption of signed packs
+
+#[test]
+fn every_metadata_byte_flipped_in_a_signed_pack_is_handled() {
+    let bytes = signed_client();
+    let toc = toc_of(&bytes);
+    let signature_start = toc.signature_offset as usize;
+    let unchecked =
+        |at: &usize| RESERVED.contains(at) || RESERVED.contains(&at.wrapping_sub(signature_start));
+    for at in (0..toc.data_offset as usize).filter(|at| !unchecked(at)) {
+        let mut bad = bytes.clone();
+        bad[at] ^= 0xff;
+        let file = Temp::new("signed_flip.tbpk");
+        std::fs::write(&file.0, &bad).unwrap();
+        if let Ok(archive) = TbpkArchive::open(&file.0, Target::Client, &config(false)) {
+            // the manifest is signed, the index is covered by the manifest's
+            // index hash, and the header and toc layout are fully checked,
+            // so no byte but the two headers' `RESERVED` may change and
+            // still open
+            for entry in &archive.manifest().files {
+                let _ = archive.read_file(&entry.path);
+            }
+            panic!("flipping byte {at} of a signed pack's metadata still opened");
+        }
+    }
+}
+
+#[test]
+fn random_corruption_of_a_signed_pack_is_handled() {
+    let bytes = signed_client();
+    let toc = toc_of(&bytes);
+    let mut rng = Rng(0x5167);
+    for _ in 0..300 {
+        let mut bad = bytes.clone();
+        for _ in 0..1 + rng.below(4) {
+            let at = if rng.below(4) == 0 {
+                rng.below(bad.len())
+            } else {
+                rng.below(toc.data_offset as usize)
+            };
+            bad[at] = rng.next() as u8;
+        }
+        if rng.below(8) == 0 {
+            let cut = rng.below(bad.len());
+            bad.truncate(cut);
+        }
+        let file = Temp::new("signed_random.tbpk");
+        std::fs::write(&file.0, &bad).unwrap();
+        if let Ok(archive) = TbpkArchive::open(&file.0, Target::Client, &config(false)) {
+            for entry in &archive.manifest().files {
+                let _ = archive.read_file(&entry.path);
+            }
+        }
+    }
 }
 
 // chunk cache

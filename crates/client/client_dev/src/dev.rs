@@ -13,15 +13,15 @@ pub(crate) fn enable(app: &mut App) {
     app.world_mut()
         .insert_resource(DeveloperModeStatus { value: true });
 
-    // get the pack config, and allow dev dirs, unsigned packs, and signed
-    // packs whose signature can't be checked yet (pack loading step 3)
+    // get the pack config, and allow dev dirs, unsigned packs, and packs
+    // signed under the insecure dev root. signed packs are still verified
     if let Some(mut config) = app.world_mut().get_resource_mut::<RuntimePackConfig>() {
         config.set_allow_dir_read(true);
         config.set_allow_unsigned(true);
-        config.set_require_verified_signature(false);
+        config.set_trust_dev_root(true);
     } else {
         warn!(
-            "Developer mode couldn't allow reading dev directories or unsigned packs, the RuntimePackConfig resource doesn't exist. Is RuntimePackReaderPlugin added before ClientDevPlugin?"
+            "Developer mode couldn't allow reading dev directories, unsigned packs or dev signed packs, the RuntimePackConfig resource doesn't exist. Is RuntimePackReaderPlugin added before ClientDevPlugin?"
         )
     }
 

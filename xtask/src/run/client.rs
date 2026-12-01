@@ -172,6 +172,8 @@ pub fn run_build(args: RunBuildClientArgs) -> Result<(), ClientError> {
             target: TargetArg::Client,
             zstd_level: ZstdLevel(Some(ZSTD_LEVEL)),
             r#final: args.r#final,
+            signing_key: None,
+            certificate: None,
         };
         let packs = pkgen::run(&pkgen_args).context(PackageSnafu {
             manifest: &args.manifest,

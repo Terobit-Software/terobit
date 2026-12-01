@@ -110,6 +110,8 @@ cargo x pkgen --manifest tests/examples/source_to_tbpk/basic1/manifest.toml
 | `--target`     | `client`, `server`, `both` | `both`                |                                                           |
 | `--zstd-level` | a number, or `none`      | `ZSTD_LEVEL` (5)        | any other value changes chunk bytes and hashes, so only use it to test speed and size |
 | `--final`      |                          | off                     | passed to each module's `build.py`                        |
+| `--signing-key`| path to a 32 byte seed   | none                    | signs the packs, needs `--certificate`. without both, packs are unsigned |
+| `--certificate`| path to a certificate    | none                    | the key's postcard `Certificate`, needs `--signing-key`   |
 
 Output is `<out>/<realm_id>-<pack_version>.client.tbpk` and `.server.tbpk`. The example
 above writes `out/tbpk_generator/1-1.client.tbpk` and `1-1.server.tbpk`.
@@ -123,8 +125,39 @@ above writes `out/tbpk_generator/1-1.client.tbpk` and `1-1.server.tbpk`.
    still builds. The task fails if any target failed
 
 See [building a pack](../docs/ARCHITECTURE.md#building-a-pack) for what `PackWriter`
-does inside. Packs are always unsigned for now, nothing loads a signing key yet (F2), and
-it prints a few hundred lines even for a tiny pack (C1).
+does inside. It prints a few hundred lines even for a tiny pack (C1).
+
+To sign test packs, make a key with [`keygen`](#keygen) and pass it:
+
+```sh
+cargo x keygen
+cargo x pkgen --manifest tests/examples/source_to_tbpk/basic1/manifest.toml \
+  --signing-key out/dev_keys/dev_pack.seed --certificate out/dev_keys/dev_pack.cert
+```
+
+Packs signed this way only load in `--dev` runs of dev builds, which trust the dev root.
+
+## keygen
+
+Makes a **dev** signing key and certifies it with the insecure dev root, whose seed is in
+the repo on purpose (`runtime_assets::pack::insecure_dev_root`). It never certifies with any
+other root: real signing keys are certified offline with the real root key.
+
+```sh
+cargo x keygen                       # out/dev_keys/dev_pack.seed and .cert
+cargo x keygen --purpose license     # out/dev_keys/dev_license.seed and .cert
+```
+
+| flag        | value                 | default         | notes                                              |
+|-------------|-----------------------|-----------------|----------------------------------------------------|
+| `--purpose` | `pack`, `license`     | `pack`          | what the key may sign                              |
+| `--out`     | folder                | `out/dev_keys`  | created if missing                                 |
+| `--name`    | file name, no path    | `dev_<purpose>` | writes `<name>.seed` and `<name>.cert`             |
+| `--root`    | path to a 32 byte seed | the dev root   | refused unless it is the dev root                  |
+
+The seed file is the raw 32 byte ed25519 seed and the certificate is the postcard
+`Certificate`. Both are created owner-only (`0600`) on Unix, and existing files are never
+overwritten. The seed is never printed.
 
 ## regen
 

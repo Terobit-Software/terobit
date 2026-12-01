@@ -34,8 +34,17 @@ for (target, name) in [(Target::Client, "client"), (Target::Server, "server")] {
 ```
 
 Build and write one target before building the next. The writer only keeps the most
-recently built pack. Add `.with_signer(PackSigner::new(key, cert)?)` to sign. Without it
-the pack has an empty signature section. `cargo xtask pkgen` wraps all of this.
+recently built pack. Add `.with_signer(load_pack_signer(key_path, cert_path)?)` (or
+`PackSigner::new(key, cert)?`) to sign. Without it the pack has an empty signature section,
+which only `allow_unsigned` readers accept. `cargo xtask pkgen` wraps all of this, and
+`cargo xtask keygen` makes dev-root certified keys.
+
+### Features
+
+| feature  | what it adds                                                                    |
+|----------|---------------------------------------------------------------------------------|
+| `writer` | `pack::writers` and the insecure dev root's seed. tools and tests only          |
+| `dev`    | `RuntimePackConfig::set_trust_dev_root`, for `--dev`. never in release builds   |
 
 ### Start loading a pack
 

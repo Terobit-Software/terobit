@@ -10,6 +10,7 @@ bevy.workspace = true
 runtime_run_flags.workspace = true
 tracing.workspace = true
 runtime_assets.workspace = true
+runtime_consts.workspace = true
 
 [dev-dependencies]
 # the pack writer and a signing key, to build the packs the loading tests read
@@ -17,5 +18,6 @@ runtime_assets = { workspace = true, features = ["writer"] }
 ed25519-dalek.workspace = true
 
 [features]
-# --dev: read dev directories in place of signed packs. never on in release builds
-dev = []
+# --dev: read dev directories and unsigned packs, and trust the insecure dev
+# root. never on in release builds
+dev = ["runtime_assets/dev"]

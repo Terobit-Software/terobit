@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use client_consts::flags::DEV;
+use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
 use runtime_run_flags::RuntimeFlags;
 
 #[cfg(feature = "dev")]
@@ -47,10 +48,9 @@ impl Plugin for ClientDevPlugin {
         app.world_mut()
             .insert_resource(DeveloperModeStatus { value: false });
 
-        // normal mode only reads checked packs: no dev directories, no
-        // unsigned packs, and no signed pack whose signature wasn't verified.
-        // these are the defaults, set again so nothing added earlier can loosen
-        // them
+        // normal mode only reads packs signed under a built in root: no dev
+        // directories, no unsigned packs, and never the dev root. these are
+        // the defaults, set again so nothing added earlier can loosen them
         match app
             .world_mut()
             .get_resource_mut::<runtime_assets::RuntimePackConfig>()
@@ -58,7 +58,14 @@ impl Plugin for ClientDevPlugin {
             Some(mut config) => {
                 config.set_allow_dir_read(false);
                 config.set_allow_unsigned(false);
-                config.set_require_verified_signature(true);
+                #[cfg(feature = "dev")]
+                config.set_trust_dev_root(false);
+                if ROOT_PUBLIC_KEYS.is_empty() {
+                    tracing::warn!(
+                        "This build trusts no root keys yet (ROOT_PUBLIC_KEYS is empty), so normal mode will refuse every pack. Until the real root key is added, run a dev build with {} to load packs",
+                        DEV
+                    );
+                }
             }
             None => tracing::warn!(
                 "The RuntimePackConfig resource doesn't exist, so normal mode can't make sure packs are checked. Is RuntimePackReaderPlugin added before ClientDevPlugin?"
@@ -144,12 +151,11 @@ mod plugin_tests {
     }
 
     #[test]
-    fn normal_mode_requires_verified_signatures() {
+    fn normal_mode_trusts_only_the_built_in_roots() {
         let app = app_with_pack_config(&[]);
-        assert!(
-            *app.world()
-                .resource::<RuntimePackConfig>()
-                .get_require_verified_signature()
+        assert_eq!(
+            app.world().resource::<RuntimePackConfig>().trusted_roots(),
+            ROOT_PUBLIC_KEYS
         );
     }
 
@@ -194,13 +200,31 @@ mod plugin_tests {
         }
 
         #[test]
-        fn dev_mode_doesnt_require_verified_signatures() {
+        fn dev_mode_trusts_the_dev_root() {
             let app = app_with_pack_config(&["--dev"]);
+            let config = app.world().resource::<RuntimePackConfig>();
+            assert!(*config.get_trust_dev_root());
+            assert!(
+                config
+                    .trusted_roots()
+                    .contains(&runtime_assets::pack::insecure_dev_root::DEV_ROOT_PUBLIC_KEY)
+            );
+        }
+
+        #[test]
+        fn normal_mode_of_a_dev_build_doesnt_trust_the_dev_root() {
+            let mut app = App::new();
+            app.insert_resource(RuntimeFlags::from_args(std::iter::empty()));
+            let mut config = RuntimePackConfig::default();
+            // even if something turned it on before the plugin ran
+            config.set_trust_dev_root(true);
+            app.insert_resource(config);
+            app.add_plugins(ClientDevPlugin);
             assert!(
                 !*app
                     .world()
                     .resource::<RuntimePackConfig>()
-                    .get_require_verified_signature()
+                    .get_trust_dev_root()
             );
         }
 
@@ -249,7 +273,8 @@ mod plugin_tests {
     mod pack_loading {
         use super::*;
         use ed25519_dalek::SigningKey;
-        use runtime_assets::pack::writers::{PackSigner, PackWriter};
+        use runtime_assets::pack::insecure_dev_root::DEV_ROOT_SEED;
+        use runtime_assets::pack::writers::{PackSigner, PackWriter, certify};
         use runtime_assets::pack::{Certificate, Purpose, Target};
         use runtime_assets::registry::PackRegistry;
         use runtime_assets::{PackReadEvent, RuntimePackReaderPlugin};
@@ -269,17 +294,31 @@ mod plugin_tests {
             }
         }
 
-        /// basic1's client pack, signed with a key no root certified
-        fn pack(name: &str, signed: bool) -> Temp {
+        /// how a test pack is signed
+        #[derive(Clone, Copy)]
+        enum Signed {
+            No,
+            /// with a key the dev root certified
+            DevRoot,
+            /// with a key whose certificate no root signed
+            Forged,
+        }
+
+        /// basic1's client pack
+        fn pack(name: &str, signed: Signed) -> Temp {
             let mut writer = PackWriter::new();
-            if signed {
-                let key = SigningKey::from_bytes(&[7; 32]);
-                let cert = Certificate::new(
+            let key = SigningKey::from_bytes(&[7; 32]);
+            let public = key.verifying_key().to_bytes();
+            let cert = match signed {
+                Signed::No => None,
+                Signed::DevRoot => Some(certify(
+                    &SigningKey::from_bytes(&DEV_ROOT_SEED),
                     Purpose::Pack,
-                    key.verifying_key().to_bytes(),
-                    [0; 8],
-                    [0; 64],
-                );
+                    public,
+                )),
+                Signed::Forged => Some(Certificate::new(Purpose::Pack, public, [0; 8], [0; 64])),
+            };
+            if let Some(cert) = cert {
                 writer = writer.with_signer(PackSigner::new(key, cert).unwrap());
             }
             writer
@@ -332,30 +371,51 @@ mod plugin_tests {
 
         #[test]
         fn normal_mode_rejects_an_unsigned_archive() {
-            let pack = pack("normal_unsigned", false);
+            let pack = pack("normal_unsigned", Signed::No);
             assert!(!reads(&["--pack-file", path(&pack.0)]));
         }
 
-        /// signatures aren't verified until pack loading step 3, so normal
-        /// mode refuses every signed pack until then
+        /// normal mode never trusts the dev root, dev build or not. with
+        /// `ROOT_PUBLIC_KEYS` empty it refuses every signed pack
         #[test]
-        fn normal_mode_rejects_a_signed_but_unverified_archive() {
-            let pack = pack("normal_signed", true);
+        fn normal_mode_rejects_a_dev_root_signed_archive() {
+            let pack = pack("normal_dev_signed", Signed::DevRoot);
             assert!(!reads(&["--pack-file", path(&pack.0)]));
+        }
+
+        #[test]
+        fn normal_mode_rejects_a_forged_archive() {
+            let pack = pack("normal_forged", Signed::Forged);
+            assert!(!reads(&["--pack-file", path(&pack.0)]));
+        }
+
+        #[cfg(not(feature = "dev"))]
+        #[test]
+        fn dev_flag_without_the_dev_feature_rejects_a_dev_root_signed_archive() {
+            let pack = pack("nodev_dev_signed", Signed::DevRoot);
+            assert!(!reads(&["--dev", "--pack-file", path(&pack.0)]));
         }
 
         #[cfg(feature = "dev")]
         #[test]
         fn dev_mode_loads_an_unsigned_archive() {
-            let pack = pack("dev_unsigned", false);
+            let pack = pack("dev_unsigned", Signed::No);
             assert!(reads(&["--dev", "--pack-file", path(&pack.0)]));
         }
 
         #[cfg(feature = "dev")]
         #[test]
-        fn dev_mode_loads_a_signed_archive() {
-            let pack = pack("dev_signed", true);
+        fn dev_mode_loads_a_dev_root_signed_archive() {
+            let pack = pack("dev_signed", Signed::DevRoot);
             assert!(reads(&["--dev", "--pack-file", path(&pack.0)]));
+        }
+
+        /// signed packs are always verified, dev mode or not
+        #[cfg(feature = "dev")]
+        #[test]
+        fn dev_mode_rejects_a_forged_archive() {
+            let pack = pack("dev_forged", Signed::Forged);
+            assert!(!reads(&["--dev", "--pack-file", path(&pack.0)]));
         }
 
         #[cfg(feature = "dev")]

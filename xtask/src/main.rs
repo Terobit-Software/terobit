@@ -1,6 +1,7 @@
 //! Workspace tasks, run with `cargo xtask <command>` (or `cargo x`) from the
 //! workspace root
 
+mod keygen;
 mod modules;
 mod pkgen;
 mod regen;
@@ -35,6 +36,10 @@ enum Command {
     /// Build .tbpk packs from a dev directory's manifest.toml
     Pkgen(pkgen::PkgenArgs),
 
+    /// Make a dev signing key certified by the insecure dev root, for signing
+    /// test packs. Never certifies with any other root
+    Keygen(keygen::KeygenArgs),
+
     /// Write generated example dev directories for testing pkgen and the
     /// chunker
     Regen(regen::RegenArgs),
@@ -51,6 +56,9 @@ enum TaskError {
 
     #[snafu(display("pkgen failed"))]
     Pkgen { source: pkgen::PkgenError },
+
+    #[snafu(display("keygen failed"))]
+    Keygen { source: keygen::KeygenError },
 }
 
 fn main() -> ExitCode {
@@ -64,6 +72,7 @@ fn main() -> ExitCode {
         Command::Run(command) => run::run(command).context(RunSnafu),
         Command::RunBuild(command) => run::run_build(command).context(RunSnafu),
         Command::Pkgen(args) => pkgen::run(&args).map(drop).context(PkgenSnafu),
+        Command::Keygen(args) => keygen::run(&args).map(drop).context(KeygenSnafu),
         Command::Regen(args) => regen::run(args).context(RegenSnafu),
     };
 

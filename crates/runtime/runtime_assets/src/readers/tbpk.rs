@@ -9,7 +9,7 @@ use tracing::info;
 
 use crate::HeaderReadError;
 use crate::TbpkArchive;
-use crate::pack::{PathError, Target};
+use crate::pack::{PathError, Purpose, Target};
 use crate::registry::{PackRegistry, TbpkSource};
 use crate::{ManifestLoadError, ManifestSource, RuntimePackConfig};
 
@@ -80,9 +80,50 @@ pub enum PackReadError {
     UnsignedNotAllowed,
 
     #[snafu(display(
-        "pack has a {len} byte signature section, but this build can't check signatures yet (pack loading step 3), so it refuses every signed pack while `require_verified_signature` is on. only dev builds turn it off"
+        "pack is signed under root key {root_key_id}, but this build trusts no root keys: `ROOT_PUBLIC_KEYS` is empty until the real root key is added, so no signed pack can be loaded outside a dev build's `--dev` mode"
     ))]
-    SignatureNotVerified { len: u64 },
+    NoTrustedRoots { root_key_id: String },
+
+    #[snafu(display(
+        "pack's certificate names root key {root_key_id}, which isn't one of the {trusted} root keys this build trusts"
+    ))]
+    UnknownRoot { root_key_id: String, trusted: usize },
+
+    #[snafu(display(
+        "pack's certificate was issued by root key {root_key_id}, which has been revoked"
+    ))]
+    RevokedRoot { root_key_id: String },
+
+    #[snafu(display(
+        "trusted root key {root_key_id} isn't a valid, non weak ed25519 key, this build's root keys are broken"
+    ))]
+    InvalidRootKey { root_key_id: String },
+
+    #[snafu(display(
+        "pack's certificate doesn't verify against root key {root_key_id}: the certificate was changed or signed by a different key"
+    ))]
+    CertificateSignatureInvalid { root_key_id: String },
+
+    #[snafu(display(
+        "pack's certificate is for {found:?} signing, only a {expected:?} certificate may sign a pack"
+    ))]
+    WrongCertificatePurpose { expected: Purpose, found: Purpose },
+
+    #[snafu(display("pack was signed by key {key_id}, which has been revoked"))]
+    RevokedSigningKey { key_id: String },
+
+    #[snafu(display("pack's certified signing key {key_id} isn't a valid ed25519 key"))]
+    InvalidSigningKey { key_id: String },
+
+    #[snafu(display(
+        "pack's certified signing key {key_id} is a weak (small order) ed25519 key, which can't be trusted"
+    ))]
+    WeakSigningKey { key_id: String },
+
+    #[snafu(display(
+        "pack's signature by key {key_id} doesn't match its manifest: the manifest or signature was changed"
+    ))]
+    PackSignatureInvalid { key_id: String },
 
     #[snafu(display("the {section} section has an invalid common header"))]
     SectionHeader {
@@ -368,8 +409,8 @@ impl PackReader {
             "Opened {target:?} pack: {} files, {} chunks, {}",
             archive.manifest().files.len(),
             archive.index().chunks.len(),
-            if archive.signature_raw().is_some() {
-                "signed (signature not checked yet)"
+            if archive.signature().is_some() {
+                "signature verified"
             } else {
                 "unsigned"
             }
