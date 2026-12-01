@@ -85,7 +85,7 @@ bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_transform = { version = "0.20.1", default-features = false, features = ["std", "bevy-support"] }
 bevy_math = { version = "0.20.1", default-features = false, features = ["std"] }
 # benches only
-criterion = { version = "0.7.0", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 
 # Internal crates
 runtime_core = { path = "crates/runtime/runtime_core" }
