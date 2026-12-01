@@ -126,19 +126,23 @@ Roughly in the order they depend on each other.
     gravity) in `manifest.toml` and tbman v1, checked at load and again in the pack, and
     `PhysicsPlugin`, which keeps `PhysicsSettings` and `Time<Fixed>` in step with the
     loaded pack and runs an empty step in `FixedUpdate`.
-  - Step 1: bodies and colliders. `RigidBody` (6) and `Collider` (7) in
-    `terobit_v1_abi`, decoded and checked like the other components, the entity to rapier
-    handle sync in a fixed order, Transforms written back for dynamic bodies, the
-    per-module body and collider caps, and `MAX_PHYSICS_TICKS_PER_FRAME` enforced.
-    `rapier3d` moves from dev-dependencies to dependencies.
-  - Step 2: move the pre-physics and post-physics module stages into the tick, and
-    interpolate rendered Transforms on the client.
-  - Step 3: `Velocity` (8), `ExternalForce` (9) and `ExternalImpulse` (10).
+  - Step 1 is done: the core simulation, host only. `PhysicsBody` and `PhysicsCollider`
+    (checked when built), the `PhysicsWorld` resource, `SyncIn`, the step and `SyncOut` in
+    `FixedUpdate` in spawn order, teleports on `Transform` writes, removal through
+    observers, the four-tick cap on `Time<Virtual>`, and client-side interpolation.
+    `rapier3d` is a dependency.
+  - Step 2: move the pre-physics and post-physics module stages into the tick.
+  - Step 3: the ABI components: `RigidBody` (6), `Collider` (7), `Velocity` (8),
+    `ExternalForce` (9) and `ExternalImpulse` (10) in `terobit_v1_abi`, decoded into the
+    host components, with the per-module body and collider caps.
   - Step 4: raycast, shapecast and overlap host calls, with read-only handles for hits on
     other modules' entities.
   - Step 5: contact notices, capped per tick.
-  - Then: SDK support in `terobit_v1`, an example realm, fuzzing the new components, and
-    the server running physics (F5).
+  - Step 6: mesh colliders (convex hulls and triangle meshes from pack assets).
+  - Step 7: joints and character controllers.
+  - Step 8: hardening: fuzzing the new components and host calls, limits under load, SDK
+    support in `terobit_v1` and an example realm.
+  - Step 9: networking: the server running physics (F5) and clients showing its state.
 
 ## 2. Cleanup
 

@@ -1,5 +1,5 @@
-//! headless: only the time, pack reader and physics plugins, no window or
-//! renderer
+//! the realm's settings and the fixed clock: only the time, pack reader and
+//! physics plugins
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -43,7 +43,11 @@ fn dev(name: &str, physics: &str) -> Dev {
 /// time and physics, plus the pack reader reading dev directories
 fn app_with_reader() -> App {
     let mut app = App::new();
-    app.add_plugins((TimePlugin, RuntimePackReaderPlugin, PhysicsPlugin));
+    app.add_plugins((
+        TimePlugin,
+        RuntimePackReaderPlugin,
+        PhysicsPlugin::default(),
+    ));
     app.world_mut()
         .resource_mut::<RuntimePackConfig>()
         .set_allow_dir_read(true);
@@ -73,7 +77,7 @@ fn hz(rate: u32) -> Duration {
 #[test]
 fn without_a_pack_the_defaults_apply() {
     let mut app = App::new();
-    app.add_plugins((TimePlugin, PhysicsPlugin));
+    app.add_plugins((TimePlugin, PhysicsPlugin::default()));
     app.update();
     assert_eq!(
         settings(&app),
@@ -88,7 +92,7 @@ fn without_a_pack_the_defaults_apply() {
 #[test]
 fn the_plugin_order_with_time_doesnt_matter() {
     let mut app = App::new();
-    app.add_plugins((PhysicsPlugin, TimePlugin));
+    app.add_plugins((PhysicsPlugin::default(), TimePlugin));
     app.update();
     assert_eq!(timestep(&app), hz(DEFAULT_TICK_RATE));
 }
@@ -157,7 +161,7 @@ fn a_pack_loaded_before_the_plugin_is_picked_up_at_build() {
         .resource_mut::<RuntimePackConfig>()
         .set_allow_dir_read(true);
     load(&mut app, &dir);
-    app.add_plugins(PhysicsPlugin);
+    app.add_plugins(PhysicsPlugin::default());
     app.update();
     assert_eq!(settings(&app).tick_rate, 15);
     assert_eq!(timestep(&app), hz(15));
@@ -166,7 +170,7 @@ fn a_pack_loaded_before_the_plugin_is_picked_up_at_build() {
 #[test]
 fn changing_the_resource_retimes_the_fixed_clock() {
     let mut app = App::new();
-    app.add_plugins((TimePlugin, PhysicsPlugin));
+    app.add_plugins((TimePlugin, PhysicsPlugin::default()));
     app.update();
     app.world_mut().resource_mut::<PhysicsSettings>().tick_rate = 120;
     app.update();
@@ -176,7 +180,7 @@ fn changing_the_resource_retimes_the_fixed_clock() {
 #[test]
 fn an_out_of_range_rate_in_the_resource_is_clamped_not_a_panic() {
     let mut app = App::new();
-    app.add_plugins((TimePlugin, PhysicsPlugin));
+    app.add_plugins((TimePlugin, PhysicsPlugin::default()));
     for (rate, expected) in [
         (0, MIN_TICK_RATE),
         (1, MIN_TICK_RATE),
@@ -197,12 +201,12 @@ fn count(mut ticks: ResMut<Ticks>) {
 }
 
 /// how many `FixedUpdate` runs one simulated second gives at `tick_rate`,
-/// fed in 50 ms frames
+/// fed in 10 ms frames: under the tick cap even at the fastest rate
 fn ticks_in_one_second(tick_rate: u32) -> u32 {
     let mut app = App::new();
-    app.add_plugins((TimePlugin, PhysicsPlugin));
+    app.add_plugins((TimePlugin, PhysicsPlugin::default()));
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-        50,
+        10,
     )));
     app.init_resource::<Ticks>();
     app.add_systems(FixedUpdate, count);

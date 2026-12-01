@@ -49,7 +49,7 @@ client uses (`crates/server` and `crates/editor` will follow the same pattern).
 | `runtime_run_flags` | turns `--flag value value --other` into the `RuntimeFlags` resource         |
 | `runtime_logging`   | terminal and daily log file output, plus a panic hook that logs panics       |
 | `runtime_sandbox`   | runs wasm modules: loading, update stages, the command buffer and per-module entity handles. See [Modules](#modules) (F6) |
-| `runtime_physics`   | physics with `rapier3d`, stepped at the realm's fixed rate in `FixedUpdate`. No render dependencies. See [PHYSICS](PHYSICS.md) (F12) |
+| `runtime_physics`   | physics with `rapier3d`: `PhysicsBody` and `PhysicsCollider` synced into rapier and stepped at the realm's fixed rate in `FixedUpdate`, poses written back to `Transform`s. No render dependencies. See [PHYSICS](PHYSICS.md) (F12) |
 | `client_consts`     | dependency free, `no_std` client constants: run flag names, the client's log names, binary name and output folder |
 | `client_dev`        | the client's `--pack-file` handling in both modes, and `--dev`, which is compiled only with its `dev` feature (which also turns on `runtime_assets/dev`, the only way to trust the dev root) |
 
@@ -72,8 +72,13 @@ animation, audio, picking, then client plugins.
 - inside core, `RuntimePackReaderPlugin` comes before `AssetPlugin`, because Bevy only
   accepts the `pack://` asset source it registers before `AssetPlugin` is added
 - `PhysicsPlugin` is last in core: it reads the realm's settings from the `PackRegistry`
-  the pack reader adds, and on each `PackReadEvent`, and sets `Time<Fixed>`, which
-  `TimePlugin` adds. Its step runs in `FixedUpdate`, see [PHYSICS](PHYSICS.md#the-fixed-tick)
+  the pack reader adds, and on each `PackReadEvent`, and sets `Time<Fixed>` and the
+  `Time<Virtual>` tick cap, which `TimePlugin` adds. Its sync and step run in
+  `FixedUpdate`, see [PHYSICS](PHYSICS.md#the-fixed-tick)
+- core adds `PhysicsPlugin` without interpolation, which is what the server will want. The
+  client replaces it with `RuntimeCorePlugins.set(PhysicsPlugin { interpolate: true })`, so
+  rendered bodies move smoothly between ticks. Interpolation runs in `PostUpdate` before
+  transform propagation, see [PHYSICS](PHYSICS.md#interpolation)
 
 ## Building a pack
 

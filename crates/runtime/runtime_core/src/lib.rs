@@ -10,7 +10,7 @@ use bevy::{
     transform::TransformPlugin,
 };
 use runtime_assets::RuntimePackReaderPlugin;
-use runtime_physics::PhysicsPlugin;
+pub use runtime_physics::PhysicsPlugin;
 use runtime_run_flags::RuntimeRunFlagsPlugin;
 use runtime_sandbox::RuntimeSandboxPlugin;
 
@@ -52,8 +52,10 @@ impl PluginGroup for RuntimeCorePlugins {
             .add(RuntimeRunFlagsPlugin)
             .add(RuntimeSandboxPlugin)
             // after the pack reader, whose `PackReadEvent` carries the realm's
-            // physics settings, and after `TimePlugin`, for `Time<Fixed>`
-            .add(PhysicsPlugin)
+            // physics settings, and after `TimePlugin`, for `Time<Fixed>`.
+            // no interpolation: the client turns it on with
+            // `RuntimeCorePlugins.set(PhysicsPlugin { interpolate: true })`
+            .add(PhysicsPlugin::default())
     }
 }
 
@@ -80,6 +82,22 @@ mod plugin_tests {
         assert!(
             app.world()
                 .get_resource::<runtime_physics::PhysicsSettings>()
+                .is_some()
+        );
+        assert!(
+            app.world()
+                .get_resource::<runtime_physics::PhysicsWorld>()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn the_client_can_turn_on_interpolation() {
+        let mut app = App::new();
+        app.add_plugins(RuntimeCorePlugins.set(PhysicsPlugin { interpolate: true }));
+        assert!(
+            app.world()
+                .get_resource::<runtime_physics::PhysicsWorld>()
                 .is_some()
         );
     }

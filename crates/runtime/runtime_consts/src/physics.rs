@@ -68,5 +68,39 @@ pub const MAX_QUERY_HITS: u32 = 256;
 /// can't make the host write without bound
 pub const MAX_CONTACT_EVENTS_PER_TICK: u32 = 1_024;
 
+/// largest gravity scale a body may have, either way. a body's gravity is the
+/// realm's times this, so 10 keeps it under 10 x `MAX_GRAVITY`, where falling
+/// bodies still stay within f32 and solver range. negative scales make a body
+/// fall up, which is allowed
+pub const MAX_GRAVITY_SCALE: f32 = 10.0;
+
+/// largest linear or angular damping a body may have. rapier divides
+/// velocity by `1 + dt * damping` every tick, so at 100 a body stops within a
+/// few ticks; more only makes the solver work against itself
+pub const MAX_DAMPING: f32 = 100.0;
+
+/// smallest collider density, in kg/m³. with the smallest shape this is still
+/// a mass rapier can invert, and zero density would give a body no mass
+pub const MIN_DENSITY: f32 = 0.001;
+
+/// largest collider density, in kg/m³. about 4 x osmium. with the largest
+/// shape the mass and inertia stay well inside f32
+pub const MAX_DENSITY: f32 = 100_000.0;
+
+/// collider density when none is set, in kg/m³. rapier's own default, so the
+/// spike's numbers apply
+pub const DEFAULT_DENSITY: f32 = 1.0;
+
+/// largest friction coefficient. rubber on concrete is about 1; past 10 every
+/// surface already grips completely
+pub const MAX_FRICTION: f32 = 10.0;
+
+/// friction coefficient when none is set. rapier's own default
+pub const DEFAULT_FRICTION: f32 = 0.5;
+
+/// largest restitution (bounciness). 1 keeps all the energy of an impact;
+/// more would add energy on every bounce, so stacked bodies could explode
+pub const MAX_RESTITUTION: f32 = 1.0;
+
 const _: () = assert!(MAX_MODULE_BODIES <= MAX_MODULE_HANDLES);
 const _: () = assert!(MAX_MODULE_COLLIDERS <= MAX_MODULE_HANDLES);

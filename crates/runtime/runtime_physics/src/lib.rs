@@ -1,29 +1,47 @@
 //! physics: rapier3d stepped at a fixed rate in `FixedUpdate`, kept in sync
 //! with Bevy entities. see docs/PHYSICS.md.
 //!
-//! groundwork only for now: the realm's settings and the fixed clock. no
-//! module can make a body yet
+//! host only for now: host code and tests make bodies and colliders with
+//! [`PhysicsBody`] and [`PhysicsCollider`]. no module can make one yet
 
 use std::time::Duration;
 
-use bevy_app::{App, First, FixedUpdate, Plugin};
+use bevy_app::{App, First, FixedUpdate, Plugin, PostUpdate};
 use bevy_ecs::prelude::{
     IntoScheduleConfigs, On, Res, ResMut, Resource, SystemSet, resource_changed,
 };
-use bevy_time::{Fixed, Time};
+use bevy_time::{Fixed, Time, TimeSystems, Virtual};
+use bevy_transform::TransformSystems;
 use runtime_assets::PackReadEvent;
 use runtime_assets::pack::PhysicsV1;
 use runtime_assets::registry::PackRegistry;
-use runtime_consts::physics::{MAX_TICK_RATE, MIN_TICK_RATE};
+use runtime_consts::physics::{MAX_PHYSICS_TICKS_PER_FRAME, MAX_TICK_RATE, MIN_TICK_RATE};
 use tracing::info;
+
+mod components;
+mod interpolate;
+mod sync;
+mod world;
 
 #[cfg(test)]
 mod tests;
 
+pub use components::{
+    BodyKind, ColliderShape, CollisionGroups, LockedAxes, PhysicsBody, PhysicsCollider,
+    PhysicsValueError,
+};
+pub use world::PhysicsWorld;
+
 /// adds physics. needs `TimePlugin`; reads the realm's settings from the
 /// `PackRegistry` when `RuntimePackReaderPlugin` is added, and uses the
 /// defaults when it isn't or no pack is loaded
-pub struct PhysicsPlugin;
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PhysicsPlugin {
+    /// draw bodies between their last two tick poses, in `PostUpdate`. the
+    /// client turns it on; the server leaves it off, it only needs the ticked
+    /// state
+    pub interpolate: bool,
+}
 
 /// the loaded realm's physics settings, from its manifest's `[physics]`
 /// table. the defaults until a pack is read, and replaced whenever one is
@@ -54,13 +72,25 @@ impl PhysicsSettings {
     pub fn timestep(&self) -> Duration {
         Duration::from_secs(1) / self.tick_rate.clamp(MIN_TICK_RATE, MAX_TICK_RATE)
     }
+
+    /// the most virtual time one frame may advance: `MAX_PHYSICS_TICKS_PER_FRAME`
+    /// ticks. after a stall the rest is dropped, so at most that many ticks
+    /// run and the game slows down instead of spiralling
+    pub fn max_frame_delta(&self) -> Duration {
+        self.timestep() * MAX_PHYSICS_TICKS_PER_FRAME
+    }
 }
 
-/// the systems physics runs in `FixedUpdate`
+/// the systems physics runs in `FixedUpdate`, in this order
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PhysicsSystems {
-    /// one rapier step
+    /// settings, new and changed bodies and colliders, then `Transform`
+    /// writes, into rapier
+    SyncIn,
+    /// one rapier step of exactly one tick
     Step,
+    /// body poses back into `Transform`s
+    SyncOut,
 }
 
 impl Plugin for PhysicsPlugin {
@@ -72,13 +102,56 @@ impl Plugin for PhysicsPlugin {
             .unwrap_or_default();
         app.insert_resource(settings);
         app.insert_resource(Time::<Fixed>::from_duration(settings.timestep()));
+        // `TimePlugin` only adds `Time<Virtual>` if it isn't there, so this
+        // keeps the cap whichever plugin is added first
+        match app.world_mut().get_resource_mut::<Time<Virtual>>() {
+            Some(mut virt) => virt.set_max_delta(settings.max_frame_delta()),
+            None => {
+                app.insert_resource(Time::<Virtual>::from_max_delta(settings.max_frame_delta()));
+            }
+        }
+        app.init_resource::<world::PhysicsWorld>();
         app.add_observer(on_pack_read);
-        // in `First`, so a new rate applies before this frame's fixed ticks
+        app.add_observer(sync::on_body_removed);
+        app.add_observer(sync::on_collider_removed);
+        // in `First` before the clocks advance, so a new rate and cap apply
+        // to this frame's fixed ticks
         app.add_systems(
             First,
-            sync_fixed_timestep.run_if(resource_changed::<PhysicsSettings>),
+            sync_clocks
+                .run_if(resource_changed::<PhysicsSettings>)
+                .before(TimeSystems),
         );
-        app.add_systems(FixedUpdate, step.in_set(PhysicsSystems::Step));
+        app.configure_sets(
+            FixedUpdate,
+            (
+                PhysicsSystems::SyncIn,
+                PhysicsSystems::Step,
+                PhysicsSystems::SyncOut,
+            )
+                .chain(),
+        );
+        app.add_systems(
+            FixedUpdate,
+            (
+                (
+                    sync::apply_settings,
+                    sync::sync_bodies,
+                    sync::sync_colliders,
+                    sync::sync_transforms,
+                )
+                    .chain()
+                    .in_set(PhysicsSystems::SyncIn),
+                sync::step.in_set(PhysicsSystems::Step),
+                sync::sync_out.in_set(PhysicsSystems::SyncOut),
+            ),
+        );
+        if self.interpolate {
+            app.add_systems(
+                PostUpdate,
+                interpolate::interpolate.before(TransformSystems::Propagate),
+            );
+        }
     }
 }
 
@@ -100,13 +173,21 @@ fn on_pack_read(
     }
 }
 
-/// points `Time<Fixed>` at the settings' tick rate
-fn sync_fixed_timestep(settings: Res<PhysicsSettings>, mut time: ResMut<Time<Fixed>>) {
+/// points `Time<Fixed>` at the settings' tick rate, and caps how far
+/// `Time<Virtual>` may advance in one frame to `MAX_PHYSICS_TICKS_PER_FRAME`
+/// of those ticks
+fn sync_clocks(
+    settings: Res<PhysicsSettings>,
+    mut fixed: ResMut<Time<Fixed>>,
+    mut virt: ResMut<Time<Virtual>>,
+) {
     let timestep = settings.timestep();
-    if time.timestep() != timestep {
-        time.set_timestep(timestep);
+    if fixed.timestep() != timestep {
+        fixed.set_timestep(timestep);
+    }
+    // never zero: the timestep is at least 1 / MAX_TICK_RATE
+    let max_delta = settings.max_frame_delta();
+    if virt.max_delta() != max_delta {
+        virt.set_max_delta(max_delta);
     }
 }
-
-/// one physics tick. empty until bodies exist
-fn step() {}

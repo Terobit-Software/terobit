@@ -220,3 +220,31 @@ fn physics_caps_fit_the_module_limits() {
     assert!(MAX_QUERY_HITS > 0 && MAX_QUERY_HITS <= MAX_MODULE_COLLIDERS);
     assert!(MAX_CONTACT_EVENTS_PER_TICK > 0);
 }
+
+#[test]
+fn body_and_collider_ranges_are_ordered_and_finite() {
+    assert!(MAX_GRAVITY_SCALE.is_finite() && MAX_GRAVITY_SCALE >= 1.0);
+    // the strongest a single body can be pulled stays finite in f32
+    assert!((MAX_GRAVITY * MAX_GRAVITY_SCALE).is_finite());
+    assert!(MAX_DAMPING.is_finite() && MAX_DAMPING > 0.0);
+    assert!(MIN_DENSITY > 0.0 && MIN_DENSITY < MAX_DENSITY && MAX_DENSITY.is_finite());
+    assert!((MIN_DENSITY..=MAX_DENSITY).contains(&DEFAULT_DENSITY));
+    assert!(MAX_FRICTION.is_finite() && (0.0..=MAX_FRICTION).contains(&DEFAULT_FRICTION));
+    assert_eq!(MAX_RESTITUTION, 1.0);
+}
+
+#[test]
+fn extreme_shapes_keep_mass_finite_and_invertible() {
+    // the heaviest body: the largest cuboid at the largest density, and its
+    // inertia about its center (m * (2h)^2 / 6 for a cube)
+    let side = 2.0 * MAX_SHAPE_SIZE;
+    let mass = MAX_DENSITY * side * side * side;
+    let inertia = mass * side * side / 6.0;
+    assert!(mass.is_finite() && inertia.is_finite());
+    // the lightest: a smallest sphere at the smallest density
+    let r = MIN_SHAPE_SIZE;
+    let mass = MIN_DENSITY * 4.0 / 3.0 * core::f32::consts::PI * r * r * r;
+    let inertia = 0.4 * mass * r * r;
+    assert!(mass > 0.0 && (1.0 / mass).is_finite());
+    assert!(inertia > 0.0 && (1.0 / inertia).is_finite());
+}

@@ -79,6 +79,9 @@ rapier3d = "0.36.1"
 bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
+# bevy-support: the `Transform` component and `TransformSystems`
+bevy_transform = { version = "0.20.1", default-features = false, features = ["std", "bevy-support"] }
+bevy_math = { version = "0.20.1", default-features = false, features = ["std"] }
 # benches only
 criterion = { version = "0.7.0", default-features = false, features = ["cargo_bench_support"] }
 
