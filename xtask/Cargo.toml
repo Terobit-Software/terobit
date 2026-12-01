@@ -19,3 +19,6 @@ tracing.workspace = true
 [dev-dependencies]
 # the tests open the packs pkgen signs, which needs the dev root trusted
 runtime_assets = { workspace = true, features = ["writer", "dev"] }
+
+[lints]
+workspace = true

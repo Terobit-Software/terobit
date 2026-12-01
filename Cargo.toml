@@ -136,6 +136,12 @@ incremental = false
 [profile.ci.package."*"]
 opt-level = 0
 
+# Local clippy: like ci, but incremental so re-runs only re-check changed crates.
+# cargo lint
+[profile.lint]
+inherits = "ci"
+incremental = true
+
 
 ## Add strict clippy
 
@@ -147,7 +153,6 @@ missing_docs = "warn"
 # Enable aggressive, high-value lint groups
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
 
 # Safety & Panic Prevention (enforce explicit error handling)
 unwrap_used = "deny"

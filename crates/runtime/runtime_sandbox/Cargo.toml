@@ -42,3 +42,6 @@ harness = false
 [[bench]]
 name = "physics_tick"
 harness = false
+
+[lints]
+workspace = true

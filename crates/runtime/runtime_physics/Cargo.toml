@@ -36,3 +36,6 @@ name = "physics"
 harness = false
 # runs the sync on its own, through `test_support`
 required-features = ["test-support"]
+
+[lints]
+workspace = true

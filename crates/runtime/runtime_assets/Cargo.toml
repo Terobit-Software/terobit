@@ -36,3 +36,6 @@ dev = []
 # the reader's fuzz harnesses (`readers::fuzz`), for the cargo-fuzz targets in
 # fuzz/. needs the writer to build seed packs and the dev root to sign them
 fuzzing = ["writer", "dev", "dep:arbitrary"]
+
+[lints]
+workspace = true

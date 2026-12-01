@@ -9,3 +9,6 @@ terobit_v1.workspace = true
 
 [lib]
 crate-type = ["cdylib"]
+
+[lints]
+workspace = true
