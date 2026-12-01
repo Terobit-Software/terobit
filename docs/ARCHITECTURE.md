@@ -25,7 +25,8 @@ terobit_server loads the server pack                        F5
 
 During development the client skips packing and reads the dev directory directly with
 `--dev --pack-file <dir>`. `--dev` only exists in builds with the `dev` cargo feature, so a
-release build can't read a dev directory.
+release build can't read a dev directory. The same goes for `--physics-debug`, which draws
+every collider as a wireframe.
 
 ## Binaries
 
@@ -43,14 +44,15 @@ client uses (`crates/server` and `crates/editor` will follow the same pattern).
 
 | crate               | what it does                                                                 |
 |---------------------|------------------------------------------------------------------------------|
-| `runtime_core`      | every Bevy plugin group the runtime uses: `RuntimeCorePlugins` (task pools, time, transforms, states, the asset server, run flags, the pack reader; add it first) plus window, render, ui, input, scene, animation, audio and picking, one module each |
+| `runtime_core`      | every Bevy plugin group the runtime uses: `RuntimeCorePlugins` (task pools, time, transforms, states, the asset server, run flags, the pack reader, the sandbox and physics; add it first) plus window, render, ui, input, scene, animation, audio and picking, one module each |
 | `runtime_assets`    | everything about packs: format types, `manifest.toml` loading, the pack writer, the pack reader and the asset registry. See its [README](../crates/runtime/runtime_assets/README.md) |
-| `runtime_consts`    | dependency free, `no_std` constants: pack format limits and versions, integrity contexts, wasm fuel, and the runtime tools' log names and paths |
+| `runtime_consts`    | dependency free, `no_std` constants: pack format limits and versions, integrity contexts, wasm fuel, physics limits and defaults, and the runtime tools' log names and paths |
 | `runtime_run_flags` | turns `--flag value value --other` into the `RuntimeFlags` resource         |
 | `runtime_logging`   | terminal and daily log file output, plus a panic hook that logs panics       |
 | `runtime_sandbox`   | runs wasm modules: loading, update stages, the command buffer and per-module entity handles. See [Modules](#modules) (F6) |
+| `runtime_physics`   | physics with `rapier3d`: `PhysicsBody` and `PhysicsCollider` synced into rapier and stepped at the realm's fixed rate in `FixedUpdate`, poses written back to `Transform`s. No render dependencies. See [PHYSICS](PHYSICS.md) (F12) |
 | `client_consts`     | dependency free, `no_std` client constants: run flag names, the client's log names, binary name and output folder |
-| `client_dev`        | the client's `--pack-file` handling in both modes, and `--dev`, which is compiled only with its `dev` feature (which also turns on `runtime_assets/dev`, the only way to trust the dev root) |
+| `client_dev`        | the client's `--pack-file` handling in both modes, and `--dev` and `--physics-debug` (collider wireframes with gizmos, F9 toggles them), which are compiled only with its `dev` feature (which also turns on `runtime_assets/dev`, the only way to trust the dev root, and pulls in `runtime_physics` and Bevy's gizmos) |
 
 ### Why the plugin groups share a crate
 
@@ -70,14 +72,26 @@ animation, audio, picking, then client plugins.
   `RuntimePackConfig`)
 - inside core, `RuntimePackReaderPlugin` comes before `AssetPlugin`, because Bevy only
   accepts the `pack://` asset source it registers before `AssetPlugin` is added
+- `RuntimeStageOrderPlugin` in core orders the sandbox's `SandboxSystems::PrePhysics`
+  before physics' `SyncIn` and `PostPhysics` after `SyncOut`, so neither crate depends on
+  the other. Set ordering doesn't depend on plugin order
+- `PhysicsPlugin` is last in core: it reads the realm's settings from the `PackRegistry`
+  the pack reader adds, and on each `PackReadEvent`, and sets `Time<Fixed>` and the
+  `Time<Virtual>` tick cap, which `TimePlugin` adds. Its sync and step run in
+  `FixedUpdate`, see [PHYSICS](PHYSICS.md#the-fixed-tick)
+- core adds `PhysicsPlugin` without interpolation, which is what the server will want. The
+  client replaces it with `RuntimeCorePlugins.set(PhysicsPlugin { interpolate: true })`, so
+  rendered bodies move smoothly between ticks. Interpolation runs in `PostUpdate` before
+  transform propagation, see [PHYSICS](PHYSICS.md#interpolation)
 
 ## Building a pack
 
 This part works. `PackWriter` in `runtime_assets::pack::writers` does it, and
 `cargo xtask pkgen` drives it.
 
-1. `load_manifest` parses `manifest.toml` and checks ids, handles and every path against
-   the [path rules](formats/common/CONVENTIONS.md#paths-inside-a-pack)
+1. `load_manifest` parses `manifest.toml` and checks ids, handles, the `[physics]`
+   settings and every path against the
+   [path rules](formats/common/CONVENTIONS.md#paths-inside-a-pack)
 2. `build_tbpk(target)`, once per side:
    1. collect that side's files: shared `[assets]` plus `[client.*]` or `[server.*]`,
       sorted by path, with sizes read from disk. Every dev directory file is opened through
@@ -166,19 +180,50 @@ whole and reported back, never a panic. The ABI lives in `terobit_v1_abi`, the R
 
 1. load: instantiate, fill the handle pool, run `main`, write back its mirrors, apply its
    commands
-2. every frame: write `FrameInfo`, then call pre-physics, post-physics, pre-render and
-   post-render. Before each stage the host frees slots of entities that were removed,
-   writes the next batch of despawn notices and tops up the pool. During it the module
-   may read and write its entities' components through DIRECT queries and its MIRROR
-   copies. Mirrors are synced before the stage and written back after it, then the
-   command buffer is applied and its status written
-3. a module that traps is poisoned and never called again
+2. every frame: post-render for the frame before (in `First`), then write `FrameInfo`'s
+   frame fields, then pre-physics and post-physics once per physics tick (0 to 4 times,
+   in `FixedUpdate` around the physics step, see
+   [PHYSICS](PHYSICS.md#the-fixed-tick)), then pre-render (in `Update`). The tick fields
+   are written again before each physics stage call. Right before post-physics the
+   tick's contact events are queued for the modules they are about. Before each stage
+   call the host frees slots of entities that were removed, writes the next batch of
+   despawn notices and of contact notices and tops up the pool, so a frame of four ticks does this ten times and a notice is
+   still delivered once. During the call the module may read and write its entities'
+   components through DIRECT queries and its MIRROR copies. Mirrors are synced before
+   the call and written back after it, then the command buffer is applied and its status
+   written
+3. a module that traps is poisoned and never called again, not even in the rest of the
+   frame's ticks
+
+Every call into a module (each stage call, each frame info write, instantiation) gets a
+fresh `WASM_CYCLE_BUDGET` deadline, a trap guard per call rather than a frame budget.
+
+### FrameInfo
+
+The host writes a 48 byte `FrameInfo` (`terobit_v1_abi::frame_info`) at the address the
+module exports. The frame fields are written once per frame before the fixed loop, so
+the first tick already sees them; the tick fields before every physics stage call.
+Post-render sees the frame it finishes.
+
+| offset | field               | type  | kind  | meaning                                       |
+|--------|---------------------|-------|-------|-----------------------------------------------|
+| 0      | `delta_secs`        | `f64` | frame | game time since the previous frame; for render stages |
+| 8      | `elapsed_secs`      | `f64` | frame | game time since the module was loaded         |
+| 16     | `frame`             | `u64` | frame | frames since the module was loaded, from 0    |
+| 24     | `tick`              | `u64` | tick  | in the physics stages the tick being run (from 1); in the render stages the last completed one |
+| 32     | `fixed_delta_secs`  | `f64` | tick  | one tick's length, `1 / tick_rate`; what the physics stages advance by |
+| 40     | `ticks_this_frame`  | `u32` | frame | ticks this frame runs, worked out before the first one |
+| 44     | `overstep_fraction` | `f32` | frame | where between the last tick and the next the frame is drawn; for render stages |
+
+The tick fields come from `Time<Fixed>`, so they are right with or without the physics
+plugin.
 
 ### Entity handles
 
 A module refers to its own entities with a `Handle { slot: u32, generation: u32 }`. Slots
-index that module's table only, so a module never sees Bevy `Entity` bits or another
-module's entities.
+index that module's table only, so a module never sees Bevy `Entity` bits. It sees other
+modules' and the host's entities only through read-only handles from physics queries
+(below).
 
 - the host reserves slots into a pool the module exports (`_terobit_v1_handle_pool_ptr`,
   a `u32` count plus 256 handles) and refills it before `main`, before every stage, and
@@ -202,6 +247,25 @@ module's entities.
   for one component or a tuple. Components the entity doesn't have are ignored
 
 Query rows name their entities with the same handles.
+
+Read-only handles: a physics query hit on an entity the module doesn't own gets a slot in
+the module's table in a `Foreign(entity)` state, one per entity, found again through a
+per-table map, so the same entity always has the same handle
+([PHYSICS](PHYSICS.md#read-only-handles)).
+
+- `handle_get(slot, generation, component, out, len)` reads one component of any entity
+  the module has a handle to, owned or read-only, and returns its size, or 0 if the
+  entity doesn't have it
+- `SPAWN`, `DESPAWN`, `INSERT` and `REMOVE` through one reject the buffer with
+  `READ_ONLY_HANDLE`. DIRECT and MIRROR rows are only the module's own entities
+- the entity gets a `ForeignHeld` marker listing its holders. Despawning it removes the
+  marker, whose observer logs each holder's handle in `ModuleDespawnLog`, so holders get
+  one despawn notice each and their slots are freed, the same path as their own entities
+- `handle_release(slot, generation)` frees one with no notice
+- they count against `MAX_MODULE_HANDLES`, and at most `MAX_MODULE_FOREIGN_HANDLES`
+  (8,192) are held; past either a hit comes back with `NULL_HANDLE` and
+  `HIT_HANDLE_REFUSED`
+- `NULL_HANDLE` is all bits set; no slot ever reaches `u32::MAX`
 
 ### Command buffers
 
@@ -245,6 +309,8 @@ module exports as `_terobit_v1_command_status_ptr`:
 | 7    | `ENTITY_GONE`        | the handle was bound but its entity no longer exists            |
 | 8    | `BAD_COMPONENT`      | a component is malformed, the wrong size, or out of range       |
 | 9    | `UNKNOWN_COMPONENT`  | a component id isn't one this host knows                        |
+| 10   | `LIMIT_REACHED`      | the module would own more rigid bodies or colliders than its caps, counted record by record |
+| 11   | `READ_ONLY_HANDLE`   | a record names a read-only handle from a physics query          |
 
 `flush_commands` now returns the code as an `i32` too, so the SDK's `Commands::flush()`
 returns a `Result`. `Commands::last_status()` reads the struct. Changing the import's
@@ -270,12 +336,40 @@ Before each stage the host writes the next batch to the address the module expor
 | `u32` (LE)            | `overflow`, 1 if more stay queued, else 0       |
 | `[Handle; 64]`        | `handles`, only `..count` are valid             |
 
-520 bytes, kept apart from `FrameInfo`, which stays 24. Notices past 64 wait for the next
+520 bytes, kept apart from `FrameInfo`, which is 48. Notices past 64 wait for the next
 stages. A module without the export gets none, and its queue is dropped. The SDK's
 `despawned()` returns them as `Entity` values, which are already stale.
 
 As a fallback, a command that names a bound handle whose entity is gone frees the slot
 and queues a notice too, instead of leaking it.
+
+### Contact notices
+
+When a collider with `report_events` starts or stops touching another one, the module
+that owns its entity is told (`contacts.rs` in the sandbox, `ContactNotices` in
+`terobit_v1_abi::notices`, [PHYSICS](PHYSICS.md#contact-notices)). Physics buffers each
+tick's events in `PhysicsWorld`; right before the post-physics stage, `route_contacts`
+queues each one for the modules that own one of its two entities with a collider that
+reports, as `this`, with `other` the module's own handle, a read-only handle (the
+query's, under the same cap) or null. An observer on removing `PhysicsCollider` keeps
+who owned a removed collider in `ContactRouting`, since its stop comes in the next step,
+after `ModuleOwned` is gone. Each module's queue holds at most
+`MAX_MODULE_CONTACT_NOTICES` (4,096); past that new events are counted as dropped.
+
+Before each stage the host writes the next batch to `_terobit_v1_contact_notices_ptr`,
+replacing the last stage's:
+
+| bytes                   | field                                                |
+|-------------------------|------------------------------------------------------|
+| `u32` (LE)              | `count`, at most 128                                 |
+| `u32` (LE)              | `overflow`, 1 if more stay queued, else 0            |
+| `u32` (LE)              | `dropped`, events lost to the queue cap since the last write |
+| `[ContactEvent; 128]`   | `events`, 48 bytes each, only `..count` are valid    |
+
+6,156 bytes. As with despawn notices, a module without the export gets none (and no
+read-only handles are handed out for it), one whose buffer doesn't fit in its memory or
+whose export traps keeps them queued, and the host never reads the buffer back. The
+SDK's `physics::contacts()` returns them as typed `ContactEvent`s.
 
 ### Queries (DIRECT mode)
 
@@ -404,6 +498,40 @@ nothing else is touched.
   SDK's reserve refuses to move its columns. `status()` and `changes()` read the host's
   fields
 
+### Physics queries
+
+Host calls in the `terobit_v1` import module, next to the DIRECT and MIRROR ones; the
+import check only allows that module, so they need nothing more there. `physics_query.rs`
+holds the host side, `host/physics.rs` links them, and `terobit_v1_abi::ecs::physics`,
+`crosspoints::{physics, handles}` hold the ABI ([PHYSICS](PHYSICS.md#queries)).
+
+| call             | arguments                                     | returns                          |
+|------------------|-----------------------------------------------|----------------------------------|
+| `raycast`        | request pointer, hits pointer, hits length    | hits written (0 or 1), or `QUERY_*` |
+| `raycast_all`    | as `raycast`                                  | hits written, or `QUERY_*`       |
+| `shapecast`      | as `raycast`                                  | hits written (0 or 1), or `QUERY_*` |
+| `overlap`        | as `raycast`                                  | hits written, or `QUERY_*`       |
+| `handle_get`     | slot, generation, component id, out pointer, out length | bytes written, 0 if absent, or `HANDLE_*` |
+| `handle_release` | slot, generation                              | 0, or `HANDLE_*`                 |
+
+Every argument is checked and nothing is written unless the call succeeds; no argument
+traps. A module call (a stage or `main`) may make `MAX_PHYSICS_QUERIES_PER_STAGE` (1,024)
+queries, which together may reach `MAX_PHYSICS_QUERY_COLLIDERS_PER_STAGE` (16,384)
+colliders: every collider whose bounding box a ray or shape crosses costs one, hit or not
+(`QueryBudget`). Past either, calls return `QUERY_LIMIT_REACHED`; both reset in
+`with_world`.
+
+### Physics guards
+
+`physics_guard.rs` is the sandbox's half of the hostile-load guards
+([PHYSICS](PHYSICS.md#hostile-load)). `on_physics_removed` logs which module owned an
+entity physics took out (crowded, not finite or out of bounds); the module sees only its
+components gone. `watch` runs first in the post-physics system: it smooths each step's
+time and, when it stays over `PHYSICS_TICK_BUDGET_MICROS`, warns, then poisons the module
+that owns most of the awake bodies and contact pairs and takes its physics away. The
+planner also caps bodies and colliders across all modules together
+(`MAX_WORLD_MODULE_BODIES`, `MAX_WORLD_MODULE_COLLIDERS`).
+
 ### Components
 
 Each component is a `#[repr(C)]` `Pod` struct in `terobit_v1_abi::ecs::components` with a
@@ -418,6 +546,22 @@ rejects the whole buffer it's in.
 | 3  | `Color`            | the mesh's `StandardMaterial`, sRGB. A mesh without one is white |
 | 4  | `Camera`           | `Camera3d` with a perspective `Projection`                       |
 | 5  | `DirectionalLight` | `DirectionalLight`                                               |
+| 6  | `RigidBody`        | `runtime_physics::PhysicsBody`                                   |
+| 7  | `Collider`         | `runtime_physics::PhysicsCollider`                               |
+| 8  | `Velocity`         | `runtime_physics::PhysicsVelocity`                               |
+| 9  | `ExternalForce`    | `runtime_physics::PhysicsExternalForce`                          |
+| 10 | `ExternalImpulse`  | `runtime_physics::PhysicsExternalImpulse`                        |
+
+The physics components are decoded through `runtime_physics`'s own constructors, so host
+and module values follow one set of rules; their layouts and rules are in
+[PHYSICS](PHYSICS.md#abi-components-step-3). The sandbox depends on `runtime_physics`,
+never the other way round. The `Collider`'s `report_events` (step 5) turns on contact notices for it. A buffer
+that would give a module more than
+`MAX_MODULE_BODIES` bodies or `MAX_MODULE_COLLIDERS` colliders is rejected with
+`LIMIT_REACHED`. DIRECT `set` and MIRROR writeback of a physics component only write a
+value that differs, so rewriting an unchanged one doesn't wake a body or reapply its
+force, and a `Transform` rotation that is already unit length is kept bit for bit, so
+writing back an unchanged `Transform` isn't a teleport.
 
 Bevy requires a `Transform` on cameras and lights, so adding a `Camera` or
 `DirectionalLight` to an entity without one also gives it an identity `Transform`. The

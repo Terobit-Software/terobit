@@ -9,25 +9,35 @@ use std::{
 use bevy::ecs::{entity::Entity, world::World};
 use terobit_v1_abi::{
     commands::{CommandStatus, DESPAWN, INSERT, REMOVE, SPAWN},
-    ecs::direct::{
-        ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_OK, MAX_RANGE_ROWS,
-        QueryTerm,
+    ecs::{
+        direct::{
+            ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_OK,
+            MAX_RANGE_ROWS, QueryTerm,
+        },
+        physics::{HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_HIT_LEN, QueryHit, QueryRequest},
     },
-    handles::{HANDLE_POOL_LEN, Handle},
+    handles::{HANDLE_POOL_LEN, Handle, NULL_HANDLE},
+    notices::{
+        CONTACT_FLAG_ALL, CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN, CONTACT_STOPPED,
+        ContactNotices,
+    },
 };
 
 use super::{
-    Comp, FuzzInput, HostOp, KNOWN_IDS, MAX_BYTES, MAX_COMPS, MAX_HOST_OPS, MAX_OPS, MAX_SEEDS,
+    Comp, F, FuzzInput, HostOp, KNOWN_IDS, MAX_BYTES, MAX_COMPS, MAX_HOST_OPS, MAX_OPS, MAX_SEEDS,
     MAX_STAGES, MAX_TERMS, Op, Stage, kind_of,
     model::{Cells, Model, Rec, abi_bytes, cells_of, index, snapshot},
 };
 use crate::{
     HostState,
     commands::{apply_buffer, parse_prefix, util::decode_components::ComponentKind, write_status},
+    contacts::{route_tick, write_contacts},
     direct::{self, Access},
+    handles::SlotState,
     host::state::with_world,
     mirror::{ModuleView, sync_mirror, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
     owned::{ModuleId, ModuleOwned, drain_despawns, write_notices},
+    physics_query::{self, QueryKind},
 };
 
 /// Bytes of the guest buffer that holds the handle pool (at 0) and takes
@@ -73,7 +83,11 @@ impl Side {
         Self {
             mode,
             store,
-            world: crate::bench_support::world(),
+            world: {
+                let mut world = crate::bench_support::world();
+                runtime_physics::test_support::add_physics(&mut world, false);
+                world
+            },
             mem: Mem {
                 pool,
                 guest: VecGuest::new(64),
@@ -169,13 +183,15 @@ impl Ctx<'_> {
         writeback_mirrors(world, &view, mirrors, memory, flush);
     }
 
-    /// What happens before a stage: despawns drained, notices written, the
-    /// pool topped up, mirrors synced.
-    fn begin_stage(&mut self, notices_ptr: u32) {
+    /// What happens before a stage: despawns drained, despawn and contact
+    /// notices written, the pool topped up, mirrors synced. Returns the
+    /// contact batch the guest got, if it fit.
+    fn begin_stage(&mut self, notices_ptr: u32, contacts_ptr: u32) -> Option<ContactNotices> {
         let HostState {
             id,
             handles,
             notices,
+            contacts,
             ..
         } = &mut *self.state;
         drain_despawns(self.world, *id, handles, notices);
@@ -183,8 +199,14 @@ impl Ctx<'_> {
         if write_notices(&mut self.mem.pool, notices_ptr, &batch).is_err() {
             notices.restore(&batch);
         }
+        let batch = contacts.take_batch();
+        let written = write_contacts(&mut self.mem.scratch, contacts_ptr, &batch);
+        if written.is_err() {
+            contacts.restore(&batch);
+        }
         self.state.handles.service_pool(&mut self.mem.pool);
         self.sync(false);
+        written.ok().map(|()| batch)
     }
 
     /// Binds `query` and returns its rows' handles, in row order.
@@ -290,6 +312,9 @@ struct Shared {
     known: Vec<Handle>,
     /// Entities the module doesn't own, and what they held at the start.
     foreign: Vec<(Entity, Cells)>,
+    /// Read-only handles query hits gave the module, released or stale
+    /// ones included.
+    held: Vec<Handle>,
     query: Option<u32>,
     terms: Vec<(Access, ComponentKind)>,
     /// The guest scribbled on its mirror: its values can't be predicted.
@@ -340,7 +365,7 @@ fn comp_records(comps: &[Comp]) -> (Vec<u8>, Vec<(u32, Vec<u8>)>) {
 fn known_id(raw: u8) -> u32 {
     match KNOWN_IDS.get(raw as usize) {
         Some(id) => *id,
-        None => 6 + u32::from(raw),
+        None => 11 + u32::from(raw),
     }
 }
 
@@ -358,6 +383,7 @@ impl Pair {
                 model: [Model::default(), Model::default()],
                 known: Vec::new(),
                 foreign: Vec::new(),
+                held: Vec::new(),
                 query: None,
                 terms: Vec::new(),
                 scribbled: false,
@@ -504,9 +530,20 @@ impl Pair {
         for op in stage.host.iter().take(MAX_HOST_OPS) {
             sh.host_op(&mut d.ctx(), &mut m.ctx(), op);
         }
-        for side in [&mut *d, &mut *m] {
-            side.ctx().begin_stage(sh.notices_ptr);
+        // physics ticks, so queries in this stage see what the last one
+        // left; nothing is written back. each routes its contact events
+        for _ in 0..1 + stage.ticks % 3 {
+            for side in [&mut *d, &mut *m] {
+                runtime_physics::test_support::step(&mut side.world);
+                route_tick(&mut side.world, &mut [side.store.data_mut()]);
+            }
         }
+        let contacts_ptr = u32::from(stage.contacts_ptr) * 2 % 70_000;
+        let batches: Vec<Option<ContactNotices>> = [&mut *d, &mut *m]
+            .into_iter()
+            .map(|side| side.ctx().begin_stage(sh.notices_ptr, contacts_ptr))
+            .collect();
+        sh.check_contacts(&batches[0], &batches[1]);
         sh.refresh_members();
         self.check(&format!("stage {n} start"), true);
 
@@ -709,6 +746,16 @@ impl Shared {
             HostOp::Insert { target, .. }
             | HostOp::Remove { target, .. }
             | HostOp::Despawn(target) => *target,
+            HostOp::DespawnForeign(target) => {
+                if self.foreign.is_empty() {
+                    return;
+                }
+                let (entity, _) = self.foreign.remove(*target as usize % self.foreign.len());
+                for c in [d, m] {
+                    c.world.despawn(entity);
+                }
+                return;
+            }
         };
         let Some(handle) = self.handle(target) else {
             return;
@@ -745,6 +792,8 @@ impl Shared {
                     c.world.despawn(entity);
                     self.model[i].entities.remove(&handle);
                 }
+                // handled before the handle lookup
+                HostOp::DespawnForeign(_) => {}
             }
         }
     }
@@ -851,6 +900,99 @@ impl Shared {
                 }
                 self.scribbled = true;
             }
+            Op::Query {
+                kind,
+                f,
+                tag,
+                flags,
+                exclude,
+                capacity,
+            } => self.query(d, m, *kind, f, *tag, *flags, *exclude, *capacity),
+            Op::HandleGet { target, kind } => {
+                let Some(handle) = self.any_handle(*target) else {
+                    return;
+                };
+                let id = known_id(*kind);
+                let len = terobit_v1_abi::ecs::mirror::component_size(id).unwrap_or(8);
+                let results: Vec<(i32, Vec<u8>)> = [&mut *d, &mut *m]
+                    .into_iter()
+                    .map(|c| {
+                        let out = &mut c.mem.scratch;
+                        out[..len].fill(0);
+                        let code = physics_query::handle_code(
+                            "handle_get",
+                            physics_query::get(
+                                c.world,
+                                &c.state.handles,
+                                out,
+                                handle,
+                                id as i32,
+                                0,
+                                len as i32,
+                            ),
+                        );
+                        (code, out[..len].to_vec())
+                    })
+                    .collect();
+                // a cell written this segment differs until MIRROR's
+                // writeback lands it at the flush or stage end, where the
+                // sides are compared; DIRECT's write landed already
+                let pending =
+                    kind_of(*kind).is_some_and(|k| self.seg.written.contains(&(handle, index(k))));
+                if pending {
+                    assert_eq!(
+                        results[0].0, results[1].0,
+                        "handle_get codes differ between sides"
+                    );
+                } else {
+                    assert_eq!(results[0], results[1], "handle_get differs between sides");
+                }
+            }
+            Op::Release(target) => {
+                let Some(handle) = self.any_handle(*target) else {
+                    return;
+                };
+                let codes: Vec<i32> = [&mut *d, &mut *m]
+                    .into_iter()
+                    .map(|c| {
+                        let module = c.state.id;
+                        physics_query::handle_code(
+                            "handle_release",
+                            physics_query::release(c.world, module, &mut c.state.handles, handle),
+                        )
+                    })
+                    .collect();
+                assert_eq!(codes[0], codes[1], "handle_release differs between sides");
+            }
+            Op::ForeignCommand { target, which } => {
+                if self.held.is_empty() {
+                    return;
+                }
+                let handle = self.held[*target as usize % self.held.len()];
+                let mut payload = handle.to_le_bytes().to_vec();
+                let opcode = match which % 4 {
+                    0 => {
+                        payload.extend(
+                            Comp {
+                                kind: 0,
+                                f: [F::Small(4); 10],
+                                tag: 0,
+                                torn: 0,
+                            }
+                            .record(),
+                        );
+                        INSERT
+                    }
+                    1 => {
+                        payload.extend_from_slice(&KNOWN_IDS[0].to_le_bytes());
+                        REMOVE
+                    }
+                    2 => DESPAWN,
+                    _ => SPAWN,
+                };
+                push_record(&mut self.seg.buffer, opcode, &payload);
+                self.seg.recs.push(Rec::Unknown);
+            }
             Op::ScribblePool { at, bytes } => {
                 for c in [d, m] {
                     let at = *at as usize % HANDLE_POOL_LEN;
@@ -861,6 +1003,187 @@ impl Shared {
                     }
                 }
             }
+        }
+    }
+
+    /// A handle the module has named or been given by a hit.
+    fn any_handle(&self, target: u8) -> Option<Handle> {
+        let n = self.known.len() + self.held.len();
+        if n == 0 {
+            return None;
+        }
+        let i = target as usize % n;
+        self.known
+            .get(i)
+            .or_else(|| self.held.get(i - self.known.len()))
+            .copied()
+    }
+
+    /// One physics query, the same on both sides. Every hit's handle must be
+    /// the module's own for its own entity, and read-only otherwise.
+    #[allow(clippy::too_many_arguments)]
+    fn query<'a>(
+        &mut self,
+        d: &mut Ctx<'a>,
+        m: &mut Ctx<'a>,
+        kind: u8,
+        f: &[F; 10],
+        tag: u8,
+        flags: u8,
+        exclude: u8,
+        capacity: u8,
+    ) {
+        let kind = [
+            QueryKind::Raycast,
+            QueryKind::RaycastAll,
+            QueryKind::Shapecast,
+            QueryKind::Overlap,
+        ][kind as usize % 4];
+        let f = f.map(F::get);
+        let rotation = if tag & 0x40 != 0 {
+            [f[3], f[4], f[5], f[6]]
+        } else {
+            [0.0, 0.0, 0.0, 1.0]
+        };
+        let shape = u32::from(tag % 5);
+        let mut size = [f[7], f[8], f[9]];
+        // mostly the zeros the shape needs in the sizes it doesn't use
+        if tag & 0x80 == 0 {
+            let used = match shape {
+                0 => 3,
+                1 => 1,
+                _ => 2,
+            };
+            for part in size.iter_mut().skip(used) {
+                *part = 0.0;
+            }
+        }
+        let request = QueryRequest {
+            position: [f[0], f[1], f[2]],
+            rotation,
+            direction: [f[3], f[4], f[5]],
+            max_distance: f[6],
+            shape,
+            size,
+            memberships: u32::MAX,
+            filter: u32::MAX,
+            // bit 3 and up are unknown flags
+            flags: u32::from(flags % 16),
+            exclude: self.any_handle(exclude).unwrap_or(NULL_HANDLE),
+        };
+        let capacity = (capacity % 6) as usize;
+        let hits_at = 1024;
+        let hits_len = capacity * QUERY_HIT_LEN;
+        let mut results = Vec::with_capacity(2);
+        for c in [&mut *d, &mut *m] {
+            let memory = &mut c.mem.scratch;
+            memory[..hits_at + hits_len].fill(0);
+            memory[..size_of::<QueryRequest>()].copy_from_slice(bytemuck::bytes_of(&request));
+            let module = c.state.id;
+            let HostState {
+                handles,
+                physics_queries,
+                physics_query_budget,
+                ..
+            } = &mut *c.state;
+            let code = physics_query::query_code(
+                kind,
+                physics_query::run(
+                    kind,
+                    c.world,
+                    physics_query::Caller {
+                        module,
+                        table: handles,
+                        queries: physics_queries,
+                        budget: physics_query_budget,
+                    },
+                    memory,
+                    0,
+                    hits_at as i32,
+                    hits_len as i32,
+                ),
+            );
+            let n = usize::try_from(code).unwrap_or(0);
+            let hits: Vec<QueryHit> =
+                bytemuck::pod_collect_to_vec(&memory[hits_at..hits_at + n * QUERY_HIT_LEN]);
+            for hit in &hits {
+                let state = c.state.handles.state(hit.handle);
+                if hit.flags & HIT_FOREIGN == 0 {
+                    let entity = match state {
+                        Some(SlotState::Bound(entity)) => entity,
+                        other => panic!("an own hit's handle is {other:?}"),
+                    };
+                    let owner = c.world.get::<ModuleOwned>(entity).map(|o| o.module);
+                    assert_eq!(
+                        owner,
+                        Some(module),
+                        "an own hit on an entity it doesn't own"
+                    );
+                } else if hit.flags & HIT_HANDLE_REFUSED != 0 {
+                    assert_eq!(hit.handle, NULL_HANDLE, "a refused hit has a handle");
+                } else {
+                    let entity = match state {
+                        Some(SlotState::Foreign(entity)) => entity,
+                        other => panic!("a foreign hit's handle is {other:?}"),
+                    };
+                    let owner = c.world.get::<ModuleOwned>(entity).map(|o| o.module);
+                    assert_ne!(owner, Some(module), "a foreign hit on its own entity");
+                }
+            }
+            results.push((code, hits));
+        }
+        assert_eq!(
+            bytemuck::cast_slice::<QueryHit, u8>(&results[0].1),
+            bytemuck::cast_slice::<QueryHit, u8>(&results[1].1),
+            "query hits differ between sides"
+        );
+        assert_eq!(
+            results[0].0, results[1].0,
+            "query codes differ between sides"
+        );
+        for hit in &results[0].1 {
+            if hit.flags == HIT_FOREIGN && !self.held.contains(&hit.handle) {
+                self.held.push(hit.handle);
+            }
+        }
+    }
+
+    /// Both sides wrote the same contact batch (or neither fit), and every
+    /// event is one the module can make sense of: a known kind and flags,
+    /// `this` a handle it named, `other` its own, a read-only handle, or
+    /// null. Read-only handles join `held` for later ops.
+    fn check_contacts(&mut self, d: &Option<ContactNotices>, m: &Option<ContactNotices>) {
+        assert_eq!(d, m, "contact notices differ between sides");
+        let Some(batch) = d else {
+            return;
+        };
+        assert!(batch.count as usize <= CONTACT_NOTICE_CAPACITY);
+        assert!(batch.overflow <= 1);
+        for event in &batch.events[..batch.count as usize] {
+            assert!(event.kind <= CONTACT_STOPPED, "contact kind {}", event.kind);
+            assert_eq!(event.flags & !CONTACT_FLAG_ALL, 0, "contact flags");
+            assert!(
+                self.known.contains(&event.this),
+                "contact `this` {:?} is no handle the module named",
+                event.this
+            );
+            if event.other == NULL_HANDLE {
+                continue;
+            }
+            if event.flags & CONTACT_OTHER_FOREIGN != 0 {
+                if !self.held.contains(&event.other) {
+                    self.held.push(event.other);
+                }
+            } else {
+                assert!(
+                    self.known.contains(&event.other),
+                    "contact `other` {:?} is no handle the module named",
+                    event.other
+                );
+            }
+        }
+        for unused in &batch.events[batch.count as usize..] {
+            assert_eq!(*unused, ContactNotices::EMPTY.events[0]);
         }
     }
 

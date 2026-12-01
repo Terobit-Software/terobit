@@ -3,9 +3,15 @@
 //! Each module has its own [`HandleTable`] mapping its slots to Bevy entities.
 //! The host owns slot allocation: it reserves slots into the guest's pool, and
 //! a spawn may only bind a slot the guest has taken from it.
+//!
+//! A slot can also be a read-only handle to an entity the module doesn't own
+//! ([`SlotState::Foreign`]), handed out for physics query hits. Each foreign
+//! entity gets at most one slot per module, so the same entity always comes
+//! back with the same handle until it despawns or the module releases it.
 
-use bevy::ecs::{entity::Entity, world::World};
-use runtime_consts::sandbox::MAX_MODULE_HANDLES;
+use bevy::ecs::entity::{Entity, EntityHashMap};
+use bevy::ecs::world::World;
+use runtime_consts::sandbox::{MAX_MODULE_FOREIGN_HANDLES, MAX_MODULE_HANDLES};
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use terobit_v1_abi::{
     endpoints,
@@ -31,6 +37,8 @@ pub enum SlotState {
     Reserved,
     /// Bound to a Bevy entity.
     Bound(Entity),
+    /// A read-only handle to an entity another module, or the host, owns.
+    Foreign(Entity),
     /// Generation hit `u32::MAX`, never reused so handles can't wrap.
     Retired,
 }
@@ -42,6 +50,7 @@ impl SlotState {
             SlotState::Pooled => "pooled",
             SlotState::Reserved => "reserved",
             SlotState::Bound(_) => "bound",
+            SlotState::Foreign(_) => "a read-only handle to an entity the module doesn't own",
             SlotState::Retired => "retired",
         }
     }
@@ -76,6 +85,9 @@ pub enum HandleError {
 
     #[snafu(display("module has used every slot index"))]
     SlotSpaceExhausted,
+
+    #[snafu(display("module already holds the max of {max} read-only handles"))]
+    ForeignCapReached { max: u32 },
 }
 
 /// The guest's handle pool couldn't be read or written.
@@ -117,6 +129,9 @@ pub struct HandleTable {
     max_live: u32,
     pool: Vec<Handle>,
     pool_ptr: Option<u32>,
+    /// foreign entity -> its slot
+    foreign: EntityHashMap<u32>,
+    max_foreign: u32,
 }
 
 impl Default for HandleTable {
@@ -135,7 +150,86 @@ impl HandleTable {
             max_live,
             pool: Vec::with_capacity(HANDLE_POOL_CAPACITY),
             pool_ptr: None,
+            foreign: EntityHashMap::default(),
+            max_foreign: MAX_MODULE_FOREIGN_HANDLES,
         }
+    }
+
+    /// A table with custom live and foreign slot caps, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_caps(max_live: u32, max_foreign: u32) -> Self {
+        Self {
+            max_foreign,
+            ..Self::with_max_live(max_live)
+        }
+    }
+
+    /// Number of read-only handles to entities the module doesn't own.
+    pub fn foreign_count(&self) -> usize {
+        self.foreign.len()
+    }
+
+    /// The read-only handle to `entity`, which the module doesn't own: the
+    /// one it already has, or a new one. Fails past the foreign cap or the
+    /// live slot cap.
+    pub fn foreign_handle(&mut self, entity: Entity) -> Result<Handle, HandleError> {
+        if let Some(&slot) = self.foreign.get(&entity)
+            && let Some(entry) = self.slots.get(slot as usize)
+            && entry.state == SlotState::Foreign(entity)
+        {
+            return Ok(Handle {
+                slot,
+                generation: entry.generation,
+            });
+        }
+        ensure!(
+            (self.foreign.len() as u64) < u64::from(self.max_foreign),
+            ForeignCapReachedSnafu {
+                max: self.max_foreign
+            }
+        );
+        let handle = self.allocate()?;
+        self.slot_mut(handle)?.state = SlotState::Foreign(entity);
+        self.foreign.insert(entity, handle.slot);
+        Ok(handle)
+    }
+
+    /// The read-only handle the module already holds to `entity`, if any.
+    pub fn held_foreign(&self, entity: Entity) -> Option<Handle> {
+        let slot = *self.foreign.get(&entity)?;
+        let entry = self.slots.get(slot as usize)?;
+        (entry.state == SlotState::Foreign(entity)).then_some(Handle {
+            slot,
+            generation: entry.generation,
+        })
+    }
+
+    /// The entity a bound or foreign `handle` names. Doesn't check that it
+    /// still exists in the world.
+    pub fn entity_of(&self, handle: Handle) -> Option<Entity> {
+        match self.state(handle)? {
+            SlotState::Bound(entity) | SlotState::Foreign(entity) => Some(entity),
+            _ => None,
+        }
+    }
+
+    /// Frees a foreign `handle`, returning its entity. Any other state is
+    /// rejected and left as is.
+    pub fn release_foreign(&mut self, handle: Handle) -> Result<Entity, HandleError> {
+        let slot = self.slot_mut(handle)?;
+        ensure!(
+            matches!(slot.state, SlotState::Foreign(_)),
+            WrongStateSnafu {
+                slot: handle.slot,
+                state: slot.state.name(),
+                expected: "foreign",
+            }
+        );
+        self.free(handle)?.context(WrongStateSnafu {
+            slot: handle.slot,
+            state: SlotState::Free.name(),
+            expected: "foreign",
+        })
     }
 
     /// Number of slots ever allocated, live or not; every slot index is
@@ -284,22 +378,27 @@ impl HandleTable {
         Ok(entity)
     }
 
-    /// Frees a reserved or bound slot and bumps its generation, returning the
-    /// entity it was bound to. Doesn't despawn anything.
+    /// Frees a reserved, bound or foreign slot and bumps its generation,
+    /// returning the entity it named. Doesn't despawn anything.
     pub fn free(&mut self, handle: Handle) -> Result<Option<Entity>, HandleError> {
         let slot = self.slot_mut(handle)?;
         let entity = match slot.state {
             SlotState::Reserved => None,
             SlotState::Bound(entity) => Some(entity),
+            SlotState::Foreign(entity) => {
+                self.foreign.remove(&entity);
+                Some(entity)
+            }
             state => {
                 return WrongStateSnafu {
                     slot: handle.slot,
                     state: state.name(),
-                    expected: "reserved or bound",
+                    expected: "reserved, bound or foreign",
                 }
                 .fail();
             }
         };
+        let slot = self.slot_mut(handle)?;
 
         match slot.generation.checked_add(1) {
             Some(generation) => {

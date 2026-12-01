@@ -523,6 +523,7 @@ pub(super) fn check_manifest(manifest: &ManifestV1, target: Target) -> Result<()
     );
     // TODO: reject a realm_id other than the one asked for, once realms exist
     // (`WrongRealm`)
+    manifest.physics.validate().context(InvalidPhysicsSnafu)?;
 
     let files = manifest.files.len();
     let mut previous: Option<&str> = None;

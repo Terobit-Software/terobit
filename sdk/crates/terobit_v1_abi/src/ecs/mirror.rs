@@ -100,7 +100,9 @@
 //! [`MIRROR_TOO_MANY_BYTES`] and leaves `len` at 0 until a later sync fits;
 //! the GUEST's reserve export is not called. Neither is ever a trap.
 
-use crate::ecs::components::{camera, color, light, mesh, transform};
+use crate::ecs::components::{
+    body, camera, collider, color, force, light, mesh, transform, velocity,
+};
 
 /// The fixed part of a mirror's header. See the module docs for the table.
 #[repr(C)]
@@ -186,6 +188,11 @@ pub const fn component_size(id: u32) -> Option<usize> {
         color::COLOR_COMPONENT_ID => Some(size_of::<color::Color>()),
         camera::CAMERA_COMPONENT_ID => Some(size_of::<camera::Camera>()),
         light::DIRECTIONAL_LIGHT_COMPONENT_ID => Some(size_of::<light::DirectionalLight>()),
+        body::RIGID_BODY_COMPONENT_ID => Some(size_of::<body::RigidBody>()),
+        collider::COLLIDER_COMPONENT_ID => Some(size_of::<collider::Collider>()),
+        velocity::VELOCITY_COMPONENT_ID => Some(size_of::<velocity::Velocity>()),
+        force::EXTERNAL_FORCE_COMPONENT_ID => Some(size_of::<force::ExternalForce>()),
+        force::EXTERNAL_IMPULSE_COMPONENT_ID => Some(size_of::<force::ExternalImpulse>()),
         _ => None,
     }
 }

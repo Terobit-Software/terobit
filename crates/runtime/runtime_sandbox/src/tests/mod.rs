@@ -20,14 +20,19 @@ use crate::{
 
 mod atomic;
 mod commands;
+mod contacts;
 mod direct;
 mod fuzz;
 mod loader;
 mod mirror;
 mod notices;
 mod pack;
+mod physics;
+mod queries;
 mod render;
+mod stages;
 mod wasm;
+mod watchdog;
 
 const POOL_PTR: u32 = 0;
 
@@ -41,9 +46,35 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        let mut world = World::new();
+        Self::on(World::new())
+    }
+
+    /// A harness whose world also has time and physics, ticked with
+    /// [`Harness::tick`].
+    fn with_physics() -> Self {
+        let mut app = bevy::app::App::new();
+        app.add_plugins((
+            bevy::time::TimePlugin,
+            runtime_physics::PhysicsPlugin::default(),
+        ));
+        app.update();
+        // the schedules and observers are in the world, so they come along
+        Self::on(std::mem::take(app.world_mut()))
+    }
+
+    /// Runs `n` physics ticks.
+    fn tick(&mut self, n: u32) {
+        for _ in 0..n {
+            self.world.run_schedule(bevy::app::FixedUpdate);
+        }
+    }
+
+    fn on(mut world: World) -> Self {
         world.init_resource::<ModuleDespawnLog>();
         world.add_observer(on_module_owned_removed);
+        world.add_observer(crate::owned::on_foreign_held_removed);
+        world.init_resource::<crate::contacts::ContactRouting>();
+        world.add_observer(crate::contacts::on_owned_collider_removed);
         crate::mirror::journal::observe_structure(&mut world);
         let mut state = HostState::new();
         state.handles.set_pool_ptr(Some(POOL_PTR));

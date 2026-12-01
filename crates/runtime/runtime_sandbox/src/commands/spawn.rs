@@ -13,5 +13,6 @@ pub fn plan(planner: &mut Planner, payload: &[u8]) -> Result<Step, RecordError> 
     let (handle, components) = split_handle(payload)?;
     planner.spawn(handle)?;
     let components = decode_components(components).context(BadComponentsSnafu)?;
+    planner.count_inserts(handle, &components)?;
     Ok(Step::Spawn { handle, components })
 }

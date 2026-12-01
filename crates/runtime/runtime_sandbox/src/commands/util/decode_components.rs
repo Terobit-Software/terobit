@@ -28,19 +28,62 @@ use bevy::{
     pbr::{MeshMaterial3d, StandardMaterial},
     transform::components::Transform,
 };
-use snafu::{OptionExt, Snafu, ensure};
+use runtime_physics::{
+    BodyKind, ColliderShape, CollisionGroups, LockedAxes, PhysicsBody, PhysicsCollider,
+    PhysicsExternalForce, PhysicsExternalImpulse, PhysicsValueError, PhysicsVelocity,
+};
+use snafu::{OptionExt, ResultExt, Snafu, ensure};
 use terobit_v1_abi::ecs::components::{
+    body::{
+        self, BODY_KIND_DYNAMIC, BODY_KIND_FIXED, BODY_KIND_KINEMATIC_POSITION,
+        BODY_KIND_KINEMATIC_VELOCITY, LOCK_ALL, LOCK_ROTATION_X, LOCK_ROTATION_Y, LOCK_ROTATION_Z,
+        LOCK_TRANSLATION_X, LOCK_TRANSLATION_Y, LOCK_TRANSLATION_Z, RIGID_BODY_COMPONENT_ID,
+    },
     camera::{self, CAMERA_COMPONENT_ID},
+    collider::{
+        self, COLLIDER_COMPONENT_ID, COLLIDER_SHAPE_CAPSULE, COLLIDER_SHAPE_CUBOID,
+        COLLIDER_SHAPE_CYLINDER, COLLIDER_SHAPE_SPHERE,
+    },
     color::{self, COLOR_COMPONENT_ID},
+    force::{self, EXTERNAL_FORCE_COMPONENT_ID, EXTERNAL_IMPULSE_COMPONENT_ID},
     light::{self, DIRECTIONAL_LIGHT_COMPONENT_ID},
     mesh::{self, MESH_COMPONENT_ID, MESH_SHAPE_CUBOID, MESH_SHAPE_PLANE, MESH_SHAPE_SPHERE},
     transform::{self, TRANSFORM_COMPONENT_ID},
+    velocity::{self, VELOCITY_COMPONENT_ID},
 };
 
 use crate::render::{MeshShape, ModuleColor, ModuleMesh};
 
 /// Size of a component record header (id + data length).
 const RECORD_HEADER_LEN: usize = 8;
+
+// the SDK clamps to the ABI's copy of the physics limits, so a value it
+// builds is never one the host's rejects
+mod same_limits {
+    use runtime_consts::physics as host;
+    use terobit_v1_abi::ecs::components::{body, collider, force, velocity};
+
+    const _: () = assert!(body::MAX_GRAVITY_SCALE == host::MAX_GRAVITY_SCALE);
+    const _: () = assert!(body::MAX_DAMPING == host::MAX_DAMPING);
+    const _: () = assert!(collider::MIN_SHAPE_SIZE == host::MIN_SHAPE_SIZE);
+    const _: () = assert!(collider::MAX_SHAPE_SIZE == host::MAX_SHAPE_SIZE);
+    const _: () = assert!(collider::MIN_DENSITY == host::MIN_DENSITY);
+    const _: () = assert!(collider::MAX_DENSITY == host::MAX_DENSITY);
+    const _: () = assert!(collider::DEFAULT_DENSITY == host::DEFAULT_DENSITY);
+    const _: () = assert!(collider::MAX_FRICTION == host::MAX_FRICTION);
+    const _: () = assert!(collider::DEFAULT_FRICTION == host::DEFAULT_FRICTION);
+    const _: () = assert!(collider::MAX_RESTITUTION == host::MAX_RESTITUTION);
+    const _: () = assert!(velocity::MAX_LINEAR_SPEED == host::MAX_LINEAR_SPEED);
+    const _: () = assert!(velocity::MAX_ANGULAR_SPEED == host::MAX_ANGULAR_SPEED);
+    const _: () = assert!(force::MAX_FORCE == host::MAX_FORCE);
+    const _: () = assert!(force::MAX_IMPULSE == host::MAX_IMPULSE);
+    const _: () = assert!(terobit_v1_abi::ecs::physics::MAX_QUERY_HITS == host::MAX_QUERY_HITS);
+    const _: () = assert!(
+        terobit_v1_abi::ecs::physics::MAX_PHYSICS_QUERIES_PER_STAGE
+            == host::MAX_PHYSICS_QUERIES_PER_STAGE
+    );
+    const _: () = assert!(terobit_v1_abi::ecs::physics::MAX_RAY_LENGTH == host::MAX_RAY_LENGTH);
+}
 
 #[derive(Debug, Snafu)]
 pub enum DecodeComponentsError {
@@ -68,6 +111,26 @@ pub enum DecodeComponentsError {
 
     #[snafu(display("component id list is {len} bytes, not a whole number of 4 byte ids"))]
     MalformedIds { len: usize },
+
+    #[snafu(display("component {id} has unknown {field} {value}"))]
+    UnknownTag {
+        id: u32,
+        field: &'static str,
+        value: u32,
+    },
+
+    #[snafu(display("component {id} has {field} {value:#x}, which sets bits it may not"))]
+    BadBits {
+        id: u32,
+        field: &'static str,
+        value: u32,
+    },
+
+    #[snafu(display("component {id} has size[{index}] set, which its shape doesn't use"))]
+    UnusedSize { id: u32, index: usize },
+
+    #[snafu(display("component {id} has a physics value that isn't allowed"))]
+    Physics { id: u32, source: PhysicsValueError },
 }
 
 /// One component decoded and checked, ready to insert. Holds no assets, so
@@ -87,6 +150,30 @@ pub enum Decoded {
         illuminance: f32,
         shadows: bool,
     },
+    RigidBody(PhysicsBody),
+    Collider(PhysicsCollider),
+    Velocity(PhysicsVelocity),
+    ExternalForce(PhysicsExternalForce),
+    ExternalImpulse(PhysicsExternalImpulse),
+}
+
+/// Writes `value` over the entity's `T` only if they differ, so an unchanged
+/// write is no change: physics doesn't wake a body, re-apply its force or
+/// copy it to mirrors again for it. `false` if the entity has no `T`.
+fn write_physics<
+    T: bevy::ecs::component::Component<Mutability = bevy::ecs::component::Mutable> + PartialEq,
+>(
+    entity: &mut EntityWorldMut,
+    value: T,
+) -> bool {
+    use bevy::ecs::change_detection::DetectChangesMut;
+    match entity.get_mut::<T>() {
+        Some(mut current) => {
+            current.set_if_neq(value);
+            true
+        }
+        None => false,
+    }
 }
 
 impl Decoded {
@@ -134,6 +221,11 @@ impl Decoded {
                 }
                 None => return false,
             },
+            Decoded::RigidBody(body) => return write_physics(entity, body),
+            Decoded::Collider(collider) => return write_physics(entity, collider),
+            Decoded::Velocity(velocity) => return write_physics(entity, velocity),
+            Decoded::ExternalForce(force) => return write_physics(entity, force),
+            Decoded::ExternalImpulse(impulse) => return write_physics(entity, impulse),
         }
         true
     }
@@ -173,6 +265,23 @@ impl Decoded {
                     ..DirectionalLight::default()
                 });
             }
+            // each requires a `Transform`, so an entity without one gets an
+            // identity one
+            Decoded::RigidBody(body) => {
+                entity.insert(body);
+            }
+            Decoded::Collider(collider) => {
+                entity.insert(collider);
+            }
+            Decoded::Velocity(velocity) => {
+                entity.insert(velocity);
+            }
+            Decoded::ExternalForce(force) => {
+                entity.insert(force);
+            }
+            Decoded::ExternalImpulse(impulse) => {
+                entity.insert(impulse);
+            }
         }
     }
 }
@@ -186,6 +295,11 @@ pub enum ComponentKind {
     Color,
     Camera,
     DirectionalLight,
+    RigidBody,
+    Collider,
+    Velocity,
+    ExternalForce,
+    ExternalImpulse,
 }
 
 impl ComponentKind {
@@ -196,6 +310,11 @@ impl ComponentKind {
             COLOR_COMPONENT_ID => ComponentKind::Color,
             CAMERA_COMPONENT_ID => ComponentKind::Camera,
             DIRECTIONAL_LIGHT_COMPONENT_ID => ComponentKind::DirectionalLight,
+            RIGID_BODY_COMPONENT_ID => ComponentKind::RigidBody,
+            COLLIDER_COMPONENT_ID => ComponentKind::Collider,
+            VELOCITY_COMPONENT_ID => ComponentKind::Velocity,
+            EXTERNAL_FORCE_COMPONENT_ID => ComponentKind::ExternalForce,
+            EXTERNAL_IMPULSE_COMPONENT_ID => ComponentKind::ExternalImpulse,
             id => return UnknownComponentSnafu { id }.fail(),
         })
     }
@@ -218,6 +337,21 @@ impl ComponentKind {
             ComponentKind::DirectionalLight => {
                 entity.remove::<DirectionalLight>();
             }
+            ComponentKind::RigidBody => {
+                entity.remove::<PhysicsBody>();
+            }
+            ComponentKind::Collider => {
+                entity.remove::<PhysicsCollider>();
+            }
+            ComponentKind::Velocity => {
+                entity.remove::<PhysicsVelocity>();
+            }
+            ComponentKind::ExternalForce => {
+                entity.remove::<PhysicsExternalForce>();
+            }
+            ComponentKind::ExternalImpulse => {
+                entity.remove::<PhysicsExternalImpulse>();
+            }
         }
     }
 
@@ -229,6 +363,11 @@ impl ComponentKind {
             ComponentKind::Color => COLOR_COMPONENT_ID,
             ComponentKind::Camera => CAMERA_COMPONENT_ID,
             ComponentKind::DirectionalLight => DIRECTIONAL_LIGHT_COMPONENT_ID,
+            ComponentKind::RigidBody => RIGID_BODY_COMPONENT_ID,
+            ComponentKind::Collider => COLLIDER_COMPONENT_ID,
+            ComponentKind::Velocity => VELOCITY_COMPONENT_ID,
+            ComponentKind::ExternalForce => EXTERNAL_FORCE_COMPONENT_ID,
+            ComponentKind::ExternalImpulse => EXTERNAL_IMPULSE_COMPONENT_ID,
         }
     }
 
@@ -240,6 +379,11 @@ impl ComponentKind {
             ComponentKind::Color => size_of::<color::Color>(),
             ComponentKind::Camera => size_of::<camera::Camera>(),
             ComponentKind::DirectionalLight => size_of::<light::DirectionalLight>(),
+            ComponentKind::RigidBody => size_of::<body::RigidBody>(),
+            ComponentKind::Collider => size_of::<collider::Collider>(),
+            ComponentKind::Velocity => size_of::<velocity::Velocity>(),
+            ComponentKind::ExternalForce => size_of::<force::ExternalForce>(),
+            ComponentKind::ExternalImpulse => size_of::<force::ExternalImpulse>(),
         }
     }
 
@@ -257,6 +401,13 @@ impl ComponentKind {
                 world.component_id::<Projection>(),
             ],
             ComponentKind::DirectionalLight => vec![world.component_id::<DirectionalLight>()],
+            ComponentKind::RigidBody => vec![world.component_id::<PhysicsBody>()],
+            ComponentKind::Collider => vec![world.component_id::<PhysicsCollider>()],
+            ComponentKind::Velocity => vec![world.component_id::<PhysicsVelocity>()],
+            ComponentKind::ExternalForce => vec![world.component_id::<PhysicsExternalForce>()],
+            ComponentKind::ExternalImpulse => {
+                vec![world.component_id::<PhysicsExternalImpulse>()]
+            }
         }
     }
 
@@ -271,6 +422,11 @@ impl ComponentKind {
                     && matches!(entity.get::<Projection>(), Some(Projection::Perspective(_)))
             }
             ComponentKind::DirectionalLight => entity.contains::<DirectionalLight>(),
+            ComponentKind::RigidBody => entity.contains::<PhysicsBody>(),
+            ComponentKind::Collider => entity.contains::<PhysicsCollider>(),
+            ComponentKind::Velocity => entity.contains::<PhysicsVelocity>(),
+            ComponentKind::ExternalForce => entity.contains::<PhysicsExternalForce>(),
+            ComponentKind::ExternalImpulse => entity.contains::<PhysicsExternalImpulse>(),
         }
     }
 
@@ -302,6 +458,26 @@ impl ComponentKind {
             }
             ComponentKind::DirectionalLight => match entity.get::<DirectionalLight>() {
                 Some(l) => push(out, encode_light(l)),
+                None => return false,
+            },
+            ComponentKind::RigidBody => match entity.get::<PhysicsBody>() {
+                Some(b) => push(out, encode_body(b)),
+                None => return false,
+            },
+            ComponentKind::Collider => match entity.get::<PhysicsCollider>() {
+                Some(c) => push(out, encode_collider(c)),
+                None => return false,
+            },
+            ComponentKind::Velocity => match entity.get::<PhysicsVelocity>() {
+                Some(v) => push(out, encode_velocity(v)),
+                None => return false,
+            },
+            ComponentKind::ExternalForce => match entity.get::<PhysicsExternalForce>() {
+                Some(f) => push(out, encode_force(f)),
+                None => return false,
+            },
+            ComponentKind::ExternalImpulse => match entity.get::<PhysicsExternalImpulse>() {
+                Some(i) => push(out, encode_impulse(i)),
                 None => return false,
             },
         }
@@ -355,6 +531,98 @@ pub fn encode_light(l: &DirectionalLight) -> light::DirectionalLight {
     }
 }
 
+/// `(ABI bit, translation or rotation, axis)` for each locked axis.
+const LOCK_BITS: [(u32, bool, usize); 6] = [
+    (LOCK_TRANSLATION_X, true, 0),
+    (LOCK_TRANSLATION_Y, true, 1),
+    (LOCK_TRANSLATION_Z, true, 2),
+    (LOCK_ROTATION_X, false, 0),
+    (LOCK_ROTATION_Y, false, 1),
+    (LOCK_ROTATION_Z, false, 2),
+];
+
+/// A rigid body in the ABI layout.
+pub fn encode_body(b: &PhysicsBody) -> body::RigidBody {
+    let kind = match b.kind() {
+        BodyKind::Dynamic => BODY_KIND_DYNAMIC,
+        BodyKind::Fixed => BODY_KIND_FIXED,
+        BodyKind::KinematicPosition => BODY_KIND_KINEMATIC_POSITION,
+        BodyKind::KinematicVelocity => BODY_KIND_KINEMATIC_VELOCITY,
+    };
+    let locks = b.locked_axes();
+    let locked_axes = LOCK_BITS
+        .iter()
+        .filter(|(_, translation, axis)| {
+            if *translation {
+                locks.translation[*axis]
+            } else {
+                locks.rotation[*axis]
+            }
+        })
+        .fold(0, |bits, (bit, ..)| bits | bit);
+    body::RigidBody {
+        kind,
+        gravity_scale: b.gravity_scale(),
+        linear_damping: b.linear_damping(),
+        angular_damping: b.angular_damping(),
+        locked_axes,
+        ccd: u32::from(b.ccd()),
+        can_sleep: u32::from(b.can_sleep()),
+    }
+}
+
+/// A collider in the ABI layout; size parts the shape doesn't use are 0.
+pub fn encode_collider(c: &PhysicsCollider) -> collider::Collider {
+    let (shape, size) = match c.shape() {
+        ColliderShape::Cuboid { half_extents } => (COLLIDER_SHAPE_CUBOID, half_extents),
+        ColliderShape::Sphere { radius } => (COLLIDER_SHAPE_SPHERE, [radius, 0.0, 0.0]),
+        ColliderShape::Capsule {
+            half_height,
+            radius,
+        } => (COLLIDER_SHAPE_CAPSULE, [half_height, radius, 0.0]),
+        ColliderShape::Cylinder {
+            half_height,
+            radius,
+        } => (COLLIDER_SHAPE_CYLINDER, [half_height, radius, 0.0]),
+    };
+    let groups = c.groups();
+    collider::Collider {
+        shape,
+        size,
+        density: c.density(),
+        friction: c.friction(),
+        restitution: c.restitution(),
+        sensor: u32::from(c.sensor()),
+        memberships: groups.memberships,
+        filter: groups.filter,
+        report_events: u32::from(c.report_events()),
+    }
+}
+
+/// A velocity in the ABI layout.
+pub fn encode_velocity(v: &PhysicsVelocity) -> velocity::Velocity {
+    velocity::Velocity {
+        linear: v.linear(),
+        angular: v.angular(),
+    }
+}
+
+/// A force in the ABI layout.
+pub fn encode_force(f: &PhysicsExternalForce) -> force::ExternalForce {
+    force::ExternalForce {
+        force: f.force(),
+        torque: f.torque(),
+    }
+}
+
+/// An impulse in the ABI layout.
+pub fn encode_impulse(i: &PhysicsExternalImpulse) -> force::ExternalImpulse {
+    force::ExternalImpulse {
+        linear: i.linear(),
+        angular: i.angular(),
+    }
+}
+
 /// Decodes and checks every component in `payload`. Fails on the first
 /// malformed, wrong sized, out of range or unknown component.
 pub fn decode_components(mut payload: &[u8]) -> Result<Vec<Decoded>, DecodeComponentsError> {
@@ -392,9 +660,18 @@ pub fn decode_component(id: u32, data: &[u8]) -> Result<Decoded, DecodeComponent
                 translation.is_finite() && scale.is_finite(),
                 InvalidTransformSnafu { id }
             );
-            let rotation = Vec4::from_array(t.rotation)
-                .try_normalize()
-                .context(InvalidTransformSnafu { id })?;
+            // a rotation that is already unit length (as the HOST hands
+            // them out) is kept bit for bit, so writing back an unchanged
+            // Transform is no change: physics would take a renormalized one
+            // as a teleport
+            let rotation = Vec4::from_array(t.rotation);
+            let rotation = if rotation.is_finite() && rotation.is_normalized() {
+                rotation
+            } else {
+                rotation
+                    .try_normalize()
+                    .context(InvalidTransformSnafu { id })?
+            };
             Decoded::Transform(Transform {
                 translation,
                 rotation: Quat::from_vec4(rotation),
@@ -449,8 +726,127 @@ pub fn decode_component(id: u32, data: &[u8]) -> Result<Decoded, DecodeComponent
                 shadows: l.shadows == 1,
             }
         }
+        RIGID_BODY_COMPONENT_ID => Decoded::RigidBody(decode_body(id, read(id, data)?)?),
+        COLLIDER_COMPONENT_ID => Decoded::Collider(decode_collider(id, read(id, data)?)?),
+        VELOCITY_COMPONENT_ID => {
+            let v: velocity::Velocity = read(id, data)?;
+            Decoded::Velocity(
+                PhysicsVelocity::new(v.linear, v.angular).context(PhysicsSnafu { id })?,
+            )
+        }
+        EXTERNAL_FORCE_COMPONENT_ID => {
+            let f: force::ExternalForce = read(id, data)?;
+            Decoded::ExternalForce(
+                PhysicsExternalForce::new(f.force, f.torque).context(PhysicsSnafu { id })?,
+            )
+        }
+        EXTERNAL_IMPULSE_COMPONENT_ID => {
+            let i: force::ExternalImpulse = read(id, data)?;
+            Decoded::ExternalImpulse(
+                PhysicsExternalImpulse::new(i.linear, i.angular).context(PhysicsSnafu { id })?,
+            )
+        }
         id => return UnknownComponentSnafu { id }.fail(),
     })
+}
+
+/// A `u32` that must be 0 or 1.
+fn flag(id: u32, field: &'static str, value: u32) -> Result<bool, DecodeComponentsError> {
+    ensure!(value <= 1, BadBitsSnafu { id, field, value });
+    Ok(value == 1)
+}
+
+/// Checks a rigid body through [`PhysicsBody`]'s constructors, the one set
+/// of rules for host and module bodies.
+fn decode_body(id: u32, b: body::RigidBody) -> Result<PhysicsBody, DecodeComponentsError> {
+    let kind = match b.kind {
+        BODY_KIND_DYNAMIC => BodyKind::Dynamic,
+        BODY_KIND_FIXED => BodyKind::Fixed,
+        BODY_KIND_KINEMATIC_POSITION => BodyKind::KinematicPosition,
+        BODY_KIND_KINEMATIC_VELOCITY => BodyKind::KinematicVelocity,
+        value => {
+            return UnknownTagSnafu {
+                id,
+                field: "body kind",
+                value,
+            }
+            .fail();
+        }
+    };
+    ensure!(
+        b.locked_axes & !LOCK_ALL == 0,
+        BadBitsSnafu {
+            id,
+            field: "locked axes",
+            value: b.locked_axes
+        }
+    );
+    let mut locks = LockedAxes::default();
+    for (bit, translation, axis) in LOCK_BITS {
+        let locked = b.locked_axes & bit != 0;
+        if translation {
+            locks.translation[axis] = locked;
+        } else {
+            locks.rotation[axis] = locked;
+        }
+    }
+    let ccd = flag(id, "ccd", b.ccd)?;
+    let can_sleep = flag(id, "can sleep", b.can_sleep)?;
+    let body = PhysicsBody::new(kind)
+        .with_gravity_scale(b.gravity_scale)
+        .and_then(|body| body.with_damping(b.linear_damping, b.angular_damping))
+        .context(PhysicsSnafu { id })?;
+    Ok(body
+        .with_locked_axes(locks)
+        .with_ccd(ccd)
+        .with_can_sleep(can_sleep))
+}
+
+/// Checks a collider through [`PhysicsCollider`]'s constructors. Size parts
+/// the shape doesn't use must be exactly 0 (not -0), so one value has one
+/// encoding.
+fn decode_collider(
+    id: u32,
+    c: collider::Collider,
+) -> Result<PhysicsCollider, DecodeComponentsError> {
+    let [x, y, z] = c.size;
+    let used = match c.shape {
+        COLLIDER_SHAPE_CUBOID => 3,
+        COLLIDER_SHAPE_SPHERE => 1,
+        COLLIDER_SHAPE_CAPSULE | COLLIDER_SHAPE_CYLINDER => 2,
+        value => {
+            return UnknownTagSnafu {
+                id,
+                field: "collider shape",
+                value,
+            }
+            .fail();
+        }
+    };
+    for (index, part) in c.size.iter().enumerate().skip(used) {
+        ensure!(part.to_bits() == 0, UnusedSizeSnafu { id, index });
+    }
+    let sensor = flag(id, "sensor", c.sensor)?;
+    let report_events = flag(id, "report_events", c.report_events)?;
+    let shape = match c.shape {
+        COLLIDER_SHAPE_CUBOID => PhysicsCollider::cuboid(x, y, z),
+        COLLIDER_SHAPE_SPHERE => PhysicsCollider::sphere(x),
+        COLLIDER_SHAPE_CAPSULE => PhysicsCollider::capsule(x, y),
+        _ => PhysicsCollider::cylinder(x, y),
+    };
+    let collider = shape
+        .and_then(|s| s.with_density(c.density))
+        .and_then(|s| s.with_friction(c.friction))
+        .and_then(|s| s.with_restitution(c.restitution))
+        .context(PhysicsSnafu { id })?;
+    // every pair of masks is valid
+    Ok(collider
+        .with_sensor(sensor)
+        .with_report_events(report_events)
+        .with_groups(CollisionGroups {
+            memberships: c.memberships,
+            filter: c.filter,
+        }))
 }
 
 /// Decodes a `REMOVE` payload's list of `u32` (LE) component ids. Fails if the

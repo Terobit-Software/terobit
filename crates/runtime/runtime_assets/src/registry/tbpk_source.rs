@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use snafu::{OptionExt, ResultExt, Snafu};
 
-use crate::pack::{AssetHandle, Target};
+use crate::pack::{AssetHandle, PhysicsV1, Target};
 use crate::{ManifestSource, PackReadError, TbpkArchive};
 
 /// a file the loaded pack couldn't give
@@ -63,6 +63,8 @@ pub struct TbpkSource {
     assets: HashMap<String, String>,
     /// module id to pack path
     modules: HashMap<String, String>,
+    /// the realm's physics settings, the defaults when nothing is loaded
+    physics: PhysicsV1,
 }
 
 impl TbpkSource {
@@ -86,6 +88,7 @@ impl TbpkSource {
                 .modules_for(target)
                 .map(|(id, path)| (id.clone(), path.clone()))
                 .collect(),
+            physics: manifest.get_physics(),
         }
     }
 
@@ -109,11 +112,20 @@ impl TbpkSource {
             .iter()
             .filter_map(|m| Some((m.id.clone(), path_of(m.file)?)))
             .collect();
+        // `TbpkArchive::open` checked the settings are in range
+        let physics = manifest.physics;
         Self {
             backend: Backend::Archive(archive),
             assets,
             modules,
+            physics,
         }
+    }
+
+    /// the realm's physics settings. checked when the pack or dev directory
+    /// was read, the defaults when nothing is loaded
+    pub fn physics(&self) -> PhysicsV1 {
+        self.physics
     }
 
     /// the pack path of an asset
@@ -250,7 +262,13 @@ mod tests {
             },
             assets: HashMap::new(),
             modules: HashMap::new(),
+            physics: PhysicsV1::default(),
         }
+    }
+
+    #[test]
+    fn nothing_loaded_has_the_default_physics() {
+        assert_eq!(TbpkSource::default().physics(), PhysicsV1::default());
     }
 
     #[test]

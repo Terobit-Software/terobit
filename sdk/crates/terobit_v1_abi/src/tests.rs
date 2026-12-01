@@ -8,7 +8,9 @@ extern crate std;
 use std::collections::HashSet;
 
 use crate::commands::*;
-use crate::ecs::components::{camera, color, light, mesh, transform};
+use crate::ecs::components::{
+    body, camera, collider, color, force, light, mesh, transform, velocity,
+};
 use crate::ecs::direct::*;
 use crate::ecs::mirror::*;
 use crate::endpoints::*;
@@ -35,6 +37,10 @@ fn entrypoint_names_never_change() {
         (
             DESPAWN_NOTICES_PTR_ENDPOINT,
             "_terobit_v1_despawn_notices_ptr",
+        ),
+        (
+            CONTACT_NOTICES_PTR_ENDPOINT,
+            "_terobit_v1_contact_notices_ptr",
         ),
         (MIRROR_RESERVE_ENDPOINT, "_terobit_v1_mirror_reserve"),
     ];
@@ -64,8 +70,10 @@ fn command_statuses_never_change_and_zero_is_ok() {
         STATUS_ENTITY_GONE,
         STATUS_BAD_COMPONENT,
         STATUS_UNKNOWN_COMPONENT,
+        STATUS_LIMIT_REACHED,
+        STATUS_READ_ONLY_HANDLE,
     ];
-    assert_eq!(statuses, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(statuses, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     assert_eq!(CommandStatus::OK.code, STATUS_OK);
     assert_eq!(NO_RECORD, u32::MAX);
 }
@@ -109,13 +117,148 @@ fn component_ids_never_change_and_unknown_ids_have_no_size() {
     assert_eq!(color::COLOR_COMPONENT_ID, 3);
     assert_eq!(camera::CAMERA_COMPONENT_ID, 4);
     assert_eq!(light::DIRECTIONAL_LIGHT_COMPONENT_ID, 5);
-    for id in 1..=5 {
+    assert_eq!(body::RIGID_BODY_COMPONENT_ID, 6);
+    assert_eq!(collider::COLLIDER_COMPONENT_ID, 7);
+    assert_eq!(velocity::VELOCITY_COMPONENT_ID, 8);
+    assert_eq!(force::EXTERNAL_FORCE_COMPONENT_ID, 9);
+    assert_eq!(force::EXTERNAL_IMPULSE_COMPONENT_ID, 10);
+    for id in 1..=10 {
         let size = component_size(id).unwrap();
-        assert!(size > 0 && size % 4 == 0, "{id}: {size}");
+        assert!(size > 0 && size.is_multiple_of(4), "{id}: {size}");
     }
-    for id in [0, 6, 7, 100, u32::MAX / 2, u32::MAX] {
+    for id in [0, 11, 12, 100, u32::MAX / 2, u32::MAX] {
         assert_eq!(component_size(id), None, "{id}");
     }
+}
+
+#[test]
+fn physics_component_layouts_never_change() {
+    use core::mem::{align_of, offset_of, size_of};
+
+    assert_eq!(component_size(6), Some(28));
+    assert_eq!(component_size(7), Some(44));
+    for id in 8..=10 {
+        assert_eq!(component_size(id), Some(24), "{id}");
+    }
+    assert_eq!(size_of::<body::RigidBody>(), 28);
+    assert_eq!(align_of::<body::RigidBody>(), 4);
+    assert_eq!(offset_of!(body::RigidBody, kind), 0);
+    assert_eq!(offset_of!(body::RigidBody, gravity_scale), 4);
+    assert_eq!(offset_of!(body::RigidBody, linear_damping), 8);
+    assert_eq!(offset_of!(body::RigidBody, angular_damping), 12);
+    assert_eq!(offset_of!(body::RigidBody, locked_axes), 16);
+    assert_eq!(offset_of!(body::RigidBody, ccd), 20);
+    assert_eq!(offset_of!(body::RigidBody, can_sleep), 24);
+
+    assert_eq!(size_of::<collider::Collider>(), 44);
+    assert_eq!(align_of::<collider::Collider>(), 4);
+    assert_eq!(offset_of!(collider::Collider, shape), 0);
+    assert_eq!(offset_of!(collider::Collider, size), 4);
+    assert_eq!(offset_of!(collider::Collider, density), 16);
+    assert_eq!(offset_of!(collider::Collider, friction), 20);
+    assert_eq!(offset_of!(collider::Collider, restitution), 24);
+    assert_eq!(offset_of!(collider::Collider, sensor), 28);
+    assert_eq!(offset_of!(collider::Collider, memberships), 32);
+    assert_eq!(offset_of!(collider::Collider, filter), 36);
+    assert_eq!(offset_of!(collider::Collider, report_events), 40);
+
+    assert_eq!(offset_of!(velocity::Velocity, linear), 0);
+    assert_eq!(offset_of!(velocity::Velocity, angular), 12);
+    assert_eq!(offset_of!(force::ExternalForce, force), 0);
+    assert_eq!(offset_of!(force::ExternalForce, torque), 12);
+    assert_eq!(offset_of!(force::ExternalImpulse, linear), 0);
+    assert_eq!(offset_of!(force::ExternalImpulse, angular), 12);
+}
+
+#[test]
+fn query_layouts_flags_and_codes_never_change() {
+    use crate::ecs::physics::*;
+    use core::mem::offset_of;
+
+    assert_eq!(QUERY_REQUEST_LEN, 80);
+    assert_eq!(offset_of!(QueryRequest, position), 0);
+    assert_eq!(offset_of!(QueryRequest, rotation), 12);
+    assert_eq!(offset_of!(QueryRequest, direction), 28);
+    assert_eq!(offset_of!(QueryRequest, max_distance), 40);
+    assert_eq!(offset_of!(QueryRequest, shape), 44);
+    assert_eq!(offset_of!(QueryRequest, size), 48);
+    assert_eq!(offset_of!(QueryRequest, memberships), 60);
+    assert_eq!(offset_of!(QueryRequest, filter), 64);
+    assert_eq!(offset_of!(QueryRequest, flags), 68);
+    assert_eq!(offset_of!(QueryRequest, exclude), 72);
+
+    assert_eq!(QUERY_HIT_LEN, 40);
+    assert_eq!(offset_of!(QueryHit, handle), 0);
+    assert_eq!(offset_of!(QueryHit, flags), 8);
+    assert_eq!(offset_of!(QueryHit, point), 12);
+    assert_eq!(offset_of!(QueryHit, normal), 24);
+    assert_eq!(offset_of!(QueryHit, distance), 36);
+
+    assert_eq!(
+        [QUERY_FLAG_SENSORS, QUERY_FLAG_HOLLOW, QUERY_FLAG_EXCLUDE],
+        [1, 2, 4]
+    );
+    assert_eq!(QUERY_FLAG_ALL, 7);
+    assert_eq!([HIT_FOREIGN, HIT_HANDLE_REFUSED], [1, 2]);
+    assert_eq!(
+        [
+            QUERY_OUT_OF_BOUNDS,
+            QUERY_BAD_REQUEST,
+            QUERY_BUFFER_TOO_SMALL,
+            QUERY_LIMIT_REACHED,
+            QUERY_UNAVAILABLE
+        ],
+        [-1, -2, -3, -4, -5]
+    );
+    assert_eq!(
+        [
+            HANDLE_OUT_OF_BOUNDS,
+            HANDLE_BAD_LENGTH,
+            HANDLE_UNKNOWN_COMPONENT,
+            HANDLE_STALE,
+            HANDLE_NOT_FOREIGN,
+            HANDLE_UNAVAILABLE
+        ],
+        [-1, -2, -3, -4, -5, -6]
+    );
+    assert!(NULL_HANDLE.is_null());
+    assert!(!Handle::default().is_null());
+    assert_eq!(NULL_HANDLE.to_le_bytes(), [0xff; 8]);
+}
+
+#[test]
+fn physics_component_constants_never_change() {
+    use body::*;
+    use collider::*;
+
+    assert_eq!(
+        [
+            BODY_KIND_DYNAMIC,
+            BODY_KIND_FIXED,
+            BODY_KIND_KINEMATIC_POSITION,
+            BODY_KIND_KINEMATIC_VELOCITY
+        ],
+        [0, 1, 2, 3]
+    );
+    assert_eq!(
+        [
+            COLLIDER_SHAPE_CUBOID,
+            COLLIDER_SHAPE_SPHERE,
+            COLLIDER_SHAPE_CAPSULE,
+            COLLIDER_SHAPE_CYLINDER
+        ],
+        [0, 1, 2, 3]
+    );
+    let locks = [
+        LOCK_TRANSLATION_X,
+        LOCK_TRANSLATION_Y,
+        LOCK_TRANSLATION_Z,
+        LOCK_ROTATION_X,
+        LOCK_ROTATION_Y,
+        LOCK_ROTATION_Z,
+    ];
+    assert_eq!(locks, [1, 2, 4, 8, 16, 32]);
+    assert_eq!(locks.iter().fold(0, |all, bit| all | bit), LOCK_ALL);
 }
 
 #[test]
@@ -156,6 +299,46 @@ fn empty_pool_and_notices_are_all_zero() {
     );
     assert_eq!(HANDLE_POOL_CAPACITY, 256);
     assert_eq!(DESPAWN_NOTICE_CAPACITY, 64);
+    assert!(
+        bytemuck::bytes_of(&ContactNotices::EMPTY)
+            .iter()
+            .all(|b| *b == 0)
+    );
+}
+
+#[test]
+fn contact_notice_layouts_kinds_and_flags_never_change() {
+    use core::mem::offset_of;
+
+    assert_eq!(CONTACT_NOTICE_CAPACITY, 128);
+    assert_eq!(CONTACT_EVENT_LEN, 48);
+    assert_eq!(align_of::<ContactEvent>(), 4);
+    assert_eq!(offset_of!(ContactEvent, kind), 0);
+    assert_eq!(offset_of!(ContactEvent, flags), 4);
+    assert_eq!(offset_of!(ContactEvent, this), 8);
+    assert_eq!(offset_of!(ContactEvent, other), 16);
+    assert_eq!(offset_of!(ContactEvent, point), 24);
+    assert_eq!(offset_of!(ContactEvent, normal), 36);
+
+    assert_eq!(CONTACT_NOTICES_LEN, 6_156);
+    assert_eq!(align_of::<ContactNotices>(), 4);
+    assert_eq!(offset_of!(ContactNotices, count), 0);
+    assert_eq!(offset_of!(ContactNotices, overflow), 4);
+    assert_eq!(offset_of!(ContactNotices, dropped), 8);
+    assert_eq!(offset_of!(ContactNotices, events), 12);
+
+    assert_eq!((CONTACT_STARTED, CONTACT_STOPPED), (0, 1));
+    assert_eq!(
+        [
+            CONTACT_SENSOR,
+            CONTACT_REMOVED,
+            CONTACT_OTHER_FOREIGN,
+            CONTACT_OTHER_REFUSED,
+            CONTACT_HAS_POINT
+        ],
+        [1, 2, 4, 8, 16]
+    );
+    assert_eq!(CONTACT_FLAG_ALL, 31);
 }
 
 #[test]

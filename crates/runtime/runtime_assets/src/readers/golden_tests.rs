@@ -110,6 +110,8 @@ struct ManifestExpect {
     owner_id: u64,
     access: String,
     pack_version: u32,
+    tick_rate: u32,
+    gravity: [f32; 3],
     index_len: u64,
     index_hash: String,
     files: Vec<FileEntryExpect>,
@@ -138,6 +140,8 @@ impl ManifestExpect {
             owner_id: manifest.owner_id,
             access: format!("{:?}", manifest.access),
             pack_version: manifest.pack_version,
+            tick_rate: manifest.physics.tick_rate,
+            gravity: manifest.physics.gravity,
             index_len: manifest.index.len,
             index_hash: hex(&manifest.index.hash),
             files: manifest
@@ -425,6 +429,7 @@ mod regenerate {
         std::fs::write(
             dir.join("manifest.toml"),
             "realm_id = 7\nowner_id = 9\npack_version = 3\naccess = \"free\"\n\
+             [physics]\ntick_rate = 120\ngravity = [0.5, -20.0, 0.25]\n\
              [assets]\n\
              \"self:text\" = \"text/golden.txt\"\n\
              \"self:noise\" = \"noise.bin\"\n\

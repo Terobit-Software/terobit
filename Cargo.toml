@@ -16,6 +16,7 @@ members = [
     "crates/runtime/runtime_assets",
     "crates/runtime/runtime_core",
     "crates/runtime/runtime_logging",
+    "crates/runtime/runtime_physics",
     "crates/runtime/runtime_run_flags",
     "crates/runtime/runtime_sandbox",
     "crates/runtime/runtime_consts",
@@ -28,13 +29,15 @@ members = [
     # examples
     "tests/examples/source_to_tbpk/hello_world1/modules/client/main",
     "tests/examples/source_to_tbpk/hello_cubes1/modules/client/main",
+    "tests/examples/source_to_tbpk/physics_cubes1/modules/client/main",
+    "tests/examples/source_to_tbpk/physics_cubes1/modules/client/neighbor",
 
     # tooling
     "xtask",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.0.1"
 publish = false
 
 [workspace.dependencies]
@@ -71,6 +74,16 @@ quote = "1.0.47"
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
 # fuzzing only, see fuzz/README.md
 arbitrary = { version = "1.4.2", features = ["derive"] }
+# physics engine, see docs/PHYSICS.md. default features only (dim3, f32, std)
+rapier3d = "0.36.1"
+# runtime_physics uses the bevy crates it needs directly, so it can't pull in
+# rendering. the same version as `bevy`, features left to the facade
+bevy_app = { version = "0.20.1", default-features = false, features = ["std"] }
+bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
+bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
+# bevy-support: the `Transform` component and `TransformSystems`
+bevy_transform = { version = "0.20.1", default-features = false, features = ["std", "bevy-support"] }
+bevy_math = { version = "0.20.1", default-features = false, features = ["std"] }
 # benches only
 criterion = { version = "0.7.0", default-features = false, features = ["cargo_bench_support"] }
 
@@ -81,6 +94,7 @@ runtime_run_flags = { path = "crates/runtime/runtime_run_flags" }
 runtime_assets = { path = "crates/runtime/runtime_assets" }
 runtime_sandbox = { path = "crates/runtime/runtime_sandbox" }
 runtime_consts = { path = "crates/runtime/runtime_consts" }
+runtime_physics = { path = "crates/runtime/runtime_physics" }
 client_consts = { path = "crates/client/client_consts" }
 client_dev = { path = "crates/client/client_dev" }
 terobit_v1 = { path = "sdk/terobit_v1" }

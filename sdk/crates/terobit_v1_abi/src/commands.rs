@@ -172,3 +172,11 @@ pub const STATUS_ENTITY_GONE: u32 = 7;
 pub const STATUS_BAD_COMPONENT: u32 = 8;
 /// A component id isn't one this HOST knows.
 pub const STATUS_UNKNOWN_COMPONENT: u32 = 9;
+/// Applying the buffer would give the module more rigid bodies than
+/// `MAX_MODULE_BODIES` (1,024) or more colliders than `MAX_MODULE_COLLIDERS`
+/// (2,048), or all modules together more than four times that. Counted
+/// record by record, as the buffer would apply.
+pub const STATUS_LIMIT_REACHED: u32 = 10;
+/// A `SPAWN`, `DESPAWN`, `INSERT` or `REMOVE` names a read-only handle: one a
+/// physics query gave the module for an entity it doesn't own.
+pub const STATUS_READ_ONLY_HANDLE: u32 = 11;

@@ -134,7 +134,8 @@ pub(crate) fn open(root: &Path, path: &str) -> Result<(File, u64), DevFileError>
     Ok((file, opened.len()))
 }
 
-/// the size of the regular file `path` inside `root`
+/// the size of the regular file `path` inside `root`. only the writer needs it
+#[cfg(any(test, feature = "writer"))]
 pub(crate) fn len(root: &Path, path: &str) -> Result<u64, DevFileError> {
     open(root, path).map(|(_, len)| len)
 }

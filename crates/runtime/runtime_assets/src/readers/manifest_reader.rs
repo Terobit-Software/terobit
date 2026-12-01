@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
 
-use crate::pack::{Access, AssetHandle, HandleError, PathError, Target, validate_path};
+use crate::pack::{
+    Access, AssetHandle, HandleError, PathError, PhysicsSettingsError, PhysicsV1, Target,
+    validate_path,
+};
 #[cfg(feature = "writer")]
 use crate::pack::{AssetEntry, FileEntry, IndexRef, ManifestV1, ModuleEntry};
 
@@ -18,15 +21,66 @@ pub struct ManifestSource {
     owner_id: u64,
     pack_version: u32,
     access: Access,
+    /// the realm's `[physics]` table. missing, or missing fields, take the
+    /// defaults
+    #[serde(default, deserialize_with = "table")]
+    physics: PhysicsSource,
     #[serde(default)]
     assets: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "table")]
     client: SideAssets,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "table")]
     server: SideAssets,
     /// directory the manifest was read from, asset paths are relative to it
     #[serde(skip)]
     root: PathBuf,
+}
+
+/// the `[physics]` table as written. the pack type `PhysicsV1` can't parse it
+/// directly: serde reads a fixed size array by taking that many elements, and
+/// toml doesn't complain about the rest, so `gravity = [0, -9.81, 0, 5]`
+/// would load with the 5 silently dropped
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields, default)]
+struct PhysicsSource {
+    tick_rate: u32,
+    #[serde(deserialize_with = "three_numbers")]
+    gravity: [f32; 3],
+}
+
+impl Default for PhysicsSource {
+    fn default() -> Self {
+        let PhysicsV1 { tick_rate, gravity } = PhysicsV1::default();
+        Self { tick_rate, gravity }
+    }
+}
+
+impl From<PhysicsSource> for PhysicsV1 {
+    fn from(PhysicsSource { tick_rate, gravity }: PhysicsSource) -> Self {
+        Self { tick_rate, gravity }
+    }
+}
+
+/// a toml table and nothing else. serde also builds a struct from an array,
+/// taking fields in order, so without this `client = []` and `physics = []`
+/// would load as empty tables, and `physics = [30, [0, -1, 0]]` as one
+fn table<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let table = toml::Table::deserialize(deserializer)?;
+    toml::Value::Table(table)
+        .try_into()
+        .map_err(serde::de::Error::custom)
+}
+
+/// exactly three numbers, `[x, y, z]`
+fn three_numbers<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<[f32; 3], D::Error> {
+    let values = Vec::<f32>::deserialize(deserializer)?;
+    <[f32; 3]>::try_from(values.as_slice()).map_err(|_| {
+        serde::de::Error::invalid_length(values.len(), &"exactly 3 numbers, [x, y, z]")
+    })
 }
 
 #[derive(Deserialize, Default)]
@@ -81,6 +135,9 @@ pub enum ManifestValidateError {
 
     #[snafu(display("`owner_id` is 0, but owner ids start at 1"))]
     ZeroOwnerId,
+
+    #[snafu(display("the [physics] table is out of range"))]
+    Physics { source: PhysicsSettingsError },
 
     #[snafu(display("asset id `{id}` in [{table}] is not a valid handle"))]
     InvalidHandle {
@@ -180,6 +237,10 @@ impl ManifestSource {
             manifest.realm_id, manifest.owner_id, manifest.pack_version, manifest.access
         );
         debug!(
+            "Manifest physics: {} Hz, gravity {:?}",
+            manifest.physics.tick_rate, manifest.physics.gravity
+        );
+        debug!(
             "Manifest has {} shared assets, {} client assets, {} client modules, {} server assets, {} server modules",
             manifest.assets.len(),
             manifest.client.assets.len(),
@@ -195,6 +256,9 @@ impl ManifestSource {
     fn validate(&self) -> Result<(), ManifestValidateError> {
         ensure!(self.realm_id != 0, ZeroRealmIdSnafu);
         ensure!(self.owner_id != 0, ZeroOwnerIdSnafu);
+        PhysicsV1::from(self.physics)
+            .validate()
+            .context(PhysicsSnafu)?;
 
         for (table, entries) in [
             ("assets", &self.assets),
@@ -239,6 +303,11 @@ impl ManifestSource {
 
     pub fn get_pack_version(&self) -> &u32 {
         &self.pack_version
+    }
+
+    /// the realm's physics settings, already validated
+    pub fn get_physics(&self) -> PhysicsV1 {
+        self.physics.into()
     }
 
     pub fn get_assets(&self) -> &BTreeMap<String, String> {
@@ -364,6 +433,7 @@ impl ManifestSource {
             owner_id: self.owner_id,
             access: self.access,
             pack_version: self.pack_version,
+            physics: self.physics.into(),
             files,
             assets,
             modules,
@@ -939,5 +1009,254 @@ mod struct_tests {
         assert_eq!(client, ["c.png", "m.wasm", "shared.png"]);
         assert_eq!(server, ["shared.png", "v.png"]);
         assert_eq!(manifest.modules_for(Target::Server).count(), 0);
+    }
+
+    // [physics]
+
+    const HEAD: &str = "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n";
+
+    fn physics_of(name: &str, table: &str) -> Result<PhysicsV1, ManifestLoadError> {
+        parse(name, &format!("{HEAD}{table}")).map(|m| m.get_physics())
+    }
+
+    fn physics_error(name: &str, table: &str) -> PhysicsSettingsError {
+        match validate_error(name, table) {
+            ManifestValidateError::Physics { source } => source,
+            other => panic!("{name}: expected a physics error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn physics_defaults_without_the_table_or_its_fields() {
+        use runtime_consts::physics::{DEFAULT_GRAVITY, DEFAULT_TICK_RATE};
+        let default = PhysicsV1 {
+            tick_rate: DEFAULT_TICK_RATE,
+            gravity: DEFAULT_GRAVITY,
+        };
+        assert_eq!(physics_of("no_table", "").unwrap(), default);
+        assert_eq!(physics_of("empty_table", "[physics]\n").unwrap(), default);
+        assert_eq!(
+            physics_of("only_rate", "[physics]\ntick_rate = 30\n").unwrap(),
+            PhysicsV1 {
+                tick_rate: 30,
+                gravity: DEFAULT_GRAVITY
+            }
+        );
+        assert_eq!(
+            physics_of("only_gravity", "[physics]\ngravity = [0.0, -1.62, 0.0]\n").unwrap(),
+            PhysicsV1 {
+                tick_rate: DEFAULT_TICK_RATE,
+                gravity: [0.0, -1.62, 0.0]
+            }
+        );
+        // the example dev directories have no [physics] table
+        let example = ManifestSource::from_path(&example_manifest()).unwrap();
+        assert_eq!(example.get_physics(), default);
+    }
+
+    #[test]
+    fn physics_reads_every_form_toml_allows() {
+        for (name, table, expected) in [
+            (
+                "integers",
+                "[physics]\ngravity = [0, -10, 0]\n",
+                [0.0, -10.0, 0.0],
+            ),
+            (
+                "mixed",
+                "[physics]\ngravity = [1, -2.5, 3e0]\n",
+                [1.0, -2.5, 3.0],
+            ),
+            (
+                "inline_table",
+                "physics = { gravity = [0.0, 0.0, -9.81] }\n",
+                [0.0, 0.0, -9.81],
+            ),
+            (
+                "dotted_keys",
+                "physics.gravity = [0.5, 0.5, 0.5]\n",
+                [0.5, 0.5, 0.5],
+            ),
+            (
+                "underscores_and_signs",
+                "[physics]\ngravity = [+1_0.0, -0.0, 0.000_1]\n",
+                [10.0, -0.0, 0.0001],
+            ),
+        ] {
+            assert_eq!(physics_of(name, table).unwrap().gravity, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn tick_rate_bounds_are_inclusive_in_the_manifest() {
+        use runtime_consts::physics::{MAX_TICK_RATE, MIN_TICK_RATE};
+        for ok in [
+            MIN_TICK_RATE,
+            MIN_TICK_RATE + 1,
+            60,
+            MAX_TICK_RATE - 1,
+            MAX_TICK_RATE,
+        ] {
+            let table = format!("[physics]\ntick_rate = {ok}\n");
+            assert_eq!(physics_of("rate_ok", &table).unwrap().tick_rate, ok);
+        }
+        for bad in [0, 1, MIN_TICK_RATE - 1, MAX_TICK_RATE + 1, u32::MAX] {
+            let table = format!("[physics]\ntick_rate = {bad}\n");
+            assert_eq!(
+                physics_error("rate_bad", &table),
+                PhysicsSettingsError::TickRateOutOfRange { tick_rate: bad },
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn gravity_bounds_in_the_manifest() {
+        use runtime_consts::physics::MAX_GRAVITY;
+        for ok in [
+            format!("[{MAX_GRAVITY:?}, 0, 0]"),
+            format!("[0, -{MAX_GRAVITY:?}, 0]"),
+            "[0, 0, 0]".to_owned(),
+            "[57.7, 57.7, 57.7]".to_owned(),
+        ] {
+            let table = format!("[physics]\ngravity = {ok}\n");
+            assert!(physics_of("gravity_ok", &table).is_ok(), "{ok}");
+        }
+        for bad in ["[100.001, 0, 0]", "[0, -1000, 0]", "[57.8, 57.8, 57.8]"] {
+            let table = format!("[physics]\ngravity = {bad}\n");
+            assert!(
+                matches!(
+                    physics_error("gravity_strong", &table),
+                    PhysicsSettingsError::GravityTooStrong { .. }
+                ),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn nan_and_infinite_gravity_in_the_manifest_is_refused() {
+        for bad in [
+            "[nan, 0, 0]",
+            "[0, -nan, 0]",
+            "[0, 0, +nan]",
+            "[inf, 0, 0]",
+            "[0, -inf, 0]",
+            "[0, 0, +inf]",
+            // finite in toml, but past f32::MAX, so it becomes infinity
+            "[0, -1e39, 0]",
+            "[1.7976931348623157e308, 0, 0]",
+        ] {
+            let table = format!("[physics]\ngravity = {bad}\n");
+            assert!(
+                matches!(
+                    physics_error("gravity_nan", &table),
+                    PhysicsSettingsError::GravityNotFinite { .. }
+                ),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn physics_errors_name_the_field_in_the_report() {
+        for (table, field) in [
+            ("[physics]\ntick_rate = 0\n", "physics.tick_rate"),
+            ("[physics]\ngravity = [nan, 0, 0]\n", "physics.gravity"),
+            ("[physics]\ngravity = [0, -999, 0]\n", "physics.gravity"),
+        ] {
+            let err = physics_of("named", table).unwrap_err();
+            let report = snafu::Report::from_error(&err).to_string();
+            assert!(report.contains(field), "{report}");
+            assert!(report.contains("[physics]"), "{report}");
+        }
+    }
+
+    #[test]
+    fn malformed_physics_is_a_parse_error() {
+        for (name, table) in [
+            ("unknown_field", "[physics]\nfriction = 0.5\n"),
+            ("rate_float", "[physics]\ntick_rate = 60.0\n"),
+            ("rate_string", "[physics]\ntick_rate = \"60\"\n"),
+            ("rate_negative", "[physics]\ntick_rate = -60\n"),
+            ("rate_over_u32", "[physics]\ntick_rate = 4294967296\n"),
+            ("gravity_two", "[physics]\ngravity = [0, -9.81]\n"),
+            ("gravity_four", "[physics]\ngravity = [0, -9.81, 0, 0]\n"),
+            (
+                "gravity_many",
+                "[physics]\ngravity = [0, -9.81, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n",
+            ),
+            ("gravity_empty", "[physics]\ngravity = []\n"),
+            ("gravity_scalar", "[physics]\ngravity = -9.81\n"),
+            (
+                "gravity_strings",
+                "[physics]\ngravity = [\"0\", \"-9.81\", \"0\"]\n",
+            ),
+            ("gravity_table", "[physics]\ngravity = { y = -9.81 }\n"),
+            (
+                "gravity_nested",
+                "[physics]\ngravity = [[0], [-9.81], [0]]\n",
+            ),
+            ("physics_array", "physics = []\n"),
+            ("physics_scalar", "physics = 60\n"),
+            (
+                "duplicate_rate",
+                "[physics]\ntick_rate = 60\ntick_rate = 30\n",
+            ),
+            (
+                "duplicate_table",
+                "[physics]\ntick_rate = 60\n[physics]\ngravity = [0, 0, 0]\n",
+            ),
+            ("side_physics", "[client.physics]\ntick_rate = 60\n"),
+            ("physics_positional", "physics = [30, [0, -1, 0]]\n"),
+        ] {
+            assert!(
+                matches!(
+                    physics_of(name, table),
+                    Err(ManifestLoadError::Parse { .. })
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "writer")]
+    fn both_sides_get_the_same_physics() {
+        let manifest = parse(
+            "both_sides",
+            &format!("{HEAD}[physics]\ntick_rate = 120\ngravity = [0, -3.7, 0]\n"),
+        )
+        .unwrap();
+        let index = IndexRef {
+            len: 0,
+            hash: [0; 32],
+        };
+        let client = manifest
+            .get_v1_side(Target::Client, Vec::new(), index.clone())
+            .unwrap();
+        let server = manifest
+            .get_v1_side(Target::Server, Vec::new(), index)
+            .unwrap();
+        assert_eq!(client.physics, manifest.get_physics());
+        assert_eq!(server.physics, client.physics);
+        assert_eq!(client.physics.tick_rate, 120);
+    }
+
+    #[test]
+    fn side_tables_given_as_arrays_are_a_parse_error() {
+        for (name, table) in [
+            ("client_empty_array", "client = []\n"),
+            ("server_empty_array", "server = []\n"),
+            ("client_positional", "client = [{}, {}]\n"),
+        ] {
+            assert!(
+                matches!(
+                    parse(name, &format!("{HEAD}{table}")),
+                    Err(ManifestLoadError::Parse { .. })
+                ),
+                "{name}"
+            );
+        }
     }
 }

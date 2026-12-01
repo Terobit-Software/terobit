@@ -24,6 +24,9 @@ use bevy::{
     transform::components::Transform,
 };
 use runtime_consts::sandbox::MAX_MIRROR_JOURNAL;
+use runtime_physics::{
+    PhysicsBody, PhysicsCollider, PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity,
+};
 
 use crate::{
     owned::{ModuleId, ModuleOwned},
@@ -114,4 +117,9 @@ pub fn observe_structure(world: &mut World) {
     observe::<Camera3d>(world);
     observe::<Projection>(world);
     observe::<DirectionalLight>(world);
+    observe::<PhysicsBody>(world);
+    observe::<PhysicsCollider>(world);
+    observe::<PhysicsVelocity>(world);
+    observe::<PhysicsExternalForce>(world);
+    observe::<PhysicsExternalImpulse>(world);
 }

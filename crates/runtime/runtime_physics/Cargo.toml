@@ -1,0 +1,38 @@
+[package]
+name = "runtime_physics"
+version.workspace = true
+publish.workspace = true
+edition = "2024"
+
+# no rendering: the server runs this too
+[dependencies]
+runtime_consts.workspace = true
+runtime_assets.workspace = true
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+bevy_math.workspace = true
+bevy_time.workspace = true
+bevy_transform.workspace = true
+# measure rapier's cross-platform determinism mode with
+# `--features rapier3d/enhanced-determinism`, see docs/PHYSICS.md; never turn
+# that on in a build that ships
+rapier3d.workspace = true
+snafu.workspace = true
+tracing.workspace = true
+
+[features]
+# `test_support`, for other crates' tests
+test-support = []
+# the `physics_ops` fuzz harness in `fuzz`, for the cargo-fuzz target in /fuzz
+fuzzing = ["test-support"]
+
+[dev-dependencies]
+# the spike examples' and determinism tests' state hash
+blake3.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "physics"
+harness = false
+# runs the sync on its own, through `test_support`
+required-features = ["test-support"]

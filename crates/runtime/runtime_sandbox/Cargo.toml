@@ -6,6 +6,9 @@ edition = "2024"
 
 [dependencies]
 runtime_consts.workspace = true
+# the validated physics components module bytes decode into; physics never
+# depends on the sandbox
+runtime_physics.workspace = true
 wasmtime.workspace = true
 bevy = { workspace = true, features = ["bevy_window", "bevy_asset", "bevy_color", "bevy_mesh", "bevy_camera", "bevy_light", "bevy_pbr"] }
 terobit_v1_abi.workspace = true
@@ -17,7 +20,7 @@ arbitrary = { workspace = true, optional = true }
 
 [features]
 # the differential fuzz harness in `fuzz`, for the cargo-fuzz targets in /fuzz
-fuzzing = ["dep:arbitrary"]
+fuzzing = ["dep:arbitrary", "runtime_physics/test-support"]
 
 [dev-dependencies]
 criterion.workspace = true
@@ -25,7 +28,17 @@ criterion.workspace = true
 runtime_assets = { workspace = true, features = ["writer"] }
 arbitrary.workspace = true
 wat.workspace = true
+# step 1's rapier consistency check, and PhysicsPlugin for end to end tests
+runtime_physics = { workspace = true, features = ["test-support"] }
 
 [[bench]]
 name = "mirror"
+harness = false
+
+[[bench]]
+name = "stages"
+harness = false
+
+[[bench]]
+name = "physics_tick"
 harness = false

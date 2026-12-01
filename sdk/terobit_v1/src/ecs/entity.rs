@@ -7,6 +7,7 @@ use crate::ecs::{
     components::{Component, ComponentId, Components},
     handles,
 };
+use crate::physics::HandleError;
 
 /// A handle to an entity this module spawned, returned by
 /// [`EntityBuilder::spawn`].
@@ -20,6 +21,10 @@ pub struct Entity(Handle);
 impl Entity {
     pub(crate) fn from_handle(handle: Handle) -> Self {
         Self(handle)
+    }
+
+    pub(crate) const fn handle(&self) -> Handle {
+        self.0
     }
 
     /// The slot in this module's handle table.
@@ -48,6 +53,13 @@ impl Entity {
             self.0,
             vec![(C::ID, bytemuck::bytes_of(&component).to_vec())],
         ));
+    }
+
+    /// Reads this entity's `C` now, from the host: `Ok(None)` if it doesn't
+    /// have one. Each call is a host call; for many entities use a
+    /// [`Query`](crate::ecs::Query) or [`Mirror`](crate::ecs::Mirror).
+    pub fn get<C: Component + bytemuck::Pod>(&self) -> Result<Option<C>, HandleError> {
+        crate::physics::handle_get(self.0)
     }
 
     /// Queues a removal of `C`, one component or a tuple of them, e.g.

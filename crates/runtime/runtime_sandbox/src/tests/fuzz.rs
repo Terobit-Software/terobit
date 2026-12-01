@@ -4,7 +4,7 @@
 
 use arbitrary::{Arbitrary, Unstructured};
 
-use crate::fuzz::{FuzzInput, run};
+use crate::fuzz::{FuzzInput, run, seed};
 
 /// Runs the harness on `bytes` the way the fuzz target does.
 fn run_bytes(bytes: &[u8]) {
@@ -44,4 +44,30 @@ fn fuzz_regressions_stay_fixed() {
             Err(e) => panic!("can't read regression {}: {e}", path.display()),
         }
     }
+}
+
+/// The fuzz target decodes its input with `arbitrary_take_rest`.
+fn decode(bytes: &[u8]) -> Option<FuzzInput> {
+    FuzzInput::arbitrary_take_rest(Unstructured::new(bytes)).ok()
+}
+
+#[test]
+fn the_seed_scene_decodes_to_itself_and_runs() {
+    let input = seed::physics_cubes1();
+    let bytes = seed::encode(&input);
+    let decoded = decode(&bytes).expect("the seed decodes");
+    assert_eq!(format!("{decoded:?}"), format!("{input:?}"));
+    run(&decoded);
+}
+
+/// Writes the seed corpus: `cargo nextest run -p runtime_sandbox --features
+/// fuzzing --run-ignored only write_fuzz_seeds`.
+#[test]
+#[ignore = "writes fuzz/corpus/sandbox_paths"]
+fn write_fuzz_seeds() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fuzz/corpus/sandbox_paths");
+    std::fs::create_dir_all(&dir).unwrap();
+    let bytes = seed::encode(&seed::physics_cubes1());
+    std::fs::write(dir.join("physics_cubes1"), bytes).unwrap();
 }
