@@ -8,6 +8,8 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
+    thread,
+    time::{Duration, Instant},
 };
 
 use clap::Args;
@@ -50,6 +52,11 @@ pub struct ClientArgs {
         conflicts_with_all = ["final", "strip_defaults"],
     )]
     pack_file: PathBuf,
+
+    /// Stop the client after this many seconds and succeed, failing if it
+    /// exits on its own first. For smoke tests like CI's examples job
+    #[arg(long, value_name = "SECS")]
+    run_for: Option<u64>,
 }
 
 #[derive(Debug, Args)]
@@ -71,6 +78,27 @@ pub struct RunBuildClientArgs {
     /// Run without the dev flags
     #[arg(long)]
     strip_defaults: bool,
+
+    /// Stop the client after this many seconds and succeed, failing if it
+    /// exits on its own first. Building doesn't count. For smoke tests like
+    /// CI's examples job
+    #[arg(long, value_name = "SECS")]
+    run_for: Option<u64>,
+}
+
+/// how long the client runs, and what the run settles on
+#[derive(Debug, Clone, Copy)]
+enum RunMode {
+    /// until it exits; fails unless it exits successfully
+    UntilExit,
+    /// for this long, then it is stopped; fails if it exits first
+    For(Duration),
+}
+
+impl RunMode {
+    fn from_secs(run_for: Option<u64>) -> Self {
+        run_for.map_or(Self::UntilExit, |secs| Self::For(Duration::from_secs(secs)))
+    }
 }
 
 #[derive(Debug)]
@@ -166,7 +194,7 @@ pub enum ClientError {
     StartClient {
         /// the binary
         bin: PathBuf,
-        /// the flag bits found
+        /// the flags passed to it
         flags: Vec<String>,
         /// the error underneath
         source: io::Error,
@@ -208,6 +236,32 @@ pub enum ClientError {
         source: Box<PkgenError>,
     },
 
+    /// the client `bin` exited with `status` after `ran`, before its `run_for`
+    /// time was up
+    #[snafu(display(
+        "the client `{}` exited with {status} after {ran:?}, before its {run_for:?} were up",
+        bin.display()
+    ))]
+    ExitedEarly {
+        /// the binary
+        bin: PathBuf,
+        /// how it exited
+        status: ExitStatus,
+        /// how long it ran
+        ran: Duration,
+        /// how long it was meant to run
+        run_for: Duration,
+    },
+
+    /// failed to check on or stop the running client `bin`
+    #[snafu(display("failed to check on or stop the running client `{}`", bin.display()))]
+    WatchClient {
+        /// the binary
+        bin: PathBuf,
+        /// the error underneath
+        source: io::Error,
+    },
+
     /// pkgen succeeded but returned no client pack, this is a bug in xtask
     #[snafu(display("pkgen succeeded but returned no client pack, this is a bug in xtask"))]
     NoClientPack,
@@ -218,7 +272,13 @@ pub fn run(args: &ClientArgs) -> Result<(), ClientError> {
     let cwd = std::env::current_dir().context(CurrentDirSnafu)?;
     // absolute, since the client runs with out_dir as its working directory
     let pack_file = cwd.join(&args.pack_file);
-    launch(&cwd, args.r#final, args.strip_defaults, &pack_file)
+    launch(
+        &cwd,
+        args.r#final,
+        args.strip_defaults,
+        &pack_file,
+        RunMode::from_secs(args.run_for),
+    )
 }
 
 /// `cargo xtask runbuild client`: builds the client modules into the dev
@@ -271,18 +331,20 @@ pub fn run_build(args: &RunBuildClientArgs) -> Result<(), ClientError> {
         args.r#final,
         args.strip_defaults,
         &cwd.join(pack_file),
+        RunMode::from_secs(args.run_for),
     )
 }
 
 /// builds the client, stages it in a clean `out/client` and runs it there with
 /// the dev flags pointing at `pack_file` (an absolute path), unless `is_final`
-/// or `strip_defaults`
-#[tracing::instrument(skip_all, fields(is_final, strip_defaults, pack_file = ?pack_file))]
+/// or `strip_defaults`. `mode` says how long it runs
+#[tracing::instrument(skip_all, fields(is_final, strip_defaults, pack_file = ?pack_file, ?mode))]
 fn launch(
     cwd: &Path,
     is_final: bool,
     strip_defaults: bool,
     pack_file: &Path,
+    mode: RunMode,
 ) -> Result<(), ClientError> {
     let assets_dir = cwd.join("bins").join(CLIENT_BIN).join("assets");
     let out_dir = cwd.join(CLIENT_OUT);
@@ -352,10 +414,10 @@ fn launch(
     })?;
 
     info!("Running {bin}...");
-    let run_status = Command::new(&out_bin)
+    let child = Command::new(&out_bin)
         .args(&flags)
         .current_dir(&out_dir)
-        .status()
+        .spawn()
         .context(StartClientSnafu {
             bin: &out_bin,
             flags: flags
@@ -363,13 +425,50 @@ fn launch(
                 .map(std::string::ToString::to_string)
                 .collect::<Vec<_>>(),
         })?;
-    ensure!(
-        run_status.success(),
-        ClientFailedSnafu {
-            bin: &out_bin,
-            status: run_status
+
+    watch(child, mode, &bin, &out_bin)
+}
+
+/// waits on the running client `child` as `mode` says
+fn watch(
+    mut child: std::process::Child,
+    mode: RunMode,
+    bin: &str,
+    out_bin: &Path,
+) -> Result<(), ClientError> {
+    match mode {
+        RunMode::UntilExit => {
+            let run_status = child.wait().context(WatchClientSnafu { bin: out_bin })?;
+            ensure!(
+                run_status.success(),
+                ClientFailedSnafu {
+                    bin: out_bin,
+                    status: run_status
+                }
+            );
         }
-    );
+        RunMode::For(run_for) => {
+            let started = Instant::now();
+            while started.elapsed() < run_for {
+                if let Some(status) = child
+                    .try_wait()
+                    .context(WatchClientSnafu { bin: out_bin })?
+                {
+                    return ExitedEarlySnafu {
+                        bin: out_bin,
+                        status,
+                        ran: started.elapsed(),
+                        run_for,
+                    }
+                    .fail();
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            info!("{bin} ran for {run_for:?} without exiting, stopping it");
+            child.kill().context(WatchClientSnafu { bin: out_bin })?;
+            child.wait().context(WatchClientSnafu { bin: out_bin })?;
+        }
+    }
 
     Ok(())
 }
