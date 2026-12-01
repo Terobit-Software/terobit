@@ -1,6 +1,7 @@
 use crate::pack::{Certificate, CommonHeader};
 
 /// a `.tblic` file
+#[allow(dead_code)] // read once licenses are checked, pack loading roadmap step 4
 pub struct TbLicense {
     /// the common header, magic `TBLC`
     header: CommonHeader,
@@ -8,6 +9,7 @@ pub struct TbLicense {
     body: LicenseV1,
 }
 
+#[allow(dead_code)] // read once licenses are checked, pack loading roadmap step 4
 pub struct LicenseV1 {
     /// the user who owns the realm
     user_id: u64,

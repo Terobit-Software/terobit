@@ -8,7 +8,7 @@ use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use tracing::info;
+use tracing::{debug, trace};
 
 /// one side's files couldn't be chunked
 #[derive(Debug, Snafu)]
@@ -30,7 +30,7 @@ pub enum ChunkError {
     OpenSource {
         pack_path: String,
         full_path: PathBuf,
-        source: std::io::Error,
+        source: crate::DevFileError,
     },
 
     #[snafu(display(
@@ -151,7 +151,7 @@ impl SpoolFile {
             .create_new(true)
             .open(&path)
             .context(CreateSpoolSnafu { path: &path })?;
-        info!("Spooling chunk data to {}", path.display());
+        debug!("Spooling chunk data to {}", path.display());
         Ok((Self { path }, file))
     }
 
@@ -167,7 +167,7 @@ impl SpoolFile {
 impl Drop for SpoolFile {
     fn drop(&mut self) {
         match std::fs::remove_file(&self.path) {
-            Ok(()) => info!("Removed chunk spool file {}", self.path.display()),
+            Ok(()) => debug!("Removed chunk spool file {}", self.path.display()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => tracing::warn!(
                 "Failed to remove chunk spool file {}, it is left in the temp directory and can be deleted by hand: {e}",
@@ -187,7 +187,7 @@ pub(crate) fn chunk_files(
 ) -> Result<SideChunks, ChunkError> {
     let started = Instant::now();
     let total: u64 = files.iter().map(|f| f.size).sum();
-    info!(
+    debug!(
         "Chunking {} files ({total} bytes) from {} with chunk size {chunk_size}, zstd level {zstd_level:?}",
         files.len(),
         root.display()
@@ -196,14 +196,14 @@ pub(crate) fn chunk_files(
     let setup_started = Instant::now();
     let mut chunker = Chunker::new(chunk_size, zstd_level)?;
     let mut locations = Vec::with_capacity(files.len());
-    info!("Chunker setup took {:?}", setup_started.elapsed());
+    debug!("Chunker setup took {:?}", setup_started.elapsed());
 
     let mut open_time = Duration::ZERO;
     let mut add_time = Duration::ZERO;
     for (index, entry) in files.iter().enumerate() {
         let file_started = Instant::now();
         let path = root.join(&entry.path);
-        info!(
+        debug!(
             "File {}/{}: starting `{}` ({} bytes), chunks so far {}, open chunk has {} bytes",
             index + 1,
             files.len(),
@@ -221,13 +221,15 @@ pub(crate) fn chunk_files(
             (location, "empty")
         } else {
             let open_started = Instant::now();
-            let file = File::open(&path).context(OpenSourceSnafu {
-                pack_path: &entry.path,
-                full_path: &path,
-            })?;
+            // never follows a symlink, the dev directory may be an upload
+            let (file, _) =
+                crate::readers::dev_files::open(root, &entry.path).context(OpenSourceSnafu {
+                    pack_path: &entry.path,
+                    full_path: &path,
+                })?;
             let opened = open_started.elapsed();
             open_time += opened;
-            info!("File `{}`: open took {opened:?}", entry.path);
+            debug!("File `{}`: open took {opened:?}", entry.path);
 
             let add_started = Instant::now();
             // a small file bigger than the chunk size can't fit in one chunk,
@@ -251,7 +253,7 @@ pub(crate) fn chunk_files(
             );
             let added = add_started.elapsed();
             add_time += added;
-            info!(
+            debug!(
                 "File `{}`: add as {} took {added:?} ({:.2} MiB/s)",
                 entry.path,
                 result.1,
@@ -260,7 +262,7 @@ pub(crate) fn chunk_files(
             result
         };
         let file_elapsed = file_started.elapsed();
-        info!(
+        debug!(
             "Packed {kind} file `{}` ({} bytes), starts in chunk {} at offset {}, took {file_elapsed:?} ({:.2} MiB/s)",
             entry.path,
             entry.size,
@@ -273,26 +275,26 @@ pub(crate) fn chunk_files(
 
     let finish_started = Instant::now();
     let (entries, data, stats) = chunker.finish().context(FinishSnafu)?;
-    info!("Chunker finish took {:?}", finish_started.elapsed());
+    debug!("Chunker finish took {:?}", finish_started.elapsed());
     let chunks = SideChunks {
         entries,
         locations,
         data,
     };
     let elapsed = started.elapsed();
-    info!(
+    debug!(
         "Chunked {total} bytes into {} chunks, {} bytes stored, took {elapsed:?} ({:.2} MiB/s)",
         chunks.entries.len(),
         chunks.data_len(),
         throughput(total, elapsed)
     );
-    info!(
+    debug!(
         "Chunking time breakdown: file open {open_time:?}, file add {add_time:?} \
          (read {:?}, compress {:?}, hash {:?}, write {:?}, flush {:?})",
         stats.read, stats.compress, stats.hash, stats.write, stats.flush
     );
     if let Some(avg) = stats.chunk_total.checked_div(chunks.entries.len() as u32) {
-        info!(
+        debug!(
             "Per chunk push: total {:?}, average {avg:?}, slowest {:?} (chunk {}), fastest {:?} (chunk {})",
             stats.chunk_total, stats.slowest.1, stats.slowest.0, stats.fastest.1, stats.fastest.0
         );
@@ -387,13 +389,13 @@ impl Chunker {
             })?;
             let read = read_started.elapsed();
             self.stats.read += read;
-            info!(
+            trace!(
                 "Large file part {}/{parts}: read {len} bytes in {read:?} ({:.2} MiB/s)",
                 part + 1,
                 throughput(len as u64, read)
             );
             self.push_chunk(&buf)?;
-            info!(
+            trace!(
                 "Large file part {}/{parts}: read + push took {:?}",
                 part + 1,
                 chunk_started.elapsed()
@@ -403,7 +405,7 @@ impl Chunker {
         }
         let eof_started = Instant::now();
         check_eof(&mut file, size)?;
-        info!("Large file eof check took {:?}", eof_started.elapsed());
+        trace!("Large file eof check took {:?}", eof_started.elapsed());
 
         Ok(location)
     }
@@ -411,7 +413,7 @@ impl Chunker {
     /// goes into the open chunk, closing it first if the file doesn't fit
     fn add_small(&mut self, mut file: File, size: u64) -> Result<FileLocation, ChunkerError> {
         if self.open.len() as u64 + size > self.chunk_size as u64 {
-            info!(
+            trace!(
                 "Small file ({size} bytes) doesn't fit in open chunk ({} bytes used of {}), closing it",
                 self.open.len(),
                 self.chunk_size
@@ -419,7 +421,7 @@ impl Chunker {
             self.close_open()?;
         }
         if self.open_since.is_none() {
-            info!("Opening small-file chunk {}", self.entries.len());
+            trace!("Opening small-file chunk {}", self.entries.len());
             self.open_since = Some(Instant::now());
         }
         let location = FileLocation {
@@ -444,7 +446,7 @@ impl Chunker {
         self.stats.read += read;
         self.open_read += read;
         self.open_files += 1;
-        info!(
+        trace!(
             "Small file into chunk {} at offset {start}: resize {resized:?}, read {size} bytes in {read:?} ({:.2} MiB/s), eof check {eof:?}, chunk now {} bytes",
             location.first_chunk,
             throughput(size, read),
@@ -460,13 +462,13 @@ impl Chunker {
             let files = std::mem::take(&mut self.open_files);
             let read = std::mem::take(&mut self.open_read);
             let index = self.entries.len();
-            info!(
+            trace!(
                 "Closing small-file chunk {index}: {files} files, {} raw bytes, read in {read:?}",
                 raw.len()
             );
             self.push_chunk(&raw)?;
             if let Some(since) = self.open_since.take() {
-                info!(
+                trace!(
                     "Small-file chunk {index}: open to closed took {:?}",
                     since.elapsed()
                 );
@@ -480,7 +482,7 @@ impl Chunker {
     fn push_chunk(&mut self, raw: &[u8]) -> Result<(), ChunkerError> {
         let started = Instant::now();
         let index = self.entries.len();
-        info!("Chunk {index}: pushing {} raw bytes", raw.len());
+        trace!("Chunk {index}: pushing {} raw bytes", raw.len());
 
         let compress_started = Instant::now();
         let compressed = match self.zstd_level {
@@ -491,7 +493,7 @@ impl Chunker {
                     level,
                 })?;
                 let elapsed = compress_started.elapsed();
-                info!(
+                trace!(
                     "Chunk {index}: zstd level {level} compress took {elapsed:?} ({:.2} MiB/s), {} -> {} bytes ({:.1}%)",
                     throughput(raw.len() as u64, elapsed),
                     raw.len(),
@@ -501,7 +503,7 @@ impl Chunker {
                 Some(compressed)
             }
             None => {
-                info!("Chunk {index}: compression is off, storing uncompressed");
+                trace!("Chunk {index}: compression is off, storing uncompressed");
                 None
             }
         };
@@ -514,7 +516,7 @@ impl Chunker {
                 (&compressed[..], Compression::Zstd)
             }
             Some(_) => {
-                info!(
+                trace!(
                     "Chunk {}: zstd saved less than {}%, storing uncompressed",
                     index, MIN_COMPRESSION_SAVINGS_PERCENT
                 );
@@ -531,7 +533,7 @@ impl Chunker {
             path: self.spool.path(),
         })?;
         let write = write_started.elapsed();
-        info!(
+        trace!(
             "Chunk {index}: write of {} bytes took {write:?} ({:.2} MiB/s)",
             stored.len(),
             throughput(stored.len() as u64, write)
@@ -540,12 +542,12 @@ impl Chunker {
         let hash_started = Instant::now();
         let hash = blake3::derive_key(CHUNK, stored);
         let hash_time = hash_started.elapsed();
-        info!(
+        trace!(
             "Chunk {index}: blake3 hash took {hash_time:?} ({:.2} MiB/s)",
             throughput(stored.len() as u64, hash_time)
         );
 
-        info!(
+        trace!(
             "Chunk {index}: {} raw bytes, {} stored ({compression:?}) at data offset {}",
             raw.len(),
             stored.len(),
@@ -561,7 +563,7 @@ impl Chunker {
         self.offset += stored.len() as u64;
 
         let total = started.elapsed();
-        info!(
+        trace!(
             "Chunk {index}: push took {total:?} ({:.2} MiB/s raw) [compress {compress:?}, write {write:?}, hash {hash_time:?}]",
             throughput(raw.len() as u64, total)
         );
@@ -586,7 +588,7 @@ impl Chunker {
             path: self.spool.path(),
         })?;
         self.stats.flush = flush_started.elapsed();
-        info!("Spool flush took {:?}", self.stats.flush);
+        debug!("Spool flush took {:?}", self.stats.flush);
         Ok((self.entries, self.spool, self.stats))
     }
 }

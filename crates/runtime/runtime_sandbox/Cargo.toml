@@ -21,7 +21,10 @@ fuzzing = ["dep:arbitrary"]
 
 [dev-dependencies]
 criterion.workspace = true
+# the pack writer, to build archives the loader tests read modules from
+runtime_assets = { workspace = true, features = ["writer"] }
 arbitrary.workspace = true
+wat.workspace = true
 
 [[bench]]
 name = "mirror"

@@ -22,8 +22,10 @@ mod atomic;
 mod commands;
 mod direct;
 mod fuzz;
+mod loader;
 mod mirror;
 mod notices;
+mod pack;
 mod render;
 mod wasm;
 

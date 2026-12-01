@@ -31,7 +31,7 @@ impl TbSignature {
 }
 
 #[serde_as]
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SignatureV1 {
     /// the key that made `signature`. purpose must be Pack
     cert: Certificate,

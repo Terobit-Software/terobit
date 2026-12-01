@@ -1,8 +1,8 @@
-use runtime_consts::integrity::PACK;
+use runtime_consts::integrity::{CERT, KEY_ID, PACK};
 use serde_with::{Bytes, serde_as};
 
 #[serde_as]
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Certificate {
     /// what this key may sign
     purpose: Purpose,
@@ -41,6 +41,30 @@ impl Certificate {
     pub fn public_key(&self) -> &[u8; 32] {
         &self.public_key
     }
+
+    pub fn root_key_id(&self) -> &[u8; 8] {
+        &self.root_key_id
+    }
+
+    pub fn root_signature(&self) -> &[u8; 64] {
+        &self.root_signature
+    }
+}
+
+/// a public key's id: the first 8 bytes of hash(KEY_ID, public key). picks a
+/// key out of a list, it isn't a security check
+pub fn key_id(public_key: &[u8; 32]) -> [u8; 8] {
+    let [a, b, c, d, e, f, g, h, ..] = blake3::derive_key(KEY_ID, public_key);
+    [a, b, c, d, e, f, g, h]
+}
+
+/// what a root key signs to certify a key, hash(CERT, [purpose as u8] ++
+/// public_key)
+pub fn cert_digest(purpose: Purpose, public_key: &[u8; 32]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key(CERT);
+    hasher.update(&[purpose as u8]);
+    hasher.update(public_key);
+    *hasher.finalize().as_bytes()
 }
 
 /// what a pack signing key signs, hash(PACK, manifest bytes)
@@ -48,7 +72,9 @@ pub fn pack_digest(manifest_raw: &[u8]) -> [u8; 32] {
     blake3::derive_key(PACK, manifest_raw)
 }
 
-#[derive(serde::Serialize, Copy, Clone, PartialEq, Eq, Debug)]
+/// postcard encodes the variant index, so the declaration order is the wire
+/// format: `Pack` = 0, `License` = 1
+#[derive(serde::Serialize, serde::Deserialize, Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Purpose {
     Pack = 0,
     License = 1,

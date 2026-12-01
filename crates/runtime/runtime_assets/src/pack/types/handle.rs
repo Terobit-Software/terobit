@@ -136,4 +136,127 @@ mod tests {
         assert!(AssetHandle::new("", "cube").is_err());
         assert!(AssetHandle::new("self", "").is_err());
     }
+
+    use super::HandleError;
+
+    #[test]
+    fn every_ascii_byte_in_an_id_is_judged_by_the_rule() {
+        for byte in 0u8..=127 {
+            let c = byte as char;
+            let allowed =
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '/');
+            let ok = AssetHandle::new("self", &format!("x{c}x")).is_ok();
+            assert_eq!(ok, allowed, "{byte:#04x} ({c:?})");
+        }
+    }
+
+    #[test]
+    fn every_ascii_byte_in_a_namespace_is_judged_by_the_rule() {
+        for byte in 0u8..=127 {
+            let c = byte as char;
+            let namespace = format!("x{c}x");
+            match AssetHandle::new(&namespace, "id") {
+                // a valid namespace is still refused unless it's `self`
+                Err(HandleError::UnsupportedNamespace { .. }) => assert!(
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'),
+                    "{c:?}"
+                ),
+                Err(HandleError::InvalidNamespace { .. }) => assert!(
+                    !(c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-')),
+                    "{c:?}"
+                ),
+                other => panic!("{c:?}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn unicode_and_control_characters_are_rejected() {
+        for s in [
+            "self:caf\u{e9}",
+            "self:\u{0441}ube", // cyrillic s
+            "self:a\u{200b}b",
+            "self:a\0b",
+            "self:a\nb",
+            "s\u{0435}lf:cube", // cyrillic e
+            "SELF:cube",
+            "self :cube",
+            "self: cube",
+            "self:cube ",
+        ] {
+            assert!(s.parse::<AssetHandle>().is_err(), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_first_colon_splits() {
+        assert!(matches!(
+            "self:a:b".parse::<AssetHandle>(),
+            Err(HandleError::InvalidId { .. })
+        ));
+        assert!(matches!(
+            "::".parse::<AssetHandle>(),
+            Err(HandleError::InvalidNamespace { .. })
+        ));
+    }
+
+    #[test]
+    fn slashes_in_an_id_are_kept_as_they_are() {
+        // ids aren't paths: these are odd but valid, and only ever used as
+        // keys, never joined onto a directory
+        for s in ["self:/", "self://", "self:/a", "self:a/", "self:a//b"] {
+            let handle: AssetHandle = s.parse().unwrap();
+            assert_eq!(handle.to_string(), s);
+        }
+    }
+
+    #[test]
+    fn a_dot_dot_id_is_rejected() {
+        for s in ["self:..", "self:../x", "self:a/../b", "self:."] {
+            assert!(s.parse::<AssetHandle>().is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn very_long_ids_parse_without_trouble() {
+        // there's no length limit on handles: they're map keys, bounded by
+        // the manifest they come from
+        let id = "a".repeat(1 << 16);
+        let handle = AssetHandle::new("self", &id).unwrap();
+        assert_eq!(handle.id().len(), 1 << 16);
+    }
+
+    #[test]
+    fn display_round_trips_and_order_follows_the_text() {
+        let mut handles: Vec<AssetHandle> = ["self:b", "self:a/z", "self:a", "self:a-b"]
+            .iter()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        handles.sort();
+        let sorted: Vec<String> = handles.iter().map(ToString::to_string).collect();
+        assert_eq!(sorted, ["self:a", "self:a-b", "self:a/z", "self:b"]);
+        for h in &handles {
+            assert_eq!(&h.to_string().parse::<AssetHandle>().unwrap(), h);
+        }
+    }
+
+    #[test]
+    fn errors_say_which_rule_broke() {
+        assert!(matches!(
+            "cube".parse::<AssetHandle>(),
+            Err(HandleError::MissingNamespace { .. })
+        ));
+        assert!(matches!(
+            "Self:cube".parse::<AssetHandle>(),
+            Err(HandleError::InvalidNamespace { .. })
+        ));
+        assert!(matches!(
+            "mod:cube".parse::<AssetHandle>(),
+            Err(HandleError::UnsupportedNamespace { .. })
+        ));
+        assert!(matches!(
+            "self:Cube".parse::<AssetHandle>(),
+            Err(HandleError::InvalidId { .. })
+        ));
+    }
 }

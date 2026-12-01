@@ -27,19 +27,50 @@ together, see [ARCHITECTURE](docs/ARCHITECTURE.md).
 Roughly in the order they depend on each other.
 
 - [ ] **F1. Read `.tbpk` archives.**
-  Follow "reading a pack" in [tbpk v1](docs/formats/tbpk/v1.md#reading-a-pack): common
-  header (`HeaderReader::read_header` is an empty stub), table of contents and its limits,
-  manifest and signature, index hash, then chunk reads that check the hash before
-  decompressing.
-  - Needs: `Deserialize` on every format type (they only derive `Serialize` now).
-  - Test: a round trip, `cargo xtask pkgen` on `basic1`, read every file back, compare bytes. Then
-    add the golden files [VERSIONING](docs/formats/common/VERSIONING.md#golden-files)
-    describes.
+  Follow "reading a pack" in [tbpk v1](docs/formats/tbpk/v1.md#reading-a-pack).
+  - Step 0 is done: `Deserialize` on the manifest, index and signature types (variant
+    order pinned by tests), `TableOfContents::from_bytes`, `CommonHeader::read_checked` for
+    the HEADER.md reading rules, and the `PackReadError` variants step 1 returns.
+  - Step 1 is done: `TbpkArchive` (`readers/archive.rs`) opens a pack and checks the
+    header, table of contents layout and limits, the manifest's common header and every
+    tbman v1 rule except `realm_id`, then the index length, hash and every index rule.
+    `read_file` and `read_range` read chunks with positional reads, hash them before
+    decompressing, and decompress to exactly `raw_len`. Unsigned packs need the new
+    `RuntimePackConfig::allow_unsigned` (dev builds and tests only). `read_pack` opens
+    the archive and, since step 2, hands it to `PackRegistry`. Tested by round trips of `basic1` and a fixture with
+    every file shape through the real writer, a test per rejection, and random corruption.
+  - Step 3 is done (F2): the signature section is verified before the manifest is decoded.
+  - Step 5 is done: golden files for every v1 format the reader decodes are in
+    `tests/golden/v1` (an unsigned server pack, a dev-signed client pack, and its `.tbman`
+    and `.tbsig`), each with a `.toml` of every value it decodes to, checked by
+    `readers/golden_tests.rs`. Regenerate only while v1 is draft (see that file). The
+    reader is fuzzed (`fuzz/`, targets `pack_open`, `pack_read`, `pack_sections`), and
+    section bodies must be their canonical postcard encoding.
+  - Left: check `realm_id` once realms exist.
 
 - [ ] **F2. Signing keys and signature checks.**
-  `PackSigner` can sign, but nothing loads a key (`xtask/src/pkgen.rs` has a TODO for it),
-  nothing verifies a `.tbsig`, no root public keys are built in, and the revocation list
-  has no format yet.
+  - Done (pack loading step 3): `TbpkArchive::open` verifies every signed pack, dev build
+    or not (`readers/signature.rs`). It finds the root by `root_key_id`, checks the
+    certificate's root signature, purpose and revocation, then the pack signature over the
+    manifest bytes exactly as read, with `verify_strict` and weak keys refused. Each failure
+    has its own `PackReadError` variant. `require_verified_signature` is gone;
+    `allow_unsigned` stays for dev builds. `ROOT_PUBLIC_KEYS` (`runtime_consts::integrity`)
+    holds the trusted roots. The insecure dev root (`pack::insecure_dev_root`, seed public
+    on purpose) is only trusted after `RuntimePackConfig::set_trust_dev_root(true)`, which
+    only exists with the `dev` feature and only `--dev` calls. `RevokedKeys` in
+    `RuntimePackConfig` refuses signing and root keys. `cargo x keygen` makes dev-root
+    certified keys, `cargo x pkgen --signing-key --certificate` signs with them.
+  - Left:
+    - **the real root key.** `ROOT_PUBLIC_KEYS` is empty, so normal mode refuses every pack
+      until it's generated offline and added (see the doc comment on `ROOT_PUBLIC_KEYS`).
+    - **the revocation list format** and fetching or caching it. `RevokedKeys` is only a
+      hook, empty unless code sets it (the TODO in `readers/signature.rs` points here).
+    - the common header's `reserved` field isn't checked on read, and neither the pack's
+      header nor the signature section's header is signed, so those 4 bytes can change
+      in a signed pack unnoticed. Harmless today (nothing reads them), but decide whether
+      readers should reject non-zero `reserved` as HEADER.md's table says.
+    - licenses (F3) will need `check_certificate` with `Purpose::License`; it returns
+      `PackReadError` today, split its errors out when F3 needs them.
 
 - [ ] **F3. Licenses (`.tblic`).**
   `LicenseV1` is a bare struct: no serde, no encode or decode, no check. The signed "last
@@ -47,8 +78,19 @@ Roughly in the order they depend on each other.
   ([tblic REF](docs/formats/tblic/REF.md#what-this-can-and-cant-stop)).
 
 - [ ] **F4. Load packs without `--dev`.**
-  Without `--dev` the client ignores `--pack-file` and loads nothing. Needs F1, and F2 for
-  signed packs.
+  - Done: normal mode loads `--pack-file` as the client side with `allow_dir_read` and
+    `allow_unsigned` off, and trusts only `ROOT_PUBLIC_KEYS` (never the dev root, even in a
+    dev build). Signatures are verified (F2). `--dev` loads dev directories, unsigned packs
+    and packs signed under the dev root. The flag parsing is shared with dev mode
+    (`client_dev/src/pack_file.rs`).
+  - Hardened against hostile input: `RuntimeFlags::read` no longer panics on an argument
+    that isn't valid unicode, a `--pack-file` that isn't a regular file (a fifo would block
+    forever) is refused before opening, and dev directories never follow symlinks.
+  - Left: `ROOT_PUBLIC_KEYS` is empty until the real root key is added (F2), so normal mode
+    still refuses every pack, and says so in the error.
+  - Open: handles have no length limit (they're map keys bounded by their manifest), and
+    asset and module ids in an archive's manifest aren't checked as handles. Only valid
+    handles can look them up, so an odd id is unreachable, but the reader could reject it.
 
 - [ ] **F5. Server.** `terobit_server` prints "Hello, world!". See its
   [README](bins/terobit_server/README.md) for the plan.
@@ -61,34 +103,29 @@ Roughly in the order they depend on each other.
 - [ ] **F7. Editor.** `terobit_editor` prints "Hello, world!". See its
   [README](bins/terobit_editor/README.md).
 
-- [ ] **F8. Async, positional reads in the asset reader.** `PackRegistry::read_bytes` is a
-  blocking `std::fs::read` inside Bevy's async reader (`registry/pack_registry.rs:95`, the
-  code notes it). Use positional reads, never memory maps, as the
-  [installed form](docs/formats/tbpk/REF.md#installed) explains.
+- [x] **F8. Async, positional reads in the asset reader.** `PackAssetReader::read` reads
+  through `PackRegistry` on a blocking thread (`blocking::unblock`). Archives use
+  positional reads and keep a capped LRU of verified chunks; no memory maps. The module
+  loader still reads modules synchronously in its observer, once per pack load.
 
-- [ ] **F9. Folder loading.** `read_directory` and `is_directory` in `PackAssetReader`
-  always return not found. Answer them from the manifest's file list.
+- [x] **F9. Folder loading.** `read_directory` and `is_directory` in `PackAssetReader`
+  answer from the manifest's file list, for archives and dev directories.
 
-- [ ] **F10. Configurable chunk size.** `PackWriter` always uses 1 MiB and has no setter.
-  `MIN_CHUNK_SIZE` and `MAX_CHUNK_SIZE` are unused until the reader checks them (F1).
+- [x] **F10. Configurable chunk size.** `PackWriter::with_chunk_size` and `cargo x pkgen
+  --chunk-size` take any size readers accept (`runtime_consts::pack::is_valid_chunk_size`,
+  the one rule the writer, pkgen and reader share). Tested writing and reading at
+  `MIN_CHUNK_SIZE`, the default and `MAX_CHUNK_SIZE`.
 
 - [ ] **F11. Installed store.** The client's on-disk store (chunks by hash, partial updates)
   from [tbpk REF](docs/formats/tbpk/REF.md#installed).
 
 ## 2. Cleanup
 
-- [ ] **C1. The chunker logs at `info!` for every file and every chunk.** 29 `info!` calls
-  in `chunker.rs`, several per chunk. Packing the 4 files in `basic1` prints 365 lines, so
-  a real game prints hundreds of thousands. Log levels are also fixed at INFO
-  (`runtime_logging/src/lib.rs:128`, `:139`).
-  - How: move per-file and per-chunk lines to `debug!` or `trace!`, keep the summaries at
-    `info!`, add an `EnvFilter` so `RUST_LOG` works, and allow `debug!`/`trace!` in
-    CONVENTIONS.
-
-- [ ] **C2. Fix the 16 compiler warnings in `runtime_assets`.** Mostly unused imports in
-  `pack/writers/tbpk.rs`, plus `PackWriter::header`'s unused `target`, the unused
-  `commands` in `read_pack`, and never-used methods like `ManifestSource::get_v1`.
-  `cargo fix --lib -p runtime_assets` handles 11 of them.
+- [x] **C1. The chunker logs at `info!` for every file and every chunk.** Per-file lines are
+  now `debug!` and per-chunk lines `trace!` in the chunker, writer and reader, with one
+  `info!` summary per pack written or opened. `runtime_logging` has an `EnvFilter`, so
+  `RUST_LOG` works (default INFO), and CONVENTIONS allows `debug!`/`trace!`. Packing
+  `basic1` prints 8 lines, down from 216.
 
 - [ ] **C3. Encode the index once per build.** `encode_index` runs three times per pack
   (manifest, table of contents, write).
@@ -114,7 +151,7 @@ Roughly in the order they depend on each other.
   `readers/plugin.rs` only prove nothing panics. Test `PackReader::read_pack` directly and
   assert on the error variant.
 
-- [ ] **C10. Remove or finish stubs.** `HeaderReader` (empty), `ManifestSource::get_v1`
+- [x] **C10. Remove or finish stubs.** `HeaderReader` (empty), `ManifestSource::get_v1`
   (never called), and the `// implemented` comments in `PackWriter`.
 
 ## 3. Tooling and CI

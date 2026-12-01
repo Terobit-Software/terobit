@@ -1,7 +1,8 @@
-use crate::PackReader;
 use crate::pack::Target;
 use crate::registry::{PackAssetReader, PackRegistry};
+use crate::{PackReader, RevokedKeys};
 use bevy::{asset::io::AssetSourceBuilder, prelude::*};
+use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
 use runtime_consts::pack::PACK_ASSET_SOURCE;
 use std::path::Path;
 use tracing::info;
@@ -26,9 +27,21 @@ pub struct PackReadEvent {
     pub target: Target,
 }
 
+/// how strictly packs are read. the default is the strictest: no dev
+/// directories, no unsigned packs, and only signatures under
+/// `ROOT_PUBLIC_KEYS`. a signed pack is always verified, whatever this says
 #[derive(Resource, Default)]
 pub struct RuntimePackConfig {
     allow_dir_read: bool,
+    /// accept `.tbpk` files with no signature section. off by default, only
+    /// `dev` builds and tests turn it on
+    allow_unsigned: bool,
+    /// keys whose certificates are refused, see `RevokedKeys`
+    revoked_keys: RevokedKeys,
+    /// also trust the insecure dev root, whose private seed is public. only
+    /// exists in `dev` builds and tests, and only `--dev` turns it on
+    #[cfg(any(test, feature = "dev"))]
+    trust_dev_root: bool,
 }
 
 impl RuntimePackConfig {
@@ -38,6 +51,53 @@ impl RuntimePackConfig {
     pub fn set_allow_dir_read(&mut self, value: bool) {
         self.allow_dir_read = value;
         info!("RuntimePack allow_dir_read has been set to {}", value);
+    }
+    pub fn get_allow_unsigned(&self) -> &bool {
+        &self.allow_unsigned
+    }
+    pub fn set_allow_unsigned(&mut self, value: bool) {
+        self.allow_unsigned = value;
+        info!("RuntimePack allow_unsigned has been set to {}", value);
+    }
+    pub fn get_revoked_keys(&self) -> &RevokedKeys {
+        &self.revoked_keys
+    }
+    pub fn set_revoked_keys(&mut self, value: RevokedKeys) {
+        info!("RuntimePack revoked keys set, {} keys revoked", value.len());
+        self.revoked_keys = value;
+    }
+
+    #[cfg(any(test, feature = "dev"))]
+    pub fn get_trust_dev_root(&self) -> &bool {
+        &self.trust_dev_root
+    }
+    /// trusts the insecure dev root as well as `ROOT_PUBLIC_KEYS`. anyone can
+    /// sign under it, so only `--dev` mode may turn this on
+    #[cfg(any(test, feature = "dev"))]
+    pub fn set_trust_dev_root(&mut self, value: bool) {
+        self.trust_dev_root = value;
+        if value {
+            tracing::warn!(
+                "RuntimePack now trusts the insecure dev root, packs anyone signed with it will load"
+            );
+        } else {
+            info!("RuntimePack trust_dev_root has been set to false");
+        }
+    }
+
+    /// the root keys a pack's certificate may be signed by:
+    /// `ROOT_PUBLIC_KEYS`, plus the dev root in a dev build that turned it on
+    pub fn trusted_roots(&self) -> Vec<[u8; 32]> {
+        let roots = ROOT_PUBLIC_KEYS.to_vec();
+        #[cfg(any(test, feature = "dev"))]
+        let roots = {
+            let mut roots = roots;
+            if self.trust_dev_root {
+                roots.push(crate::pack::insecure_dev_root::DEV_ROOT_PUBLIC_KEY);
+            }
+            roots
+        };
+        roots
     }
 }
 
@@ -84,6 +144,63 @@ mod struct_tests {
     #[test]
     fn config_defaults_to_no_dir_read() {
         assert!(!*RuntimePackConfig::default().get_allow_dir_read());
+    }
+
+    #[test]
+    fn config_defaults_to_no_unsigned_packs() {
+        assert!(!*RuntimePackConfig::default().get_allow_unsigned());
+    }
+
+    /// the dev root's public key, written out so this test means the same
+    /// in builds that don't have `insecure_dev_root`
+    const DEV_ROOT: [u8; 32] = [
+        69, 60, 45, 0, 242, 87, 112, 104, 26, 33, 233, 111, 154, 93, 175, 106, 208, 146, 227, 243,
+        180, 230, 82, 122, 174, 42, 56, 151, 232, 199, 8, 2,
+    ];
+
+    #[test]
+    fn written_out_dev_root_is_the_real_one() {
+        assert_eq!(
+            DEV_ROOT,
+            crate::pack::insecure_dev_root::DEV_ROOT_PUBLIC_KEY
+        );
+    }
+
+    #[test]
+    fn config_defaults_to_only_the_built_in_roots() {
+        let config = RuntimePackConfig::default();
+        assert_eq!(config.trusted_roots(), ROOT_PUBLIC_KEYS);
+        assert!(!config.trusted_roots().contains(&DEV_ROOT));
+        assert!(!*config.get_trust_dev_root());
+        assert!(config.get_revoked_keys().is_empty());
+    }
+
+    #[test]
+    fn dev_root_is_only_trusted_once_turned_on() {
+        let mut config = RuntimePackConfig::default();
+        config.set_trust_dev_root(true);
+        assert!(config.trusted_roots().contains(&DEV_ROOT));
+        config.set_trust_dev_root(false);
+        assert!(!config.trusted_roots().contains(&DEV_ROOT));
+    }
+
+    #[test]
+    fn every_built_in_root_is_a_valid_strong_key() {
+        for root in ROOT_PUBLIC_KEYS {
+            let key = ed25519_dalek::VerifyingKey::from_bytes(root);
+            assert!(key.is_ok_and(|key| !key.is_weak()));
+        }
+    }
+
+    #[test]
+    fn config_set_allow_unsigned() {
+        let mut config = RuntimePackConfig::default();
+
+        config.set_allow_unsigned(true);
+        assert!(*config.get_allow_unsigned());
+
+        config.set_allow_unsigned(false);
+        assert!(!*config.get_allow_unsigned());
     }
 
     #[test]

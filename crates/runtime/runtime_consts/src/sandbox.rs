@@ -20,11 +20,20 @@ pub const WASM_CYCLE_BUDGET: Duration = Duration::from_millis(5000 / 4); // max 
 /// wall-clock budget for an instance's main entrypoint
 pub const MAIN_WASM_BUDGET: Duration = Duration::from_millis(5000); // instantiate, max 5 seconds
 
-/// converts a time budget into a number of epoch ticks (rounded up, at least 1)
+/// converts a time budget into a number of epoch ticks (rounded up, at least
+/// 1, at most `u64::MAX`)
 pub const fn budget_ticks(budget: Duration) -> u64 {
     let tick = WASM_EPOCH_TICK.as_nanos();
     let ticks = budget.as_nanos().div_ceil(tick);
-    if ticks == 0 { 1 } else { ticks as u64 }
+    // saturates: `as` would wrap a huge budget around, possibly to 0, which
+    // would interrupt a module immediately
+    if ticks == 0 {
+        1
+    } else if ticks > u64::MAX as u128 {
+        u64::MAX
+    } else {
+        ticks as u64
+    }
 }
 
 /// epoch ticks for each update cycle

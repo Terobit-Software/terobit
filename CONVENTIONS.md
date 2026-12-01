@@ -63,7 +63,14 @@ edition = "2024"
 ```
 
 ## Logging
-All logging should be done through tracing. Use `info!`, `error!`, and `warn!`.
+All logging should be done through tracing.
+
+- `error!` and `warn!`: something failed or needs attention
+- `info!`: one summary line per operation, like a pack written or a pack opened. Never per file or per chunk
+- `debug!`: per file and per section detail
+- `trace!`: per chunk detail
+
+The default level is INFO. Set `RUST_LOG` (for example `RUST_LOG=runtime_assets=debug`) to see more.
 
 ## Errors
 Errors are typed with [SNAFU](https://docs.rs/snafu). Never return `Result<_, String>` or `Result<_, ()>`.

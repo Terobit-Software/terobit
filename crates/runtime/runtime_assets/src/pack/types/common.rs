@@ -2,7 +2,7 @@ use runtime_consts::pack::HEADER_LEN;
 use snafu::{ResultExt, Snafu};
 
 /// a file's magic value.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MagicValue {
     /// pack file - the below files in one (tbmn, tbsg, ...)
     TBPK,
@@ -19,6 +19,7 @@ pub enum MagicValue {
 
 /// a header used across all `.tb__` files.
 /// not serde, always encode with `to_bytes` so it stays fixed width.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommonHeader {
     /// the magic value of the file
     pub magic: MagicValue,
@@ -45,6 +46,19 @@ impl MagicValue {
             MagicValue::TBLC => *b"TBLC",
             MagicValue::TBRS => *b"TBRS",
         }
+    }
+
+    /// the magic these 4 bytes spell, `None` if they aren't a terobit magic
+    pub fn from_bytes(bytes: [u8; 4]) -> Option<Self> {
+        [
+            MagicValue::TBPK,
+            MagicValue::TBMN,
+            MagicValue::TBSG,
+            MagicValue::TBLC,
+            MagicValue::TBRS,
+        ]
+        .into_iter()
+        .find(|magic| magic.bytes() == bytes)
     }
 
     /// the magic as static str

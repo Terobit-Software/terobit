@@ -1,20 +1,27 @@
 use bevy::ecs::resource::Resource;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::pack::AssetHandle;
-use crate::registry::TbpkSource;
+use crate::registry::{PackFileError, TbpkSource};
 
-/// the loaded pack, shared by `PackAssets` and the `pack://` asset source
+/// the loaded pack, shared by `PackAssets`, the `pack://` asset source and the
+/// module loader. cheap to clone, every clone sees the same pack
 #[derive(Resource, Clone, Default)]
-pub struct PackRegistry(Arc<RwLock<TbpkSource>>);
+pub struct PackRegistry(Arc<RwLock<Arc<TbpkSource>>>);
 
 // the source is only ever replaced whole, so a panic can't leave it half
 // written and a poisoned lock is safe to use
 impl PackRegistry {
-    /// replaces the loaded pack
+    /// replaces the loaded pack. reads already running finish on the old one,
+    /// everything after sees only the new one
     pub fn set(&self, source: TbpkSource) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = source;
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(source);
+    }
+
+    /// the pack loaded now. holding it keeps that pack readable even if it's
+    /// replaced, and never blocks `set`
+    pub fn source(&self) -> Arc<TbpkSource> {
+        Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// the pack path of an asset
@@ -32,13 +39,28 @@ impl PackRegistry {
         self.source().resolve_module(handle).map(str::to_owned)
     }
 
-    /// where a pack path is on disk, `None` if the loaded pack doesn't have
-    /// that file
-    pub fn full_path(&self, path: &Path) -> Option<PathBuf> {
-        self.source().full_path(path)
+    /// the whole file at pack path `path`. blocks: from async code, call it
+    /// on a blocking thread
+    pub fn read(&self, path: &str) -> Result<Vec<u8>, PackFileError> {
+        self.source().read(path)
     }
 
-    fn source(&self) -> RwLockReadGuard<'_, TbpkSource> {
-        self.0.read().unwrap_or_else(PoisonError::into_inner)
+    /// the bytes of module `handle`. blocks like `read`
+    pub fn read_module(&self, handle: &AssetHandle) -> Result<Vec<u8>, PackFileError> {
+        self.source().read_module(handle)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_send_sync<T: Send + Sync>() {}
+
+    #[test]
+    fn registry_and_archive_are_send_and_sync() {
+        assert_send_sync::<PackRegistry>();
+        assert_send_sync::<TbpkSource>();
+        assert_send_sync::<crate::TbpkArchive>();
     }
 }

@@ -2,6 +2,7 @@ use snafu::{Report, ResultExt, Snafu};
 use std::path::PathBuf;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling;
+use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{Layer, fmt};
@@ -98,6 +99,23 @@ fn panic_hook(info: &std::panic::PanicHookInfo<'_>) {
     tracing::error!(target: "panic", message = %message, location = %location, "A PANIC occurred");
 }
 
+/// which events are logged: `RUST_LOG` if it's set (for example
+/// `RUST_LOG=runtime_assets=debug` or `RUST_LOG=trace`), otherwise INFO and
+/// up. invalid directives in `RUST_LOG` are skipped, not fatal
+fn level_filter() -> EnvFilter {
+    let directives = std::env::var(EnvFilter::DEFAULT_ENV).ok();
+    level_filter_from(directives.as_deref())
+}
+
+/// `level_filter` for the given `RUST_LOG` value. whatever the user typed,
+/// this never fails: bad directives are skipped, and with none left the
+/// level is INFO
+fn level_filter_from(directives: Option<&str>) -> EnvFilter {
+    EnvFilter::builder()
+        .with_default_directive(LevelFilter::INFO.into())
+        .parse_lossy(directives.unwrap_or_default())
+}
+
 /// creates the log directory and a daily rolling, non blocking writer into it
 fn file_writer(
     first_name: &'static str,
@@ -134,7 +152,7 @@ pub fn init_logging(first_name: &'static str, last_name: &'static str) -> Option
                 fmt::layer()
                     .with_writer(writer)
                     .with_ansi(false)
-                    .with_filter(LevelFilter::INFO),
+                    .with_filter(level_filter()),
             ),
             Some(guard),
             Ok(log_dir),
@@ -145,7 +163,7 @@ pub fn init_logging(first_name: &'static str, last_name: &'static str) -> Option
     // init subscriber
     let subscriber = tracing_subscriber::registry()
         // this one for terminal, color
-        .with(fmt::layer().with_filter(LevelFilter::INFO))
+        .with(fmt::layer().with_filter(level_filter()))
         .with(file_layer);
 
     let prev_hook = std::panic::take_hook();
@@ -216,6 +234,75 @@ mod fn_tests {
                 .join("client")
                 .join("logs")
         );
+    }
+
+    #[test]
+    fn unset_or_empty_rust_log_is_info() {
+        for directives in [None, Some(""), Some("   ")] {
+            assert_eq!(
+                level_filter_from(directives).max_level_hint(),
+                Some(LevelFilter::INFO),
+                "{directives:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_rust_log_sets_the_level() {
+        for (directives, level) in [
+            ("debug", LevelFilter::DEBUG),
+            ("trace", LevelFilter::TRACE),
+            ("warn", LevelFilter::WARN),
+            ("off", LevelFilter::OFF),
+            ("runtime_assets=trace", LevelFilter::TRACE),
+            ("info,runtime_assets::pack=debug", LevelFilter::DEBUG),
+        ] {
+            assert_eq!(
+                level_filter_from(Some(directives)).max_level_hint(),
+                Some(level),
+                "{directives}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_level_falls_back_to_info() {
+        for directives in ["x=lol", "x=", "=debug", "debug=debug=debug"] {
+            let hint = level_filter_from(Some(directives)).max_level_hint();
+            assert!(hint.is_some(), "{directives:?}");
+        }
+        assert_eq!(
+            level_filter_from(Some("x=lol")).max_level_hint(),
+            Some(LevelFilter::INFO)
+        );
+    }
+
+    #[test]
+    fn garbage_rust_log_never_panics() {
+        let huge = "a=debug,".repeat(10_000);
+        for directives in [
+            "not a level",
+            "=",
+            ",,,",
+            "[",
+            "[{",
+            "a[b{c=d}]=e",
+            "a[{=",
+            "\0",
+            "\u{1f4a9}=trace",
+            "\u{feff}debug",
+            huge.as_str(),
+        ] {
+            let _ = level_filter_from(Some(directives));
+        }
+    }
+
+    #[test]
+    fn default_level_is_info() {
+        // only when RUST_LOG isn't set, which is how tests and the client run
+        if std::env::var_os(EnvFilter::DEFAULT_ENV).is_none() {
+            assert_eq!(level_filter().max_level_hint(), Some(LevelFilter::INFO));
+        }
     }
 
     #[test]
