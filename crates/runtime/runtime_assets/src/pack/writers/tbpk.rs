@@ -485,9 +485,9 @@ impl PackWriter {
         self.manifest_source.as_ref().context(NoManifestSnafu)
     }
 
-    /// refuses the pack if any of one side's modules imports from an import module the
-    /// host doesn't provide, so a bad module fails here instead of when a
-    /// player loads it
+    /// refuses the pack if any of one side's modules imports from an import
+    /// module the host doesn't provide, so a bad module fails here instead of
+    /// when a player loads it
     fn check_modules(&self, target: Target) -> Result<(), PackWriterError> {
         let source = self.get_manifest_source()?;
         let mut count = 0;

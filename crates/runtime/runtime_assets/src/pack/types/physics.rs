@@ -30,8 +30,8 @@ impl Default for PhysicsV1 {
 #[derive(Debug, Snafu, PartialEq)]
 #[snafu(visibility(pub(crate)))]
 pub enum PhysicsSettingsError {
-    /// `physics.tick_rate` is `tick_rate` Hz, but it must be from `MIN_TICK_RATE`
-    /// to `MAX_TICK_RATE` Hz
+    /// `physics.tick_rate` is `tick_rate` Hz, but it must be from
+    /// `MIN_TICK_RATE` to `MAX_TICK_RATE` Hz
     #[snafu(display(
         "`physics.tick_rate` is {tick_rate} Hz, but it must be from {MIN_TICK_RATE} to {MAX_TICK_RATE} Hz"
     ))]

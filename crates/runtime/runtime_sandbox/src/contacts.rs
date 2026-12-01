@@ -8,9 +8,9 @@
 //!
 //! - the module's entity is `this`; when both are the module's, the event is
 //!   queued once, with the reporting one (or the one spawned first) as `this`
-//! - `other` is the module's own handle, a read-only handle to another
-//!   module's entity (from [`handle_for`], so the same as a query's, under
-//!   the same cap), or null for an entity no module owns
+//! - `other` is the module's own handle, a read-only handle to another module's
+//!   entity (from [`handle_for`], so the same as a query's, under the same
+//!   cap), or null for an entity no module owns
 //!
 //! Each module's [`ContactQueue`] holds at most
 //! [`MAX_MODULE_CONTACT_NOTICES`]; past that new events are counted as

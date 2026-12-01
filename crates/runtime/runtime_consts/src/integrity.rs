@@ -26,11 +26,11 @@ pub const LICENSE: &str = "terobit 2026-10-01 license signature";
 ///    with `cargo x root new --out <file>`. the private half never leaves it
 ///    (see INTEGRITY.md)
 /// 2. paste the 32 byte ed25519 public key here as an array literal (`cargo x
-///    root pubkey --root <file>` logs it in this form), with a
-///    comment naming the key and the date it was made. keep the old keys while
-///    rotating, so packs certified under either still load
-/// 3. run the tests: `runtime_assets` checks every key here is a valid,
-///    non weak ed25519 point and isn't the dev root
+///    root pubkey --root <file>` logs it in this form), with a comment naming
+///    the key and the date it was made. keep the old keys while rotating, so
+///    packs certified under either still load
+/// 3. run the tests: `runtime_assets` checks every key here is a valid, non
+///    weak ed25519 point and isn't the dev root
 ///
 /// never put the dev root (`runtime_assets::pack::insecure_dev_root`) here
 pub const ROOT_PUBLIC_KEYS: &[[u8; 32]] = &[];

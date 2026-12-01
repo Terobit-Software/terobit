@@ -14,8 +14,8 @@
 //!
 //! - the entity and handle maps agree with rapier's sets
 //!   ([`assert_consistent`](crate::test_support::assert_consistent))
-//! - no rapier body has a pose or velocity that isn't finite, or a pose
-//!   past `MAX_POSITION`, and no `Transform` of an entity with physics or
+//! - no rapier body has a pose or velocity that isn't finite, or a pose past
+//!   `MAX_POSITION`, and no `Transform` of an entity with physics or
 //!   `PhysicsVelocity` does, unless the harness wrote that `Transform`
 //! - the contact events are within `MAX_CONTACT_EVENTS_PER_TICK` and every
 //!   contact point is finite and within bounds

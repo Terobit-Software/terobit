@@ -40,18 +40,17 @@
 //! resets.
 //!
 //! - `this` is the module's own entity. A contact between two of its own
-//!   entities is one event, not two: `this` is the one whose collider
-//!   reports events (the one spawned first if both do)
-//! - `other` is the module's own handle for its own entity, a read-only
-//!   handle (flag [`CONTACT_OTHER_FOREIGN`]) for another module's entity,
-//!   the same one a physics query returns, or
-//!   [`NULL_HANDLE`](crate::handles::NULL_HANDLE) for an entity no module
-//!   owns. Read-only handles follow the query rules: past the module's cap
-//!   `other` is null with [`CONTACT_OTHER_REFUSED`]
-//! - an event about an entity that was despawned (in the same tick, or
-//!   before the event was read) still arrives: its handle is already stale,
-//!   or null for another module's entity the module held no handle to. A
-//!   collider removed mid-contact gives a stop with [`CONTACT_REMOVED`]
+//!   entities is one event, not two: `this` is the one whose collider reports
+//!   events (the one spawned first if both do)
+//! - `other` is the module's own handle for its own entity, a read-only handle
+//!   (flag [`CONTACT_OTHER_FOREIGN`]) for another module's entity, the same one
+//!   a physics query returns, or [`NULL_HANDLE`](crate::handles::NULL_HANDLE)
+//!   for an entity no module owns. Read-only handles follow the query rules:
+//!   past the module's cap `other` is null with [`CONTACT_OTHER_REFUSED`]
+//! - an event about an entity that was despawned (in the same tick, or before
+//!   the event was read) still arrives: its handle is already stale, or null
+//!   for another module's entity the module held no handle to. A collider
+//!   removed mid-contact gives a stop with [`CONTACT_REMOVED`]
 //!
 //! The HOST never reads this buffer back.
 

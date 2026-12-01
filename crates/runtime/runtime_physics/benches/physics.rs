@@ -4,18 +4,18 @@
 //! - `step`: one whole tick (`SyncIn`, the step with the crowd check and
 //!   contact collection, `SyncOut`) of 1,000 and 10,000 awake bodies, each
 //!   resting on the ground on its own, never sleeping
-//! - `sync`: `SyncIn` with every body's velocity written, and `SyncOut`
-//!   after a step moved every body; per body is the time over 1,000
-//! - `query`: one raycast, `raycast_all`, shapecast and overlap into the
-//!   spike scene, settled
-//! - `contacts`: the tick 1,000 bodies land on the ground in, with and
-//!   without every collider reporting events
+//! - `sync`: `SyncIn` with every body's velocity written, and `SyncOut` after a
+//!   step moved every body; per body is the time over 1,000
+//! - `query`: one raycast, `raycast_all`, shapecast and overlap into the spike
+//!   scene, settled
+//! - `contacts`: the tick 1,000 bodies land on the ground in, with and without
+//!   every collider reporting events
 //! - `hostile`: one module's worst scenes at its caps, after the guards (see
 //!   docs/PHYSICS.md, "Hostile load"; the `hostile` example prints their
-//!   contact pairs and memory too): the tick a pile of 1,024 at one point
-//!   is spawned in, a packed block of 1,024 that never sleeps, a stack of
-//!   1,024, 1,024 CCD spheres at the speed cap, and one stage of 1,024
-//!   `raycast_all`s against the query budget
+//!   contact pairs and memory too): the tick a pile of 1,024 at one point is
+//!   spawned in, a packed block of 1,024 that never sleeps, a stack of 1,024,
+//!   1,024 CCD spheres at the speed cap, and one stage of 1,024 `raycast_all`s
+//!   against the query budget
 //!
 //! `cargo bench -p runtime_physics --features test-support --bench physics`
 

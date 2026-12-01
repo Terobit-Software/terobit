@@ -3,15 +3,15 @@
 //!
 //! - the crowd check (`crowd.rs`) keeps a pile out of rapier before the step
 //! - after the step, every contact and sensor pair rapier kept is charged to
-//!   the smaller of its two colliders (both when they are the same size),
-//!   the rule the crowd check counts by, and a collider charged more than
-//!   `MAX_COLLIDER_PAIRS` is crowded: its entity is removed from physics.
-//!   this catches what the crowd check's boxes miss (rapier pairs within a
-//!   small skin the check doesn't grow boxes by). it isn't a rapier hook:
-//!   a collider with hooks turns off rapier's contact recycling, which
-//!   changed every honest scene's results and cost a third more per step
-//! - so is any body whose pose or velocity came out of the step non-finite
-//!   or past `MAX_POSITION`
+//!   the smaller of its two colliders (both when they are the same size), the
+//!   rule the crowd check counts by, and a collider charged more than
+//!   `MAX_COLLIDER_PAIRS` is crowded: its entity is removed from physics. this
+//!   catches what the crowd check's boxes miss (rapier pairs within a small
+//!   skin the check doesn't grow boxes by). it isn't a rapier hook: a collider
+//!   with hooks turns off rapier's contact recycling, which changed every
+//!   honest scene's results and cost a third more per step
+//! - so is any body whose pose or velocity came out of the step non-finite or
+//!   past `MAX_POSITION`
 //!
 //! removing an entity from physics takes its body and collider out of
 //! rapier at once, so nothing reads them again, and queues the removal of

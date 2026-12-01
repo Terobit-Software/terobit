@@ -1,13 +1,13 @@
 //! what the sandbox adds to physics' own guards against a hostile module.
 //! see docs/PHYSICS.md, "Hostile load".
 //!
-//! - when physics removes an entity's body and collider (crowded, not finite
-//!   or out of bounds), [`on_physics_removed`] names the module that owns
-//!   it. the module isn't told any other way: the components are simply gone
-//!   the next time it reads them, and a collider that was touching something
-//!   gives it a contact stop with the removed flag
-//! - [`watch`] runs after every step. it smooths the step time, and once
-//!   the smoothed time has been over `PHYSICS_TICK_BUDGET_MICROS` for
+//! - when physics removes an entity's body and collider (crowded, not finite or
+//!   out of bounds), [`on_physics_removed`] names the module that owns it. the
+//!   module isn't told any other way: the components are simply gone the next
+//!   time it reads them, and a collider that was touching something gives it a
+//!   contact stop with the removed flag
+//! - [`watch`] runs after every step. it smooths the step time, and once the
+//!   smoothed time has been over `PHYSICS_TICK_BUDGET_MICROS` for
 //!   `PHYSICS_WATCHDOG_WARN_TICKS` ticks in a row it warns which module owns
 //!   most of the awake bodies and contact pairs; after
 //!   `PHYSICS_WATCHDOG_POISON_TICKS` it poisons that module and removes its

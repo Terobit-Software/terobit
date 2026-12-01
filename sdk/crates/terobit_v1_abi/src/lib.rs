@@ -8,6 +8,10 @@
 pub mod endpoints;
 
 pub mod commands;
+#[allow(
+    unsafe_code,
+    reason = "host imports are `unsafe extern` blocks by definition"
+)]
 pub mod crosspoints;
 /// entities, components, queries and physics
 pub mod ecs;

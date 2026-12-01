@@ -101,9 +101,10 @@ impl PhysicsSettings {
         Duration::from_secs(1) / self.tick_rate.clamp(MIN_TICK_RATE, MAX_TICK_RATE)
     }
 
-    /// the most virtual time one frame may advance: `MAX_PHYSICS_TICKS_PER_FRAME`
-    /// ticks. after a stall the rest is dropped, so at most that many ticks
-    /// run and the game slows down instead of spiralling
+    /// the most virtual time one frame may advance:
+    /// `MAX_PHYSICS_TICKS_PER_FRAME` ticks. after a stall the rest is dropped,
+    /// so at most that many ticks run and the game slows down instead of
+    /// spiralling
     #[must_use]
     pub fn max_frame_delta(&self) -> Duration {
         self.timestep() * MAX_PHYSICS_TICKS_PER_FRAME

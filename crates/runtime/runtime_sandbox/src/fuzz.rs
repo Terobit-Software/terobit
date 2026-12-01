@@ -18,9 +18,9 @@
 //! - both sides got the same command statuses and write acceptances
 //! - entities the module doesn't own are untouched
 //! - nothing is left bound after a stage: no world pointer, no DIRECT views
-//! - both sides got the same physics query results and handle call codes,
-//!   and every hit's handle is the module's own for its own entity and a
-//!   read-only one otherwise
+//! - both sides got the same physics query results and handle call codes, and
+//!   every hit's handle is the module's own for its own entity and a read-only
+//!   one otherwise
 //!
 //! Both worlds have physics, stepped before every stage without writing
 //! anything back, so queries hit the module's colliders and others' while

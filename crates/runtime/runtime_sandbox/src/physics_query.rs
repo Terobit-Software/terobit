@@ -126,14 +126,16 @@ pub enum QueryError {
         handle: Handle,
     },
 
-    /// the hit buffer is `len` bytes, too small for one `QUERY_HIT_LEN` byte hit
+    /// the hit buffer is `len` bytes, too small for one `QUERY_HIT_LEN` byte
+    /// hit
     #[snafu(display("the hit buffer is {len} bytes, too small for one {QUERY_HIT_LEN} byte hit"))]
     BufferTooSmall {
         /// length in bytes
         len: i32,
     },
 
-    /// the module already made `MAX_PHYSICS_QUERIES_PER_STAGE` queries this stage
+    /// the module already made `MAX_PHYSICS_QUERIES_PER_STAGE` queries this
+    /// stage
     #[snafu(display("the module already made {MAX_PHYSICS_QUERIES_PER_STAGE} queries this stage"))]
     LimitReached,
 

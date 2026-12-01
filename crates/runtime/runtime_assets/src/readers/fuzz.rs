@@ -9,8 +9,8 @@
 //!
 //! every pack is opened under all four configs (`allow_unsigned` and dev root
 //! trust, each on and off). besides "never panic", the harness checks:
-//! - loosening the config never turns an open into a failure, and a signed
-//!   pack opens the same whether or not unsigned packs are allowed
+//! - loosening the config never turns an open into a failure, and a signed pack
+//!   opens the same whether or not unsigned packs are allowed
 //! - a file that reads is exactly its manifest size
 //! - an independent oracle reads every chunk straight from the input, hashes
 //!   and decompresses it. a read only succeeds if every chunk it touches

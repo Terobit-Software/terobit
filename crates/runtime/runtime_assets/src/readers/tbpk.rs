@@ -250,8 +250,8 @@ pub enum PackReadError {
         len: u64,
     },
 
-    /// table of contents `signature_len` is `len`, but the most a pack allows is
-    /// `MAX_SIGNATURE_LEN`
+    /// table of contents `signature_len` is `len`, but the most a pack allows
+    /// is `MAX_SIGNATURE_LEN`
     #[snafu(display(
         "table of contents signature_len is {len}, but the most a pack allows is {MAX_SIGNATURE_LEN}"
     ))]
