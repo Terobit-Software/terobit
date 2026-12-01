@@ -51,10 +51,12 @@ pub const MAX_PATH_LEN: usize = 255;
 pub const MAX_PATH_SEGMENTS: usize = 16;
 /// most bytes one pack path segment can take
 pub const MAX_SEGMENT_LEN: usize = 64;
-/// names windows reserves, with or without an extension
-pub const RESERVED_NAMES: [&str; 22] = [
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+/// names windows reserves, with or without an extension. `com0` and `lpt0`
+/// are on microsoft's current list too. the superscript forms (`com¹`) can't
+/// pass the path character rule anyway
+pub const RESERVED_NAMES: [&str; 24] = [
+    "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+    "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
 /// the only handle namespace supported for now

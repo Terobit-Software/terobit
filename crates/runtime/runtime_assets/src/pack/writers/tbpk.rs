@@ -72,7 +72,7 @@ pub enum PackWriterError {
         target: Target,
         id: String,
         path: PathBuf,
-        source: std::io::Error,
+        source: crate::DevFileError,
     },
 
     #[snafu(display("{target:?} module `{id}` at `{}` can't be packed", path.display()))]
@@ -355,12 +355,14 @@ impl PackWriter {
         let source = self.get_manifest_source()?;
         let mut count = 0;
         for (id, path) in source.modules_for(target) {
+            let wasm = crate::readers::dev_files::read(source.get_root(), path).context(
+                ReadModuleSnafu {
+                    target,
+                    id,
+                    path: source.get_root().join(path),
+                },
+            )?;
             let path = source.get_root().join(path);
-            let wasm = std::fs::read(&path).context(ReadModuleSnafu {
-                target,
-                id,
-                path: &path,
-            })?;
             check_module_imports(&wasm).context(ModuleImportsSnafu {
                 target,
                 id,

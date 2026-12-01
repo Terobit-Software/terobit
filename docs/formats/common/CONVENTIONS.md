@@ -59,7 +59,7 @@ each segment:
 - doesn't start or end with `.` (rules out `.`, `..`, hidden files, and the trailing dots
   windows strips)
 - isn't a windows reserved name, with or without an extension: `con`, `prn`, `aux`, `nul`,
-  `com1`-`com9`, `lpt1`-`lpt9` (so `con.png` is rejected too)
+  `com0`-`com9`, `lpt0`-`lpt9` (so `con.png` is rejected too)
 
 so: no uppercase, no spaces, no unicode, no `\`, no leading `/`, no empty segments.
 

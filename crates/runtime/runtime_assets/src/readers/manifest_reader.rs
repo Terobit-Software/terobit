@@ -50,6 +50,12 @@ pub enum ManifestLoadError {
     },
 
     #[snafu(display(
+        "manifest `{}` isn't a regular file (a pipe, socket or device would block or never end)",
+        path.display()
+    ))]
+    NotAFile { path: PathBuf },
+
+    #[snafu(display(
         "manifest `{}` is not a valid manifest, check its toml syntax, field names and value types",
         path.display()
     ))]
@@ -122,7 +128,7 @@ pub enum ManifestSideError {
         target: Target,
         pack_path: String,
         full_path: PathBuf,
-        source: std::io::Error,
+        source: crate::DevFileError,
     },
 
     #[snafu(display(
@@ -148,6 +154,10 @@ fn side_table(target: Target) -> &'static str {
 impl ManifestSource {
     #[tracing::instrument(skip_all, fields(manifest = %path.display()))]
     pub fn from_path(path: &std::path::Path) -> Result<Self, ManifestLoadError> {
+        // checked before reading: reading a fifo blocks until something
+        // writes to it
+        let kind = std::fs::metadata(path).context(ReadFileSnafu { path })?;
+        ensure!(kind.is_file(), NotAFileSnafu { path });
         let text = std::fs::read_to_string(path).context(ReadFileSnafu { path })?;
 
         match path.canonicalize() {
@@ -278,13 +288,13 @@ impl ManifestSource {
             .into_iter()
             .map(|path| {
                 let full_path = self.root.join(path);
-                let size = std::fs::metadata(&full_path)
-                    .context(FileMetadataSnafu {
+                let size = crate::readers::dev_files::len(&self.root, path).context(
+                    FileMetadataSnafu {
                         target,
                         pack_path: path,
                         full_path: &full_path,
-                    })?
-                    .len();
+                    },
+                )?;
                 Ok(FileEntry {
                     path: path.to_owned(),
                     size,
@@ -659,5 +669,275 @@ mod struct_tests {
             ),
             "{err:?}"
         );
+    }
+
+    const HEADER: &str = "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n";
+
+    #[test]
+    fn deeply_nested_toml_is_an_error_not_a_crash() {
+        let n = 100_000;
+        for (name, text) in [
+            (
+                "deep_arrays",
+                format!("realm_id = {}{}\n", "[".repeat(n), "]".repeat(n)),
+            ),
+            (
+                "deep_tables",
+                format!("realm_id = {}1{}\n", "{a=".repeat(n), "}".repeat(n)),
+            ),
+            ("deep_dotted", format!("a{} = 1\n", ".a".repeat(n))),
+        ] {
+            assert!(
+                matches!(parse(name, &text), Err(ManifestLoadError::Parse { .. })),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn duplicate_keys_are_a_parse_error() {
+        for (name, text) in [
+            ("dup_field", format!("{HEADER}realm_id = 2\n")),
+            (
+                "dup_asset",
+                format!("{HEADER}[assets]\n\"self:a\" = \"a.png\"\n\"self:a\" = \"b.png\"\n"),
+            ),
+            ("dup_table", format!("{HEADER}[assets]\n[assets]\n")),
+        ] {
+            assert!(
+                matches!(parse(name, &text), Err(ManifestLoadError::Parse { .. })),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn wrong_value_types_are_a_parse_error() {
+        for (name, text) in [
+            (
+                "float_id",
+                "realm_id = 1.0\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
+            ),
+            (
+                "string_id",
+                "realm_id = \"1\"\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
+            ),
+            (
+                "bool_access",
+                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = true\n",
+            ),
+            (
+                "overflow_id",
+                "realm_id = 18446744073709551616\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
+            ),
+            (
+                "assets_array",
+                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\nassets = []\n",
+            ),
+            (
+                "path_not_string",
+                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n[assets]\n\"self:a\" = 1\n",
+            ),
+            (
+                "nested_path",
+                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n[assets]\n\"self:a\" = { path = \"a.png\" }\n",
+            ),
+        ] {
+            assert!(
+                matches!(parse(name, text), Err(ManifestLoadError::Parse { .. })),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn largest_ids_are_accepted() {
+        let manifest = parse(
+            "max_ids",
+            "realm_id = 18446744073709551615\nowner_id = 18446744073709551615\npack_version = 4294967295\naccess = \"licensed\"\n",
+        )
+        .unwrap();
+        assert_eq!(*manifest.get_realm_id(), u64::MAX);
+        assert_eq!(*manifest.get_owner_id(), u64::MAX);
+        assert_eq!(*manifest.get_pack_version(), u32::MAX);
+    }
+
+    #[test]
+    fn line_endings_and_a_byte_order_mark() {
+        let crlf = HEADER.replace('\n', "\r\n");
+        assert!(parse("crlf", &crlf).is_ok());
+        // a BOM is not valid toml at the start of a file for this parser, it
+        // must be refused cleanly either way
+        let _ = parse("bom", &format!("\u{feff}{HEADER}"));
+    }
+
+    #[test]
+    fn manifest_that_isnt_utf8_is_a_read_error() {
+        let path = std::env::temp_dir().join(format!(
+            "terobit_manifest_{}_latin1.toml",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"realm_id = 1\n# caf\xe9\n").unwrap();
+        let result = ManifestSource::from_path(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(result, Err(ManifestLoadError::ReadFile { .. })));
+    }
+
+    #[test]
+    fn manifest_path_that_is_a_directory_isnt_a_file() {
+        assert!(matches!(
+            ManifestSource::from_path(&std::env::temp_dir()),
+            Err(ManifestLoadError::NotAFile { .. })
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn manifest_that_is_a_fifo_is_refused_without_blocking() {
+        let path =
+            std::env::temp_dir().join(format!("terobit_manifest_{}_fifo.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        if !made.is_ok_and(|s| s.success()) {
+            return;
+        }
+        let result = ManifestSource::from_path(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(matches!(result, Err(ManifestLoadError::NotAFile { .. })));
+    }
+
+    #[test]
+    fn every_table_checks_its_handles_and_paths() {
+        for table in [
+            "assets",
+            "client.assets",
+            "server.assets",
+            "client.modules",
+            "server.modules",
+        ] {
+            let bad_handle = validate_error(
+                &format!("bad_handle_{table}"),
+                &format!("[{table}]\n\"self:Bad\" = \"ok.wasm\"\n"),
+            );
+            assert!(
+                matches!(&bad_handle, ManifestValidateError::InvalidHandle { table: t, .. } if *t == table),
+                "{table}: {bad_handle:?}"
+            );
+            let bad_path = validate_error(
+                &format!("bad_path_{table}"),
+                &format!("[{table}]\n\"self:ok\" = \"../escape.wasm\"\n"),
+            );
+            assert!(
+                matches!(&bad_path, ManifestValidateError::InvalidPath { table: t, .. } if *t == table),
+                "{table}: {bad_path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hostile_paths_are_rejected_in_any_table() {
+        for path in [
+            "/etc/passwd",
+            "../../secret",
+            "C:/windows/system32",
+            "c:/windows",
+            "a\\..\\b",
+            "\\\\server\\share",
+            "con.png",
+            "a/./b",
+            "~/x",
+            "%2e%2e/x",
+            "a\u{0}b",
+            "",
+        ] {
+            let text = format!("[assets]\n\"self:x\" = {}\n", toml_string(path));
+            let err = validate_error(&format!("hostile_{}", path.len()), &text);
+            assert!(
+                matches!(err, ManifestValidateError::InvalidPath { .. }),
+                "{path:?}: {err:?}"
+            );
+        }
+    }
+
+    /// `s` as a toml basic string, escaped
+    fn toml_string(s: &str) -> String {
+        let mut out = String::from("\"");
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    #[test]
+    fn module_extension_is_exact_and_case_sensitive() {
+        for path in ["m.WASM", "m.wasm.txt", "mwasm", "m.was"] {
+            let text = format!("[client.modules]\n\"self:m\" = \"{path}\"\n");
+            let err = validate_error(&format!("ext_{path}"), &text);
+            assert!(
+                matches!(
+                    err,
+                    ManifestValidateError::ModuleNotWasm { .. }
+                        | ManifestValidateError::InvalidPath { .. }
+                ),
+                "{path}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn same_id_on_both_sides_is_fine_but_shared_and_side_isnt() {
+        let ok = parse(
+            "both_sides",
+            &format!(
+                "{HEADER}[client.assets]\n\"self:x\" = \"a.png\"\n[server.assets]\n\"self:x\" = \"b.png\"\n"
+            ),
+        );
+        assert!(ok.is_ok());
+        let err = validate_error(
+            "shared_and_server",
+            "[assets]\n\"self:x\" = \"a.png\"\n[server.assets]\n\"self:x\" = \"b.png\"\n",
+        );
+        assert!(matches!(
+            err,
+            ManifestValidateError::SharedAndSide {
+                target: Target::Server,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn many_entries_load_and_paths_are_deduplicated() {
+        let mut text = format!("{HEADER}[assets]\n");
+        for i in 0..5_000 {
+            // every other asset shares a file
+            text.push_str(&format!("\"self:a{i}\" = \"files/f{}.bin\"\n", i / 2));
+        }
+        let manifest = parse("many", &text).unwrap();
+        assert_eq!(manifest.assets_for(Target::Client).count(), 5_000);
+        assert_eq!(manifest.paths_for(Target::Client).len(), 2_500);
+    }
+
+    #[test]
+    fn module_paths_count_as_side_files_and_assets_do_not_cross_sides() {
+        let manifest = parse(
+            "sides",
+            &format!(
+                "{HEADER}[assets]\n\"self:s\" = \"shared.png\"\n[client.assets]\n\"self:c\" = \"c.png\"\n\
+                 [client.modules]\n\"self:m\" = \"m.wasm\"\n[server.assets]\n\"self:v\" = \"v.png\"\n"
+            ),
+        )
+        .unwrap();
+        let client: Vec<&str> = manifest.paths_for(Target::Client).into_iter().collect();
+        let server: Vec<&str> = manifest.paths_for(Target::Server).into_iter().collect();
+        assert_eq!(client, ["c.png", "m.wasm", "shared.png"]);
+        assert_eq!(server, ["shared.png", "v.png"]);
+        assert_eq!(manifest.modules_for(Target::Server).count(), 0);
     }
 }

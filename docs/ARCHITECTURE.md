@@ -80,7 +80,10 @@ This part works. `PackWriter` in `runtime_assets::pack::writers` does it, and
    the [path rules](formats/common/CONVENTIONS.md#paths-inside-a-pack)
 2. `build_tbpk(target)`, once per side:
    1. collect that side's files: shared `[assets]` plus `[client.*]` or `[server.*]`,
-      sorted by path, with sizes read from disk
+      sorted by path, with sizes read from disk. Every dev directory file is opened through
+      `readers/dev_files.rs`, which refuses symlinks anywhere in the path and anything that
+      isn't a regular file, so an uploaded directory can't pull files from outside itself
+      into a signed pack
    2. chunk them (see [writing chunks](formats/tbpk/v1.md#writing-chunks)). Chunk bytes go
       to a temp spool file, so memory stays around one chunk however big the pack is
    3. encode the index and hash it
@@ -105,7 +108,10 @@ What happens when you run `terobit_client --pack-file <path>`:
      the insecure dev root is trusted too. Signed packs are still verified
 3. `RuntimePackReaderPlugin`'s observer calls `PackReader::read_pack`
    - a directory: parses and validates `manifest.toml`, then puts the shared and
-     `[client.*]` entries in `PackRegistry`
+     `[client.*]` entries in `PackRegistry`. Files are read through `dev_files`, so a
+     symlink is never followed
+   - anything else that isn't a regular file (a pipe, socket or device) is refused before
+     it's opened, so a bad `--pack-file` can't hang the client
    - a file: `TbpkArchive::open` checks the header and table of contents, reads the
      manifest section into memory, verifies the signature over exactly those bytes
      (`readers/signature.rs`: root by key id, certificate root signature, `Pack` purpose,

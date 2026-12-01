@@ -514,6 +514,66 @@ mod fn_tests {
         }
 
         #[test]
+        fn out_that_is_a_file_fails_cleanly() {
+            let dir = TempDir::new("out_file");
+            std::fs::create_dir_all(&dir.0).unwrap();
+            let file = dir.0.join("not_a_dir");
+            std::fs::write(&file, b"x").unwrap();
+            assert!(matches!(
+                pkgen(&file, None),
+                Err(PkgenError::CreateOutDir { .. })
+            ));
+        }
+
+        #[test]
+        fn a_missing_manifest_fails_cleanly() {
+            let dir = TempDir::new("no_manifest");
+            let args = PkgenArgs {
+                manifest: dir.0.join("manifest.toml"),
+                out: dir.0.join("out"),
+                target: TargetArg::Both,
+                zstd_level: ZstdLevel(Some(ZSTD_LEVEL)),
+                chunk_size: DEFAULT_CHUNK_SIZE,
+                r#final: false,
+                signing_key: None,
+                certificate: None,
+            };
+            assert!(matches!(run(&args), Err(PkgenError::LoadManifest { .. })));
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_symlink_in_the_dev_directory_fails_every_target() {
+            let dir = TempDir::new("symlink_src");
+            std::fs::create_dir_all(dir.0.join("src/meshes")).unwrap();
+            std::fs::write(dir.0.join("secret"), b"not for packing").unwrap();
+            std::os::unix::fs::symlink(dir.0.join("secret"), dir.0.join("src/meshes/a.obj"))
+                .unwrap();
+            std::fs::write(
+                dir.0.join("src/manifest.toml"),
+                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n[assets]\n\"self:a\" = \"meshes/a.obj\"\n",
+            )
+            .unwrap();
+            let args = PkgenArgs {
+                manifest: dir.0.join("src/manifest.toml"),
+                out: dir.0.join("out"),
+                target: TargetArg::Both,
+                zstd_level: ZstdLevel(Some(ZSTD_LEVEL)),
+                chunk_size: DEFAULT_CHUNK_SIZE,
+                r#final: false,
+                signing_key: None,
+                certificate: None,
+            };
+            match run(&args) {
+                Err(PkgenError::TargetsFailed { failed, total }) => {
+                    assert_eq!((failed.len(), total), (2, 2))
+                }
+                other => panic!("{other:?}"),
+            }
+            assert!(!dir.0.join("out/1-1.client.tbpk").exists());
+        }
+
+        #[test]
         fn missing_key_file_fails_before_writing() {
             let dir = TempDir::new("missing");
             let keys = (dir.0.join("nope.seed"), dir.0.join("nope.cert"));

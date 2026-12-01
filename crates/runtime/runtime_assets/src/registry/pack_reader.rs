@@ -71,3 +71,37 @@ impl AssetReader for PackAssetReader {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::tasks::block_on;
+
+    fn not_found<T>(result: Result<T, AssetReaderError>) -> bool {
+        matches!(result, Err(AssetReaderError::NotFound(_)))
+    }
+
+    #[test]
+    fn an_empty_registry_finds_nothing() {
+        let reader = PackAssetReader(PackRegistry::default());
+        for path in ["", "a.txt", "meshes", "../x", "/"] {
+            let path = Path::new(path);
+            assert!(not_found(block_on(reader.read(path))), "{path:?}");
+            assert!(not_found(block_on(reader.read_meta(path))), "{path:?}");
+            assert!(not_found(block_on(reader.read_directory(path))), "{path:?}");
+            assert!(not_found(block_on(reader.is_directory(path))), "{path:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_isnt_utf8_is_not_found() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let reader = PackAssetReader(PackRegistry::default());
+        let path = Path::new(OsStr::from_bytes(b"meshes/\xff\xfe.obj"));
+        assert!(not_found(block_on(reader.read(path))));
+        assert!(not_found(block_on(reader.read_directory(path))));
+        assert!(not_found(block_on(reader.is_directory(path))));
+    }
+}

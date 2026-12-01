@@ -12,3 +12,6 @@ pub mod pack;
 pub mod paths;
 pub mod sandbox;
 pub mod units;
+
+#[cfg(test)]
+mod tests;

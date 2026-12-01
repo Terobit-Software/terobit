@@ -5846,6 +5846,7 @@ dependencies = [
  "toml",
  "tracing",
  "wasmparser",
+ "wat",
  "zstd",
  "zstd-sys",
 ]
@@ -5880,6 +5881,7 @@ name = "runtime_run_flags"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "tracing",
 ]
 
 [[package]]
@@ -5896,6 +5898,7 @@ dependencies = [
  "terobit_v1_abi",
  "tracing",
  "wasmtime",
+ "wat",
 ]
 
 [[package]]

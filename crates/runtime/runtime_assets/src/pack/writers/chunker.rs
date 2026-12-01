@@ -30,7 +30,7 @@ pub enum ChunkError {
     OpenSource {
         pack_path: String,
         full_path: PathBuf,
-        source: std::io::Error,
+        source: crate::DevFileError,
     },
 
     #[snafu(display(
@@ -221,10 +221,12 @@ pub(crate) fn chunk_files(
             (location, "empty")
         } else {
             let open_started = Instant::now();
-            let file = File::open(&path).context(OpenSourceSnafu {
-                pack_path: &entry.path,
-                full_path: &path,
-            })?;
+            // never follows a symlink, the dev directory may be an upload
+            let (file, _) =
+                crate::readers::dev_files::open(root, &entry.path).context(OpenSourceSnafu {
+                    pack_path: &entry.path,
+                    full_path: &path,
+                })?;
             let opened = open_started.elapsed();
             open_time += opened;
             debug!("File `{}`: open took {opened:?}", entry.path);

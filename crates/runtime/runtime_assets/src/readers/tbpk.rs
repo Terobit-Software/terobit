@@ -42,6 +42,12 @@ pub enum PackReadError {
         source: std::io::Error,
     },
 
+    #[snafu(display(
+        "`{}` isn't a regular file or a directory. pass a .tbpk file or a dev directory (a pipe, socket or device would block or never end)",
+        path.display()
+    ))]
+    NotAFile { path: PathBuf },
+
     // the variants below are what `TbpkArchive` rejects: tbpk v1 "readers
     // must reject", the table of contents limits and layout, tbman v1
     // "rules", and the checks on every chunk read

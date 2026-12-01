@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ffi::OsString;
 
 use bevy::prelude::*;
 
@@ -8,8 +9,27 @@ pub struct RuntimeFlags {
 }
 
 impl RuntimeFlags {
+    /// the process's own arguments. `std::env::args` panics on an argument
+    /// that isn't valid unicode, and the command line is whatever the user
+    /// typed, so arguments are read as `OsString`s and converted lossily
     pub fn read() -> Self {
-        Self::from_args(std::env::args().skip(1))
+        Self::from_os_args(std::env::args_os().skip(1))
+    }
+
+    /// `from_args` for raw arguments. one that isn't valid unicode is kept
+    /// with `U+FFFD` in place of the bad bytes, and a warning names it, so a
+    /// mangled `--pack-file` path fails to open instead of crashing the game
+    pub fn from_os_args(args: impl IntoIterator<Item = OsString>) -> Self {
+        Self::from_args(args.into_iter().map(|arg| match arg.into_string() {
+            Ok(arg) => arg,
+            Err(raw) => {
+                let lossy = raw.to_string_lossy().into_owned();
+                tracing::warn!(
+                    "Command line argument `{lossy}` isn't valid unicode, its invalid bytes were replaced with U+FFFD"
+                );
+                lossy
+            }
+        }))
     }
 
     pub fn get_flags(&self) -> &HashMap<String, Vec<String>> {
@@ -122,6 +142,93 @@ mod struct_tests {
 
         assert_eq!(flags.get_flags(), &flags.flags);
         assert!(flags.get_flags().contains_key("--dev"));
+    }
+
+    #[test]
+    fn os_args_that_are_valid_unicode_parse_like_strings() {
+        let os = ["--pack-file", "game.tbpk", "--dev"].map(OsString::from);
+        let flags = RuntimeFlags::from_os_args(os);
+        assert_eq!(flags.flags.get("--pack-file"), Some(&args(&["game.tbpk"])));
+        assert_eq!(flags.flags.get("--dev"), Some(&args(&[])));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_unicode_argument_doesnt_panic() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = OsString::from_vec(vec![b'g', 0xff, 0xfe, b'.', b't', b'b', b'p', b'k']);
+        let flagged = OsString::from_vec(vec![b'-', b'-', 0xc3, b'x']);
+        let flags = RuntimeFlags::from_os_args([
+            OsString::from("--pack-file"),
+            bad,
+            flagged,
+            OsString::from("v"),
+        ]);
+        assert_eq!(
+            flags.flags.get("--pack-file"),
+            Some(&args(&["g\u{fffd}\u{fffd}.tbpk"]))
+        );
+        assert_eq!(flags.flags.get("--\u{fffd}x"), Some(&args(&["v"])));
+    }
+
+    #[test]
+    fn double_dash_alone_is_a_flag_named_double_dash() {
+        let flags = RuntimeFlags::from_args(args(&["--dev", "--", "--pack-file", "x"]));
+        assert_eq!(flags.flags.get("--"), Some(&args(&[])));
+        assert_eq!(flags.flags.get("--pack-file"), Some(&args(&["x"])));
+        assert_eq!(flags.flags.len(), 3);
+    }
+
+    #[test]
+    fn equals_form_is_one_flag_not_a_flag_and_value() {
+        // `--pack-file=x` isn't split, so it never matches `--pack-file`
+        let flags = RuntimeFlags::from_args(args(&["--pack-file=game.tbpk"]));
+        assert_eq!(flags.flags.get("--pack-file"), None);
+        assert_eq!(flags.flags.get("--pack-file=game.tbpk"), Some(&args(&[])));
+    }
+
+    #[test]
+    fn empty_and_whitespace_values_are_kept_as_given() {
+        let flags = RuntimeFlags::from_args(args(&["--pack-file", "", " ", "a b"]));
+        assert_eq!(
+            flags.flags.get("--pack-file"),
+            Some(&args(&["", " ", "a b"]))
+        );
+    }
+
+    #[test]
+    fn flag_names_are_case_sensitive_and_exact() {
+        let flags = RuntimeFlags::from_args(args(&["--DEV", "--dev ", " --dev"]));
+        assert!(!flags.flags.contains_key("--dev"));
+        assert!(flags.flags.contains_key("--DEV"));
+        assert!(flags.flags.contains_key("--dev "));
+        // starts with a space, so it's a value of `--dev `
+        assert_eq!(flags.flags.get("--dev "), Some(&args(&[" --dev"])));
+    }
+
+    #[test]
+    fn triple_dash_and_unicode_flags_are_flags() {
+        let flags = RuntimeFlags::from_args(args(&["---x", "1", "--ünï", "ç", "--\0", "\0"]));
+        assert_eq!(flags.flags.get("---x"), Some(&args(&["1"])));
+        assert_eq!(flags.flags.get("--ünï"), Some(&args(&["ç"])));
+        assert_eq!(flags.flags.get("--\0"), Some(&args(&["\0"])));
+    }
+
+    #[test]
+    fn many_arguments_parse_without_trouble() {
+        let mut list = vec!["--many".to_string()];
+        list.extend((0..100_000).map(|i| i.to_string()));
+        list.push("--last".into());
+        let flags = RuntimeFlags::from_args(list);
+        assert_eq!(flags.flags.get("--many").map(Vec::len), Some(100_000));
+        assert_eq!(flags.flags.get("--last"), Some(&args(&[])));
+    }
+
+    #[test]
+    fn very_long_argument_is_kept_whole() {
+        let long = "a".repeat(1 << 20);
+        let flags = RuntimeFlags::from_args(vec!["--pack-file".into(), long.clone()]);
+        assert_eq!(flags.flags.get("--pack-file"), Some(&vec![long]));
     }
 
     #[test]

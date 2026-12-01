@@ -21,6 +21,9 @@ snafu.workspace = true
 wasmparser.workspace = true
 arbitrary = { workspace = true, optional = true }
 
+[dev-dependencies]
+wat.workspace = true
+
 [features]
 default = []
 # the pack writer (`pack::writers`) and the insecure dev root's private seed.

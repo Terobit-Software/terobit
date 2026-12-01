@@ -95,8 +95,14 @@ impl TbpkArchive {
         config: &RuntimePackConfig,
         cache_bytes: u64,
     ) -> Result<Self, PackReadError> {
+        // checked before opening: opening a fifo blocks until something
+        // writes to it, which would hang the client on a bad --pack-file
+        let kind = std::fs::metadata(path).context(OpenSnafu { path })?;
+        ensure!(kind.is_file(), NotAFileSnafu { path });
         let file = File::open(path).context(OpenSnafu { path })?;
-        let file_len = file.metadata().context(MetadataSnafu { path })?.len();
+        let metadata = file.metadata().context(MetadataSnafu { path })?;
+        ensure!(metadata.is_file(), NotAFileSnafu { path });
+        let file_len = metadata.len();
         debug!("Opening pack file, {file_len} bytes");
         Self::open_source(
             PackSource::File(file),

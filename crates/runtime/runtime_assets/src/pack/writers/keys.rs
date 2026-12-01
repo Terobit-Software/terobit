@@ -207,4 +207,97 @@ mod tests {
             let _ = std::fs::remove_file(path);
         }
     }
+
+    #[test]
+    fn missing_or_directory_key_files_are_read_errors() {
+        let missing = std::env::temp_dir().join("terobit_keys_does_not_exist.seed");
+        assert!(matches!(
+            read_signing_key(&missing),
+            Err(KeyFileError::ReadKey { .. })
+        ));
+        assert!(matches!(
+            read_certificate(&missing),
+            Err(KeyFileError::ReadCertificate { .. })
+        ));
+        let dir = std::env::temp_dir();
+        assert!(read_signing_key(&dir).is_err());
+        assert!(read_certificate(&dir).is_err());
+    }
+
+    #[test]
+    fn certificate_files_that_dont_decode_are_refused() {
+        let root = SigningKey::from_bytes(&DEV_ROOT_SEED);
+        let good = encode_certificate(&certify(&root, Purpose::Pack, [5; 32])).unwrap();
+        let mut bad_purpose = good.clone();
+        bad_purpose[0] = 2;
+        let mut bad_len = good.clone();
+        bad_len[1] = 31;
+        for (name, bytes) in [
+            ("empty", Vec::new()),
+            ("one", vec![0]),
+            ("truncated", good[..good.len() - 1].to_vec()),
+            ("bad_purpose", bad_purpose),
+            ("bad_len", bad_len),
+            ("garbage", vec![0xff; 108]),
+        ] {
+            let path = temp(&format!("cert_{name}"), &bytes);
+            let result = read_certificate(&path);
+            let _ = std::fs::remove_file(path);
+            assert!(
+                matches!(result, Err(KeyFileError::DecodeCertificate { .. })),
+                "{name}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn errors_never_contain_the_seed() {
+        let seed = [0xab; 32];
+        let key_path = temp("seed_secret", &seed);
+        let cert_path = temp(
+            "seed_secret_cert",
+            &encode_certificate(&certify(
+                &SigningKey::from_bytes(&DEV_ROOT_SEED),
+                Purpose::Pack,
+                [9; 32],
+            ))
+            .unwrap(),
+        );
+        let err = load_pack_signer(&key_path, &cert_path).err().unwrap();
+        let report = snafu::Report::from_error(&err).to_string();
+        let _ = std::fs::remove_file(key_path);
+        let _ = std::fs::remove_file(cert_path);
+        assert!(!report.contains(&"ab".repeat(32)), "{report}");
+    }
+
+    #[test]
+    fn certify_signs_what_integrity_md_says() {
+        use ed25519_dalek::Verifier;
+        let root = SigningKey::from_bytes(&DEV_ROOT_SEED);
+        for purpose in [Purpose::Pack, Purpose::License] {
+            let cert = certify(&root, purpose, [7; 32]);
+            assert_eq!(cert.purpose(), purpose);
+            assert_eq!(
+                cert.root_key_id(),
+                &key_id(&root.verifying_key().to_bytes())
+            );
+            let signature = ed25519_dalek::Signature::from_bytes(cert.root_signature());
+            assert!(
+                root.verifying_key()
+                    .verify(&cert_digest(purpose, &[7; 32]), &signature)
+                    .is_ok()
+            );
+            // and over nothing else: the other purpose doesn't verify
+            let other = if purpose == Purpose::Pack {
+                Purpose::License
+            } else {
+                Purpose::Pack
+            };
+            assert!(
+                root.verifying_key()
+                    .verify(&cert_digest(other, &[7; 32]), &signature)
+                    .is_err()
+            );
+        }
+    }
 }

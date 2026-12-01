@@ -2267,3 +2267,66 @@ fn claimed_file_size_isnt_allocated_before_chunks_verify() {
         "read asked for {largest} bytes at once"
     );
 }
+
+// pack files that aren't regular files
+
+#[test]
+fn opening_a_directory_as_an_archive_isnt_a_file() {
+    let err = TbpkArchive::open(&std::env::temp_dir(), Target::Client, &config(true)).err();
+    assert!(
+        matches!(err, Some(PackReadError::NotAFile { .. })),
+        "{err:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_pack_file_is_refused_without_blocking() {
+    let fifo = Temp::new("pack.fifo");
+    let made = std::process::Command::new("mkfifo").arg(&fifo.0).status();
+    if !made.is_ok_and(|s| s.success()) {
+        return;
+    }
+    // nothing ever writes to it: opening it for reading would block forever
+    let err = TbpkArchive::open(&fifo.0, Target::Client, &config(true)).err();
+    assert!(
+        matches!(err, Some(PackReadError::NotAFile { .. })),
+        "{err:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_device_pack_file_is_refused() {
+    for device in ["/dev/null", "/dev/zero", "/dev/urandom"] {
+        let err = TbpkArchive::open(Path::new(device), Target::Client, &config(true)).err();
+        assert!(
+            matches!(err, Some(PackReadError::NotAFile { .. })),
+            "{device}: {err:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_a_pack_is_followed() {
+    // the player chose the path, so a link they made is theirs to make. only
+    // dev directories refuse links, since their content may be an upload
+    let bytes = rich_client();
+    let real = Temp::new("real.tbpk");
+    std::fs::write(&real.0, &bytes).unwrap();
+    let link = Temp::new("link.tbpk");
+    std::os::unix::fs::symlink(&real.0, &link.0).unwrap();
+    assert!(TbpkArchive::open(&link.0, Target::Client, &config(true)).is_ok());
+}
+
+#[test]
+fn empty_and_tiny_files_are_header_errors() {
+    for len in [0usize, 1, 23, 24, 87] {
+        let err = open_err(&vec![0u8; len]);
+        assert!(
+            matches!(err, PackReadError::Header { .. }),
+            "{len}: {err:?}"
+        );
+    }
+}

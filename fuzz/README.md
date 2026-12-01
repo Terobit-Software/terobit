@@ -112,6 +112,17 @@ Coverage:
 cargo +nightly fuzz coverage -s none pack_open
 ```
 
+## Last run
+
+2026-11-30, 40 minutes each, all three at once with `-fork=3` on an M-series Mac,
+with the 24 MiB allocation cap: no crashes, ooms or timeouts.
+
+| target          | runs       | edges | corpus |
+|-----------------|------------|-------|--------|
+| `pack_open`     | 14,267,883 | 1,093 | 388    |
+| `pack_sections` | 12,277,676 | 2,052 | 911    |
+| `pack_read`     | 1,046,461  | 2,442 | 822    |
+
 ## Pack regressions
 
 | file | what it found |

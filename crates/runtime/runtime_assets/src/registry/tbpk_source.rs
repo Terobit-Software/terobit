@@ -27,7 +27,7 @@ pub enum PackFileError {
     ReadDev {
         path: String,
         full_path: PathBuf,
-        source: std::io::Error,
+        source: crate::DevFileError,
     },
 
     #[snafu(display("failed to read `{path}` from the pack"))]
@@ -206,8 +206,10 @@ impl TbpkSource {
                 // only the files the manifest lists, so a path can't reach
                 // anything else in or outside the directory
                 snafu::ensure!(files.contains(path), NotInPackSnafu { path });
+                // never follows a symlink out of the directory
                 let full_path = root.join(path);
-                std::fs::read(&full_path).context(ReadDevSnafu { path, full_path })
+                crate::readers::dev_files::read(root, path)
+                    .context(ReadDevSnafu { path, full_path })
             }
             Backend::Archive(archive) => {
                 snafu::ensure!(self.contains(path), NotInPackSnafu { path });
@@ -308,5 +310,107 @@ mod tests {
         );
         assert_eq!(source.read_directory("nope"), None);
         assert_eq!(source.read_directory("a.txt"), None);
+    }
+
+    #[test]
+    fn odd_directory_names_never_reach_outside_the_file_list() {
+        let source = dev_source(&["a.txt", "meshes/cube.obj"]);
+        // `..` and friends are just prefixes no pack path has
+        for dir in [
+            "..",
+            "../",
+            "meshes/..",
+            "meshes/../meshes",
+            ".",
+            "./meshes",
+            "meshes/.",
+            "\\",
+            "meshes\\",
+        ] {
+            assert!(!source.is_directory(dir), "{dir:?}");
+            assert_eq!(source.read_directory(dir), None, "{dir:?}");
+        }
+        // a leading or doubled slash isn't a different folder: trailing ones
+        // are trimmed, anything else matches nothing
+        assert_eq!(source.read_directory("/"), source.read_directory(""));
+        assert_eq!(
+            source.read_directory("meshes//"),
+            source.read_directory("meshes")
+        );
+        assert_eq!(source.read_directory("/meshes"), None);
+    }
+
+    #[test]
+    fn a_file_isnt_a_directory_even_with_a_slash() {
+        let source = dev_source(&["a.txt", "meshes/cube.obj"]);
+        for dir in ["a.txt", "a.txt/", "meshes/cube.obj/"] {
+            assert!(!source.is_directory(dir), "{dir}");
+        }
+    }
+
+    #[test]
+    fn a_prefix_of_a_folder_name_isnt_that_folder() {
+        let source = dev_source(&["meshes/cube.obj", "meshes2/x.obj", "mesh.obj"]);
+        assert_eq!(
+            source.read_directory("meshes"),
+            Some(vec!["meshes/cube.obj".into()])
+        );
+        assert_eq!(source.read_directory("mesh"), None);
+        assert!(!source.is_directory("mesh"));
+    }
+
+    #[test]
+    fn hostile_read_paths_are_not_in_the_pack() {
+        let source = dev_source(&["a.txt"]);
+        for path in [
+            "A.txt",
+            "a.txt ",
+            " a.txt",
+            "a.txt\0",
+            "./a.txt",
+            "a.txt/",
+            "/a.txt",
+            "a.txt/..",
+            "\u{ff41}.txt",
+        ] {
+            assert!(
+                matches!(source.read(path), Err(PackFileError::NotInPack { .. })),
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_or_odd_handles_resolve_to_nothing() {
+        let mut source = dev_source(&["a.txt"]);
+        source.assets.insert("self:a".into(), "a.txt".into());
+        // the map is keyed by the handle's text; a handle can only ever be
+        // made valid, so odd keys from an archive manifest are unreachable
+        source.assets.insert("../a".into(), "a.txt".into());
+        let handle: AssetHandle = "self:b".parse().unwrap();
+        assert_eq!(source.resolve(&handle), None);
+        let handle: AssetHandle = "self:a".parse().unwrap();
+        assert_eq!(source.resolve(&handle), Some("a.txt"));
+    }
+
+    #[test]
+    fn module_ids_that_arent_handles_are_skipped_not_fatal() {
+        let mut source = dev_source(&["m.wasm"]);
+        for id in [
+            "self:b",
+            "self:a",
+            "not a handle",
+            "",
+            "self:Upper",
+            "other:x",
+        ] {
+            source.modules.insert(id.into(), "m.wasm".into());
+        }
+        let handles: Vec<String> = source
+            .module_handles()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(handles, ["self:a", "self:b"]);
     }
 }

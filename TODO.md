@@ -83,8 +83,14 @@ Roughly in the order they depend on each other.
     dev build). Signatures are verified (F2). `--dev` loads dev directories, unsigned packs
     and packs signed under the dev root. The flag parsing is shared with dev mode
     (`client_dev/src/pack_file.rs`).
+  - Hardened against hostile input: `RuntimeFlags::read` no longer panics on an argument
+    that isn't valid unicode, a `--pack-file` that isn't a regular file (a fifo would block
+    forever) is refused before opening, and dev directories never follow symlinks.
   - Left: `ROOT_PUBLIC_KEYS` is empty until the real root key is added (F2), so normal mode
     still refuses every pack, and says so in the error.
+  - Open: handles have no length limit (they're map keys bounded by their manifest), and
+    asset and module ids in an archive's manifest aren't checked as handles. Only valid
+    handles can look them up, so an odd id is unreachable, but the reader could reject it.
 
 - [ ] **F5. Server.** `terobit_server` prints "Hello, world!". See its
   [README](bins/terobit_server/README.md) for the plan.

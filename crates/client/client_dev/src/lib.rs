@@ -418,6 +418,105 @@ mod plugin_tests {
             assert!(!reads(&["--dev", "--pack-file", path(&pack.0)]));
         }
 
+        /// every odd thing a player could pass as `--pack-file`: none may
+        /// load, hang or panic, in either mode
+        fn odd_pack_files() -> (Temp, Temp, Vec<String>) {
+            let garbage = Temp(std::env::temp_dir().join(format!(
+                "terobit_client_dev_{}_garbage.tbpk",
+                std::process::id()
+            )));
+            std::fs::write(&garbage.0, b"definitely not a pack").unwrap();
+            let empty_dir = Temp(std::env::temp_dir().join(format!(
+                "terobit_client_dev_{}_empty_dir",
+                std::process::id()
+            )));
+            let _ = std::fs::create_dir_all(&empty_dir.0);
+            let mut paths: Vec<String> = [
+                "",
+                " ",
+                ".",
+                "..",
+                "/",
+                "nope.tbpk",
+                "a\nb.tbpk",
+                "\0",
+                "~/game.tbpk",
+                "C:\\game.tbpk",
+                "file:///game.tbpk",
+                "https://example.com/game.tbpk",
+            ]
+            .map(String::from)
+            .to_vec();
+            paths.push("x".repeat(4096));
+            paths.push(format!("{}/", "a".repeat(255)).repeat(20));
+            paths.push(path(&garbage.0).to_owned());
+            paths.push(path(&empty_dir.0).to_owned());
+            #[cfg(unix)]
+            paths.extend(["/dev/null".to_string(), "/dev/zero".to_string()]);
+            (garbage, empty_dir, paths)
+        }
+
+        #[test]
+        fn normal_mode_survives_odd_pack_files() {
+            let (_garbage, _dir, paths) = odd_pack_files();
+            for p in &paths {
+                assert!(!reads(&["--pack-file", p]), "{p:?}");
+            }
+        }
+
+        #[cfg(feature = "dev")]
+        #[test]
+        fn dev_mode_survives_odd_pack_files() {
+            let (_garbage, _dir, paths) = odd_pack_files();
+            for p in &paths {
+                assert!(!reads(&["--dev", "--pack-file", p]), "{p:?}");
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_fifo_pack_file_doesnt_hang_the_client() {
+            let fifo = Temp(std::env::temp_dir().join(format!(
+                "terobit_client_dev_{}_pack.fifo",
+                std::process::id()
+            )));
+            let _ = std::fs::remove_file(&fifo.0);
+            let made = std::process::Command::new("mkfifo").arg(&fifo.0).status();
+            if !made.is_ok_and(|s| s.success()) {
+                return;
+            }
+            assert!(!reads(&["--pack-file", path(&fifo.0)]));
+            #[cfg(feature = "dev")]
+            assert!(!reads(&["--dev", "--pack-file", path(&fifo.0)]));
+        }
+
+        #[cfg(feature = "dev")]
+        #[test]
+        fn a_pack_with_spaces_and_unicode_in_its_path_loads() {
+            let pack = pack("dev_ünï cødé", Signed::No);
+            assert!(path(&pack.0).contains("ünï cødé"));
+            assert!(reads(&["--dev", "--pack-file", path(&pack.0)]));
+        }
+
+        #[cfg(feature = "dev")]
+        #[test]
+        fn only_the_first_pack_file_is_loaded_even_if_it_fails() {
+            let good = pack("dev_second_good", Signed::No);
+            assert!(!reads(&[
+                "--dev",
+                "--pack-file",
+                "nope.tbpk",
+                path(&good.0)
+            ]));
+        }
+
+        #[test]
+        fn pack_file_given_as_one_equals_argument_isnt_recognised() {
+            let good = pack("normal_equals", Signed::No);
+            let arg = format!("--pack-file={}", path(&good.0));
+            assert!(!reads(&[&arg]));
+        }
+
         #[cfg(feature = "dev")]
         #[test]
         fn dev_mode_loads_a_dev_directory() {
