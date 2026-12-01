@@ -5,18 +5,23 @@
 //! rapier's contact graph finds an edge by walking a collider's edges, so a
 //! collider with d pairs costs d² to pair and to remove, and a pile of n
 //! overlapping bodies makes n² pairs at once: 1,024 in one place took 4 s
-//! and 2.4 GB in one step. [`PairBudget`](crate::guard::PairBudget) caps
-//! the contacts rapier computes, but only after the broad phase has made
-//! the pairs, so the crowd has to be found first.
+//! and 2.4 GB in one step. counting rapier's pairs after the step
+//! (`PhysicsWorld::crowded`) is too late for that, so the crowd has to be
+//! found first.
 //!
 //! every collider is put in one bounding volume tree for its size level (a
-//! factor of 4 in bounding radius apart), awake ones rebuilt each tick and
-//! fixed ones only when one changes. each awake collider then counts the
-//! colliders at least its size whose bounding box overlaps its own, in its
-//! level and the ones above, stopping once it passes the cap. counting only
-//! ones at least its size is what [`PairBudget`] charges, so a floor under a
-//! thousand boxes counts none and each box one; and it bounds the work: a
-//! query visits at most `VISIT_CAP` overlapping leaves.
+//! factor of 4 in bounding radius apart): colliders of bodies that move
+//! updated in place each tick and refitted, fixed ones rebuilt only when one
+//! changes. a collider is counted again only once it is new or has drifted
+//! more than a quarter of its radius from where it was last counted, with
+//! its box grown by twice that, so a crowd can't gather between counts.
+//!
+//! a collider counts the colliders at least its size whose bounding box
+//! overlaps its own, in its level and the ones above, stopping once it
+//! passes the cap. counting only ones at least its size is the rule the
+//! count after the step charges by, so a floor under a thousand boxes
+//! counts none and each box one; and it bounds the work: a count visits at
+//! most `VISIT_CAP` overlapping leaves.
 //!
 //! only pairs rapier would make are counted: collision groups that let the
 //! two touch, and body kinds whose collisions are active. the bounding boxes
@@ -25,7 +30,7 @@
 //! last step is found before rapier pairs it
 
 use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
-use rapier3d::parry::partitioning::{Bvh, BvhBuildStrategy};
+use rapier3d::parry::partitioning::{Bvh, BvhBuildStrategy, BvhWorkspace};
 use rapier3d::prelude::{
     ActiveCollisionTypes, ColliderHandle, ColliderSet, InteractionGroups, RigidBodySet,
     RigidBodyType,
@@ -70,10 +75,10 @@ struct Leaf {
     active: ActiveCollisionTypes,
 }
 
-/// one tree for each size level
+/// one tree for each size level that has colliders, built at once
 #[derive(Default)]
 struct Levels {
-    trees: Vec<(Bvh, Vec<Leaf>)>,
+    trees: Vec<Option<(Bvh, Vec<Leaf>)>>,
 }
 
 impl Levels {
@@ -81,22 +86,63 @@ impl Levels {
         let trees = leaves
             .iter_mut()
             .map(|level| {
+                if level.is_empty() {
+                    return None;
+                }
                 let aabbs: Vec<Aabb> = level.iter().map(|(aabb, _)| *aabb).collect();
                 let leaves = level.drain(..).map(|(_, leaf)| leaf).collect();
-                (Bvh::from_leaves(BvhBuildStrategy::Binned, &aabbs), leaves)
+                Some((Bvh::from_leaves(BvhBuildStrategy::Binned, &aabbs), leaves))
             })
             .collect();
         Self { trees }
     }
 }
 
-/// the fixed colliders' trees, kept between ticks
+/// the trees the count runs against: fixed colliders' rebuilt only when one
+/// changes, and the colliders of bodies that move (awake or asleep) kept
+/// up to date in place, the way rapier keeps its broad phase, since
+/// rebuilding them every tick cost more than the step
 #[derive(Default)]
 pub(crate) struct CrowdIndex {
     fixed: Levels,
     /// a fixed collider (one with no body or a fixed body) was added,
-    /// changed, moved or removed since the trees were built
+    /// changed, moved or removed since the fixed trees were built
     pub dirty: bool,
+    /// one tree for each size level, leaf index the collider's slot
+    moving: Vec<Bvh>,
+    /// what each slot in `moving` holds
+    slots: Vec<Option<Slot>>,
+    updates: u64,
+    workspace: BvhWorkspace,
+}
+
+/// one collider in the moving trees
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    level: usize,
+    leaf: Leaf,
+    /// the update it was last seen in, to find the ones that went
+    seen: u64,
+    /// its box's center when it was last counted
+    counted_at: [f32; 3],
+}
+
+impl CrowdIndex {
+    /// what the moving trees stand for at leaf `index`
+    fn moving_leaf(&self, index: u32) -> Option<&Leaf> {
+        self.slots
+            .get(index as usize)
+            .and_then(Option::as_ref)
+            .map(|slot| &slot.leaf)
+    }
+}
+
+/// how far a collider may drift from where it was last counted before it
+/// is counted again: a quarter of its bounding radius. its count's box is
+/// grown by twice this, so whatever it drifts into in between was already
+/// in reach
+fn drift(radius: f32) -> f32 {
+    radius * 0.25
 }
 
 /// one collider ready to be counted
@@ -145,35 +191,47 @@ fn pairs(a: &Leaf, b: &Leaf) -> bool {
     active && a.groups.test(b.groups)
 }
 
-/// how many colliders at least `me`'s size overlap it in `levels`' trees,
-/// from its own level up, stopping past the cap or at the visit cap
-fn count(me: &Entry, trees: [&Levels; 2], visited: &mut u32, counted: &mut u32) {
-    let from = level(me.leaf.radius);
-    for lvl in from..LEVELS {
-        for levels in trees {
-            let Some((tree, leaves)) = levels.trees.get(lvl) else {
-                continue;
-            };
-            for index in tree.intersect_aabb(&me.aabb) {
-                let Some(other) = leaves.get(index as usize) else {
-                    continue;
-                };
-                if other.handle == me.leaf.handle {
-                    continue;
+/// counts `other` against `me`: false once the count is past the cap or the
+/// visits at their cap, to stop
+fn visit(me: &Entry, other: &Leaf, visited: &mut u32, counted: &mut u32) -> bool {
+    if other.handle == me.leaf.handle {
+        return true;
+    }
+    *visited += 1;
+    if other.radius >= me.leaf.radius && pairs(&me.leaf, other) {
+        *counted += 1;
+        if *counted > MAX_COLLIDER_PAIRS {
+            return false;
+        }
+    }
+    *visited < VISIT_CAP
+}
+
+/// how many colliders at least `me`'s size overlap it in the trees, from its
+/// own level up, stopping past the cap or at the visit cap
+fn count(me: &Entry, index: &CrowdIndex) -> u32 {
+    let (mut visited, mut counted) = (0, 0);
+    for lvl in level(me.leaf.radius)..LEVELS {
+        if let Some(tree) = index.moving.get(lvl) {
+            for leaf in tree.intersect_aabb(&me.aabb) {
+                if let Some(other) = index.moving_leaf(leaf)
+                    && !visit(me, other, &mut visited, &mut counted)
+                {
+                    return counted;
                 }
-                *visited += 1;
-                if other.radius >= me.leaf.radius && pairs(&me.leaf, other) {
-                    *counted += 1;
-                    if *counted > MAX_COLLIDER_PAIRS {
-                        return;
-                    }
-                }
-                if *visited >= VISIT_CAP {
-                    return;
+            }
+        }
+        if let Some(Some((tree, leaves))) = index.fixed.trees.get(lvl) {
+            for leaf in tree.intersect_aabb(&me.aabb) {
+                if let Some(other) = leaves.get(leaf as usize)
+                    && !visit(me, other, &mut visited, &mut counted)
+                {
+                    return counted;
                 }
             }
         }
     }
+    counted
 }
 
 impl PhysicsWorld {
@@ -192,52 +250,115 @@ impl PhysicsWorld {
         if !any_awake {
             return Vec::new();
         }
-        if self.crowd.dirty {
+        let index = &mut self.crowd;
+        if index.dirty {
             let mut fixed: [Vec<(Aabb, Leaf)>; LEVELS] = Default::default();
             for (handle, collider) in colliders.iter() {
                 let on_fixed = collider
                     .parent()
                     .and_then(|parent| bodies.get(parent))
                     .is_none_or(|rb| rb.body_type() == RigidBodyType::Fixed);
-                if !on_fixed {
-                    continue;
-                }
-                if let Some(e) = entry(bodies, colliders, handle, margin)
+                if on_fixed
+                    && let Some(e) = entry(bodies, colliders, handle, margin)
                     && let Some(level) = fixed.get_mut(level(e.leaf.radius))
                 {
                     level.push((e.aabb, e.leaf));
                 }
             }
-            self.crowd.fixed = Levels::build(fixed);
-            self.crowd.dirty = false;
+            index.fixed = Levels::build(fixed);
+            index.dirty = false;
         }
 
-        // every collider on a body that moves, asleep or not: a sleeping
-        // one can still be crowded by an awake one
-        let mut moving: [Vec<(Aabb, Leaf)>; LEVELS] = Default::default();
+        // every collider on a body that moves into the moving trees: an
+        // awake one's box updated, a sleeping one's only when it is new
+        if index.moving.len() < LEVELS {
+            index.moving.resize_with(LEVELS, Bvh::new);
+        }
+        index.updates += 1;
+        let now = index.updates;
         let mut awake = Vec::new();
+        let mut changed = [false; LEVELS];
         for (_, rb) in bodies.iter() {
             if rb.body_type() == RigidBodyType::Fixed {
                 continue;
             }
             for &handle in rb.colliders() {
+                let slot = handle.into_raw_parts().0 as usize;
+                if index.slots.len() <= slot {
+                    index.slots.resize(slot + 1, None);
+                }
+                let known = index.slots[slot].filter(|s| s.leaf.handle == handle);
+                if rb.is_sleeping()
+                    && let Some(known) = known
+                {
+                    // it hasn't moved; a sleeping body that was changed or
+                    // teleported is woken first
+                    index.slots[slot] = Some(Slot { seen: now, ..known });
+                    continue;
+                }
                 let Some(e) = entry(bodies, colliders, handle, margin) else {
                     continue;
                 };
-                if let Some(level) = moving.get_mut(level(e.leaf.radius)) {
-                    level.push((e.aabb, e.leaf));
+                let lvl = level(e.leaf.radius);
+                if let Some(old) = index.slots[slot]
+                    && (old.level != lvl || known.is_none())
+                    && let Some(tree) = index.moving.get_mut(old.level)
+                {
+                    tree.remove(slot as u32);
+                    changed[old.level] = true;
                 }
-                if !rb.is_sleeping() {
-                    awake.push(e);
+                if let Some(tree) = index.moving.get_mut(lvl) {
+                    tree.insert_or_update_partially(e.aabb, slot as u32, 0.0);
+                    changed[lvl] = true;
+                }
+                let center = e.aabb.center().to_array();
+                let tolerance = drift(e.leaf.radius);
+                let recount = match known {
+                    Some(k) if k.level == lvl => center
+                        .iter()
+                        .zip(k.counted_at)
+                        .any(|(now, then)| (now - then).abs() > tolerance),
+                    _ => true,
+                };
+                let counted_at = match known {
+                    Some(k) if !recount => k.counted_at,
+                    _ => center,
+                };
+                index.slots[slot] = Some(Slot {
+                    level: lvl,
+                    leaf: e.leaf,
+                    seen: now,
+                    counted_at,
+                });
+                if recount && !rb.is_sleeping() {
+                    awake.push(Entry {
+                        aabb: e.aabb.loosened(tolerance * 2.0),
+                        leaf: e.leaf,
+                    });
                 }
             }
         }
-        let moving = Levels::build(moving);
+        // colliders that went: despawned, or their body fixed now
+        for slot in 0..index.slots.len() {
+            if let Some(gone) = index.slots[slot]
+                && gone.seen != now
+            {
+                if let Some(tree) = index.moving.get_mut(gone.level) {
+                    tree.remove(slot as u32);
+                    changed[gone.level] = true;
+                }
+                index.slots[slot] = None;
+            }
+        }
+        for (lvl, tree) in index.moving.iter_mut().enumerate() {
+            if changed[lvl] && !tree.is_empty() {
+                tree.refit(&mut index.workspace);
+            }
+        }
 
         let mut crowded = Vec::new();
         for me in &awake {
-            let (mut visited, mut counted) = (0, 0);
-            count(me, [&moving, &self.crowd.fixed], &mut visited, &mut counted);
+            let counted = count(me, index);
             if counted > MAX_COLLIDER_PAIRS {
                 crowded.push((me.leaf.handle, counted));
             }

@@ -545,11 +545,11 @@ in its doc comment too.
 | `MAX_FORCE` | 1e9 N or N·m | throws 1 t to the speed limit in a tick; sums stay far from f32's range | refused |
 | `MAX_IMPULSE` | 1e8 N·s or N·m·s | `MAX_FORCE` for one tick at 10 Hz | refused |
 | `MAX_POSITION` | 100,000 m, each axis | f32 resolves about 8 mm there | a `Transform` past it never reaches rapier (a new body starts at the origin); a body the step takes past it is removed from physics |
-| `MAX_MODULE_BODIES` | 1,024 per module | 1,024 awake bodies packed against each other step in about 8 ms ([Hostile load](#hostile-load)) | the buffer is refused, `LIMIT_REACHED` |
+| `MAX_MODULE_BODIES` | 1,024 per module | 1,024 awake bodies packed against each other step in about 6 ms ([Hostile load](#hostile-load)) | the buffer is refused, `LIMIT_REACHED` |
 | `MAX_MODULE_COLLIDERS` | 2,048 per module | twice the bodies; fixed colliders never pair with each other | `LIMIT_REACHED` |
 | `MAX_WORLD_MODULE_BODIES` | 4,096, all modules | bounds memory however many modules load | `LIMIT_REACHED` |
 | `MAX_WORLD_MODULE_COLLIDERS` | 8,192, all modules | as above | `LIMIT_REACHED` |
-| `MAX_COLLIDER_PAIRS` | 32 per collider per tick | a box packed among equal boxes touches 26; a pile costs a pair for every two bodies | the crowd check removes the collider's body and collider before the step; the pair budget refuses pairs past it inside the step |
+| `MAX_COLLIDER_PAIRS` | 32 per collider per tick | a box packed among equal boxes touches 26; a pile costs a pair for every two bodies | the crowd check removes the collider's body and collider before the step; the count after the step removes any rapier paired past it anyway |
 | `MAX_CONTACT_EVENTS_PER_TICK` | 1,024 per tick, the world | only a burst reaches it; bounds routing | the rest are dropped (stops kept first) and counted, with a warning |
 | `MAX_RAY_LENGTH` | 10,000 m | past any scene that keeps f32 precision | the request is refused, `QUERY_BAD_REQUEST` |
 | `MAX_QUERY_HITS` | 256 per query | bounds one call's copy into guest memory | the farthest are dropped |
@@ -634,12 +634,17 @@ RUST_LOG=off cargo run --profile release-dev -p runtime_physics --example hostil
 
 | scene (one module) | before | after |
 |--------------------|--------|-------|
-| `pile`: every body spawned at one point, all overlapping | 256 bodies: 80 ms first tick, 25 ms after, 97 MB. 512: 0.7 s, 520 MB. 1,024: **4.0 s and 2.4 GB in one tick**. 4,096 (the old cap) didn't finish in 10 minutes | 1,024: 1.7 ms, 3.4 MB, every body removed before rapier pairs it. 4,096 (four modules): 5.4 ms, 12 MB |
-| `pile-events`: the same, every collider reporting | 512 bodies: 0.43 s, 530 MB, 245,776 events | 4,096: 11.6 ms, 12 MB, no events: nothing ever touches |
-| `stack`: one tall stack | 4,096: 16 ms first tick, 3 ms after | 1,024: 3.4 ms first, 1.3 ms after |
-| `ccd`: fast CCD spheres fired at a wall | 4,096: 3.7 ms, 31 ms worst | 1,024: 1.4 ms, 2.4 ms worst |
-| `grid`: cubes packed so each touches its neighbours, never sleeping (the densest scene that isn't a pile) | 4,096: 31 ms a tick, 139 MB | 1,024 (the new cap): **7.7 ms** median, 15 ms on the first tick, 34 MB. 4,096 (four modules at their caps): 36 ms; the watchdog poisons the module with the most |
-| `queries`: 1,024 of each query in one stage, through a line of 1,024 bodies and 2,048 fixed colliders | `raycast_all`: 198 ms, `overlap` of a 2 km box: 361 ms, a stage. raycast and shapecast: under 1 ms | each query kind stops at 16,384 colliders reached, about 2 ms a stage |
+| `pile`: every body spawned at one point, all overlapping | 256 bodies: 80 ms first tick, 25 ms after, 97 MB. 512: 0.7 s, 520 MB. 1,024: **4.0 s and 2.4 GB in one tick**. 4,096 (the old cap) didn't finish in 10 minutes | 1,024: 3.3 ms the tick it appears (0.9 ms in the bench), 3.6 MB, every body removed before rapier pairs it. 4,096 (four modules): 9.9 ms, 12 MB, once |
+| `pile-events`: the same, every collider reporting | 512 bodies: 0.43 s, 530 MB, 245,776 events | 4,096: 7.2 ms, 12 MB, no events: nothing ever touches |
+| `stack`: one tall stack | 4,096: 16 ms first tick, 3 ms after | 1,024: 3.9 ms first, 1.0 ms after |
+| `ccd`: fast CCD spheres fired at a wall | 4,096: 3.7 ms, 31 ms worst | 1,024: 1.1 ms, 2.2 ms worst |
+| `grid`: cubes packed so each touches its neighbours, never sleeping (the densest scene that isn't a pile) | 4,096: 31 ms a tick, 139 MB | 1,024 (the new cap): **5.9 ms** a tick, 34 MB; the tick all 1,024 are spawned in is 15 ms. 4,096 (four modules at their caps): 32 ms; the watchdog poisons the module with the most |
+| `queries`: 1,024 of each query in one stage, through a line of 1,024 bodies and 2,048 fixed colliders | `raycast_all`: 183 ms, `overlap` of a 2 km box: 365 ms, a stage. raycast and shapecast: under 1 ms | the stage stops at 16,384 colliders reached: 0.96 ms for the `raycast_all`s |
+
+So on the reference machine no single module's scene keeps a 60 Hz tick over the 8 ms
+budget. Two things still pass it for one tick: spawning 1,024 bodies at once (15 ms, rapier
+inserting them all), and a pile of 4,096 from four modules (9.9 ms, removing them); the
+watchdog's average ignores a single tick by design.
 
 The pile is the one that kills the host, and it isn't rapier's solver: rapier makes a
 contact pair for every two overlapping colliders, and its contact graph finds an edge by
@@ -658,28 +663,33 @@ collision groups left the broad phase fast (80 ms the first tick for 4,096, then
   Four modules at their caps can still be over the time budget together; the watchdog
   handles that.
 - **The crowd check** (`crowd.rs`), before every step. Every collider is in a bounding
-  volume tree for its size level (bounding radius, levels a factor of 4 apart): bodies
-  that move rebuilt each tick, fixed colliders only when one changes. Each collider on an
-  awake body counts the colliders at least its size whose boxes overlap its own, from its
-  level up, stopping past `MAX_COLLIDER_PAIRS`. Only pairs rapier would make count
-  (collision groups, and body kinds whose collisions are active: two kinematic bodies
-  never pair). Counting only ones at least its size is what makes it hold for honest
-  scenes: a floor under a thousand boxes counts none, each box one, a raft carrying a
-  hundred crates none. It also bounds the work: a count visits at most `8 x
-  MAX_COLLIDER_PAIRS` overlapping leaves, and a query among many smaller colliders gives
-  up, since those are crowded themselves and counted from their own side. A collider
-  past the cap is removed (see below) before rapier's broad phase sees it. The boxes are
-  the poses after `SyncIn`, which the step's broad phase uses, so a pile spawned,
-  teleported or flown together on the last tick is caught before it is paired. It costs
-  about 0.1 ms for 1,000 awake bodies.
-- **The pair budget** (`guard::PairBudget`), inside the step: every collider turns on
-  rapier's pair filter hooks, which charge each contact or sensor pair to the smaller of
-  its two colliders (both when they are the same size) and refuse it, so rapier computes
-  no contacts for it, once a collider has been charged `MAX_COLLIDER_PAIRS` this step. A
-  collider charged past it is removed after the step. It returns rapier's own default
-  solver flags for every pair it allows, so honest scenes simulate exactly as before (the
-  spike's hash is unchanged); it is the second line, for anything the crowd check's boxes
-  miss (rapier pairs within a small skin the check doesn't add).
+  volume tree for its size level (bounding radius, levels a factor of 4 apart): colliders
+  of bodies that move updated in place each tick and refitted, the way rapier keeps its
+  broad phase, and fixed colliders rebuilt only when one changes. A collider on an awake
+  body counts the colliders at least its size whose boxes overlap its own, from its level
+  up, stopping past `MAX_COLLIDER_PAIRS`. Only pairs rapier would make count (collision
+  groups, and body kinds whose collisions are active: two kinematic bodies never pair).
+  Counting only ones at least its size is what makes it hold for honest scenes: a floor
+  under a thousand boxes counts none, each box one, a raft carrying a hundred crates
+  none. It also bounds the work: a count visits at most `8 x MAX_COLLIDER_PAIRS`
+  overlapping leaves, and one among many smaller colliders gives up, since those are
+  crowded themselves and counted from their own side. A collider is counted again only
+  once it is new or has drifted more than a quarter of its radius from where it was last
+  counted, with its box grown by twice that, so nothing can gather around it between
+  counts; a body moving fast is counted every tick. A collider past the cap is removed
+  (see below) before rapier's broad phase sees it. The boxes are the poses after
+  `SyncIn`, which the step's broad phase uses, so a pile spawned, teleported or flown
+  together on the last tick is caught before it is paired. It costs about 0.05 ms a tick
+  for the spike's 1,000 bodies, and nothing once every body sleeps.
+- **The count after the step** (`PhysicsWorld::crowded`): every contact and sensor pair
+  rapier kept is charged to the smaller of its two colliders (both when they are the same
+  size), and a collider charged past `MAX_COLLIDER_PAIRS` is removed. It catches what the
+  crowd check's boxes miss (rapier pairs within a small skin the check doesn't add), and
+  costs almost nothing. The first version did this inside the step, as a rapier pair
+  filter hook that refused pairs past the budget, but a collider with hooks turns off
+  rapier's contact recycling: every honest scene simulated differently (the spike's hash
+  changed) and a third slower, so it was dropped. With it gone the spike's hash is the
+  same as before step 8.
 - **Removal of broken bodies.** Every place rapier output reaches Bevy or a module is
   checked: `SyncOut` poses and velocities, contact points and normals, and query hits.
   - a body whose pose or velocity comes out of the step not finite, or whose pose is past
@@ -710,8 +720,9 @@ collision groups left the broad phase fast (80 ms the first tick for 4,096, then
   doesn't flap.
 
 Not chosen: a cap on solver iterations (rapier's defaults are already low, and honest
-stacks need them) and a global contact pair cap (it would let one module's pairs starve
-another's; the per-collider budget charges each crowd to itself).
+stacks need them), a global contact pair cap (it would let one module's pairs starve
+another's; the per-collider cap charges each crowd to itself), and a pair filter hook
+(see above).
 
 **What a module learns.** Nothing new: its components are simply gone the next time it
 reads them (DIRECT, MIRROR or `handle_get`), and if the collider was touching something
@@ -813,3 +824,59 @@ machine and profile, three quiet runs each:
 - **The mean is higher than step 0's** only because the two step lengths settle the pile
   differently: at 16,666,666 ns it takes longer to fall asleep. While every body is awake
   (the first 600 steps) the cost is the same.
+
+### Through the sync with the guards (step 8)
+
+The same `spike_sync`, 2026-12-01, same machine and profile, two quiet runs each:
+
+| build | mean per step | first 600 steps | median | p99 | asleep at the end | state hash |
+|-------|---------------|-----------------|--------|-----|-------------------|------------|
+| step 8, every guard on | 0.47 ms | 0.89 to 0.93 ms | 0.235 ms | 1.01 ms | 766 of 1,000 | `bba80085…5ec7`, all runs |
+| step 8 without the crowd check | 0.42 ms | 0.82 to 0.86 ms | 0.183 ms | 0.94 ms | 766 of 1,000 | `bba80085…5ec7` |
+
+- **The guards don't change the simulation.** Same hash as step 1.
+- **The crowd check costs about 0.05 ms a tick** for 1,000 bodies; the rest of the change
+  from step 1 (0.36 ms) is step 5's contact collection and the post-step checks.
+
+## Benches
+
+Criterion benches, 2026-12-01, Apple M5, `release-dev`, nothing else running:
+
+```
+cargo bench --profile release-dev -p runtime_physics --features test-support --bench physics
+cargo bench --profile release-dev -p runtime_sandbox --bench physics_tick
+```
+
+`runtime_physics` (`benches/physics.rs`), each a whole tick through `test_support` unless
+it says otherwise:
+
+| bench | time |
+|-------|------|
+| `step`, 1,000 awake spheres resting apart, never sleeping | 0.42 ms |
+| `step`, 10,000 of them | 4.46 ms |
+| `sync`, `SyncIn` with 1,000 velocities written | 16.4 µs, 16 ns a body |
+| `sync`, `SyncOut` after a step moved 1,000 bodies | 22.0 µs, 22 ns a body |
+| `query`, raycast down into the settled scene | 103 ns |
+| `query`, `raycast_all` along a row | 1.35 µs |
+| `query`, shapecast down | 349 ns |
+| `query`, overlap of a 6 x 4 x 6 m box | 1.40 µs |
+| `contacts`, the tick 1,000 bodies land, not reporting | 2.42 ms |
+| `contacts`, the same, every collider reporting (1,000 starts collected) | 2.49 ms |
+| `hostile`, the tick a pile of 1,024 appears (all removed before the step) | 0.88 ms |
+| `hostile`, a packed block of 1,024 that never sleeps | 5.88 ms |
+| `hostile`, a stack of 1,024 | 75 µs |
+| `hostile`, 1,024 CCD spheres at 399 m/s | 0.69 ms |
+| `hostile`, a stage of `raycast_all` through 3,072 colliders, until the budget runs out | 0.96 ms |
+
+`runtime_sandbox` (`benches/physics_tick.rs`), each a whole `FixedUpdate` with the
+sandbox and physics in the core plugins' order:
+
+| bench | time |
+|-------|------|
+| 1,000 awake host bodies, no module | 0.47 ms |
+| one module that owns 1,000 awake bodies, mirrors `Write<Velocity>, Read<Transform>` and rewrites every velocity each tick | 0.49 ms |
+| routing one tick of 1,000 contact starts to the module's queue | 30.8 µs |
+
+So collecting a contact costs about 70 ns and routing one about 31 ns, and a module
+mirroring and driving 1,000 bodies adds about 20 to 60 µs to a tick.
+

@@ -94,6 +94,21 @@ Coverage:
 cargo +nightly fuzz coverage -s none sandbox_paths
 ```
 
+## Last physics runs
+
+2026-12-01, step 8, on an Apple M5, `-fork=4` each, both at once:
+
+| target          | code | time | runs | edges | corpus | crashes |
+|-----------------|------|------|------|-------|--------|---------|
+| `physics_ops`   | first version (pair filter hook) | 30 min | 884,863 | 14,115 | 7,028 | none |
+| `sandbox_paths` | first version | 30 min | 1,931,920 | 22,418 | 4,775 | 1, a harness bug (`handle_get_before_mirror_writeback` below) |
+| `physics_ops`   | final | 30 min | 799,557 | 14,375 | 5,793 | none |
+| `sandbox_paths` | final, harness fixed | 30 min | 2,087,502 | 16,662 | 4,681 | none |
+
+No ooms or timeouts. Edge counts aren't comparable between the two builds:
+instrumentation changes with the code, and `sandbox_paths`' second count is lower for a
+reason not looked into.
+
 ## Regressions
 
 | file | what it found |

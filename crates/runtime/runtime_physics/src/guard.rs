@@ -1,15 +1,17 @@
 //! keeping a hostile scene from taking the host down. see docs/PHYSICS.md,
 //! "Hostile load".
 //!
-//! - [`PairBudget`] is the rapier hook every collider turns on. it charges
-//!   each contact or sensor pair to the smaller of its two colliders (both
-//!   when they are the same size) and refuses a pair once a collider has
-//!   been charged `MAX_COLLIDER_PAIRS` this step, so rapier computes no
-//!   contacts for it. a pile of overlapping bodies would otherwise cost a
-//!   contact manifold for every two of them
-//! - after the step, a collider charged past the budget is crowded, and its
-//!   entity is removed from physics, as is any body whose pose or velocity
-//!   came out of the step non-finite or past `MAX_POSITION`
+//! - the crowd check (`crowd.rs`) keeps a pile out of rapier before the step
+//! - after the step, every contact and sensor pair rapier kept is charged to
+//!   the smaller of its two colliders (both when they are the same size),
+//!   the rule the crowd check counts by, and a collider charged more than
+//!   `MAX_COLLIDER_PAIRS` is crowded: its entity is removed from physics.
+//!   this catches what the crowd check's boxes miss (rapier pairs within a
+//!   small skin the check doesn't grow boxes by). it isn't a rapier hook:
+//!   a collider with hooks turns off rapier's contact recycling, which
+//!   changed every honest scene's results and cost a third more per step
+//! - so is any body whose pose or velocity came out of the step non-finite
+//!   or past `MAX_POSITION`
 //!
 //! removing an entity from physics takes its body and collider out of
 //! rapier at once, so nothing reads them again, and queues the removal of
@@ -17,14 +19,11 @@
 //! [`PhysicsRemoved`] event names it and why
 
 use std::fmt;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use bevy_ecs::entity::Entity;
 use bevy_ecs::event::EntityEvent;
 use bevy_ecs::system::Commands;
-use rapier3d::prelude::{
-    ActiveEvents, ColliderHandle, ColliderSet, PairFilterContext, PhysicsHooks, SolverFlags,
-};
+use rapier3d::prelude::{ActiveEvents, ColliderHandle, ColliderSet};
 use runtime_consts::physics::{MAX_COLLIDER_PAIRS, MAX_POSITION};
 use tracing::warn;
 
@@ -70,60 +69,12 @@ pub struct PhysicsRemoved {
     pub reason: RemovalReason,
 }
 
-/// how many pairs each collider was charged for this step, by collider slot.
-/// atomics only because rapier's hooks take `&self` and must be `Sync`; the
-/// narrow phase calls them in order on one thread, so which pairs are
-/// refused is the same on every run
-pub(crate) struct PairBudget<'a> {
-    charges: &'a [AtomicU32],
-}
-
-impl<'a> PairBudget<'a> {
-    pub fn new(charges: &'a [AtomicU32]) -> Self {
-        Self { charges }
-    }
-
-    /// charges `handle` one pair. false once it is past the budget, and
-    /// for a slot past the table, which can't happen: the table covers
-    /// every slot the sync gave out
-    fn charge(&self, handle: ColliderHandle) -> bool {
-        let slot = handle.into_raw_parts().0 as usize;
-        match self.charges.get(slot) {
-            Some(charge) => charge.fetch_add(1, Ordering::Relaxed) < MAX_COLLIDER_PAIRS,
-            None => false,
-        }
-    }
-
-    /// whether the pair may touch this step, charging it
-    fn allow(&self, context: &PairFilterContext) -> bool {
-        let radius = |handle| collider_radius(context.colliders, handle);
-        let (r1, r2) = (radius(context.collider1), radius(context.collider2));
-        // the smaller one pays; both when they are the same size. `&`, not
-        // `&&`: both are charged even when the first is past the budget
-        let first = r1 > r2 || self.charge(context.collider1);
-        let second = r2 > r1 || self.charge(context.collider2);
-        first & second
-    }
-}
-
 /// the radius of a collider's bounding sphere, 0 if it is gone
 fn collider_radius(colliders: &ColliderSet, handle: ColliderHandle) -> f32 {
     colliders
         .get(handle)
         .map(|collider| collider.shape().compute_local_bounding_sphere().radius)
         .unwrap_or(0.0)
-}
-
-impl PhysicsHooks for PairBudget<'_> {
-    fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
-        // what rapier uses without hooks, so a pair within budget is
-        // solved exactly as before
-        self.allow(context).then(SolverFlags::default)
-    }
-
-    fn filter_intersection_pair(&self, context: &PairFilterContext) -> bool {
-        self.allow(context)
-    }
 }
 
 /// whether a pose's translation is finite and within `MAX_POSITION`, and its
@@ -139,34 +90,48 @@ pub(crate) fn pose_problem(translation: [f32; 3], rotation: [f32; 4]) -> Option<
 }
 
 impl PhysicsWorld {
-    /// makes room in the charge table for every collider slot rapier has
-    /// given out, and zeroes it for a new step
-    pub(crate) fn reset_charges(&mut self) {
-        let slots = self
-            .rapier
+    /// colliders charged more than `MAX_COLLIDER_PAIRS` of the pairs rapier
+    /// kept in the last step (each pair charged to its smaller collider,
+    /// both when they are the same size), with their charge, in spawn order
+    pub(crate) fn crowded(&mut self) -> Vec<(Entity, u32)> {
+        let rapier = &self.rapier;
+        let slots = rapier
             .colliders
             .iter()
             .map(|(handle, _)| handle.into_raw_parts().0 as usize + 1)
             .max()
             .unwrap_or(0);
-        if self.charges.len() < slots {
-            self.charges.resize_with(slots, || AtomicU32::new(0));
+        self.charges.clear();
+        self.charges.resize(slots, 0);
+        let pairs = rapier
+            .narrow_phase
+            .contact_pairs()
+            .map(|pair| (pair.collider1, pair.collider2))
+            .chain(
+                rapier
+                    .narrow_phase
+                    .intersection_pairs()
+                    .map(|(a, b, _)| (a, b)),
+            );
+        for (a, b) in pairs {
+            let (ra, rb) = (
+                collider_radius(&rapier.colliders, a),
+                collider_radius(&rapier.colliders, b),
+            );
+            for (handle, pays) in [(a, ra <= rb), (b, rb <= ra)] {
+                if pays
+                    && let Some(charge) = self.charges.get_mut(handle.into_raw_parts().0 as usize)
+                {
+                    *charge += 1;
+                }
+            }
         }
-        for charge in &mut self.charges {
-            *charge.get_mut() = 0;
-        }
-    }
-
-    /// the entities of colliders charged past the budget in the last step,
-    /// with their charge, in spawn order
-    pub(crate) fn crowded(&mut self) -> Vec<(Entity, u32)> {
         let mut crowded = Vec::new();
-        for (handle, collider) in self.rapier.colliders.iter() {
-            let slot = handle.into_raw_parts().0 as usize;
+        for (handle, collider) in rapier.colliders.iter() {
             let charged = self
                 .charges
-                .get_mut(slot)
-                .map(|charge| *charge.get_mut())
+                .get(handle.into_raw_parts().0 as usize)
+                .copied()
                 .unwrap_or(0);
             if charged > MAX_COLLIDER_PAIRS
                 && let Some(entity) = PhysicsWorld::entity_of(collider.user_data)

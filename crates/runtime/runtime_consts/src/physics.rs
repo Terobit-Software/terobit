@@ -36,7 +36,7 @@ pub const MAX_GRAVITY: f32 = 100.0;
 
 /// most rigid bodies one module may own. 1,024 awake bodies packed so each
 /// touches its neighbours (about 13 contact pairs a body, the densest a
-/// scene gets without overlapping) step in about 7 ms on the reference
+/// scene gets without overlapping) step in about 6 ms on the reference
 /// machine, under [`PHYSICS_TICK_BUDGET_MICROS`]; 4,096 took 31 ms. well
 /// under [`MAX_MODULE_HANDLES`], since a body is an entity
 pub const MAX_MODULE_BODIES: u32 = 1_024;
@@ -61,10 +61,11 @@ pub const MAX_WORLD_MODULE_COLLIDERS: u32 = 4 * MAX_MODULE_COLLIDERS;
 /// sphere), and to both when they are the same size, so a floor under a
 /// thousand boxes is charged nothing and each box one. a box packed among
 /// equal boxes touches 26 (faces, edges and corners), so 32 is never
-/// reached without overlapping. past it rapier computes no contacts for the
-/// pair that tick, and the collider is removed from physics after the step:
-/// a pile of overlapping bodies costs rapier a contact pair for every two of
-/// them, so 1,024 in one place took 4 s and 2.4 GB in one step
+/// reached without overlapping. a collider on an awake body counted past it
+/// before the step, or charged past it by the pairs rapier kept after the
+/// step, is removed from physics: a pile of overlapping bodies costs rapier
+/// a contact pair for every two of them, so 1,024 in one place took 4 s and
+/// 2.4 GB in one step
 pub const MAX_COLLIDER_PAIRS: u32 = 32;
 
 /// farthest from the origin any body or collider may be, in meters, along

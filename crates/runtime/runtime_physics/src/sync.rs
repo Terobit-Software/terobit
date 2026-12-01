@@ -18,7 +18,7 @@ use bevy_time::{Fixed, Time};
 use bevy_transform::components::Transform;
 use rapier3d::math::{Pose, Vector};
 use rapier3d::prelude::{
-    ActiveEvents, ActiveHooks, ColliderBuilder, Group, InteractionGroups, InteractionTestMode,
+    ActiveEvents, ColliderBuilder, Group, InteractionGroups, InteractionTestMode,
     LockedAxes as RapierLocks, RigidBodyActivation, RigidBodyBuilder, RigidBodyType,
 };
 use runtime_assets::pack::PhysicsV1;
@@ -32,7 +32,7 @@ use crate::components::{
     PhysicsExternalImpulse, PhysicsVelocity,
 };
 use crate::contacts::{Collector, RemovedCollider, spawn_order};
-use crate::guard::{PairBudget, RemovalReason, pose_problem, remove_from_physics};
+use crate::guard::{RemovalReason, pose_problem, remove_from_physics};
 use crate::world::{BodyEntry, PhysicsWorld, TickPose, user_data};
 
 fn body_type(kind: BodyKind) -> RigidBodyType {
@@ -96,8 +96,6 @@ fn collider_builder(collider: &PhysicsCollider) -> ColliderBuilder {
         .sensor(collider.sensor())
         .collision_groups(groups(collider))
         .active_events(active_events(collider))
-        // every pair goes through the pair budget
-        .active_hooks(ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::FILTER_INTERSECTION_PAIR)
 }
 
 /// the rapier pose of `transform`, or the origin with a warning if it isn't
@@ -483,17 +481,17 @@ pub(crate) fn sync_impulses(impulses: WrittenImpulses, mut world: ResMut<Physics
 }
 
 /// one rapier step. its length was set by [`apply_settings`]. the last
-/// tick's contact events are replaced by this one's. every pair goes
-/// through the pair budget, and colliders charged past it are removed from
-/// physics after the step
+/// tick's contact events are replaced by this one's. the crowd check runs
+/// first, and colliders rapier paired past `MAX_COLLIDER_PAIRS` anyway are
+/// removed from physics after the step
 pub(crate) fn step(mut world: ResMut<PhysicsWorld>, mut commands: Commands) {
     let world = &mut *world;
     // a crowd never reaches the broad phase
-    let crowds = if world.no_removals {
-        Vec::new()
-    } else {
-        world.crowds()
-    };
+    #[cfg(test)]
+    let skip = world.no_removals || world.skip_crowd_check;
+    #[cfg(not(test))]
+    let skip = world.no_removals;
+    let crowds = if skip { Vec::new() } else { world.crowds() };
     let mut crowded: Vec<_> = crowds
         .into_iter()
         .filter_map(|(handle, pairs)| {
@@ -510,11 +508,9 @@ pub(crate) fn step(mut world: ResMut<PhysicsWorld>, mut commands: Commands) {
             RemovalReason::Crowded { pairs },
         );
     }
-    world.reset_charges();
     let collector = Collector::new(&world.removed_colliders);
-    let budget = PairBudget::new(&world.charges);
     let started = Instant::now();
-    world.rapier.step_with_events(&budget, &collector);
+    world.rapier.step_with_events(&(), &collector);
     world.last_step = started.elapsed();
     let (events, dropped) = collector.finish();
     // their stops were reported in this step

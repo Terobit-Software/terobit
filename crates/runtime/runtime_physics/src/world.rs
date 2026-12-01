@@ -1,7 +1,6 @@
 //! the rapier world and which entity is which rapier object
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
 use bevy_ecs::entity::{Entity, EntityHashMap};
@@ -112,9 +111,9 @@ pub struct PhysicsWorld {
     pub(crate) contact_events_dropped: u32,
     /// steps run since the world was made
     pub(crate) steps: u64,
-    /// pairs each collider slot was charged for in the last step, see
-    /// `guard::PairBudget`
-    pub(crate) charges: Vec<AtomicU32>,
+    /// pairs each collider slot was charged for after the last step, see
+    /// `PhysicsWorld::crowded`. kept to reuse its allocation
+    pub(crate) charges: Vec<u32>,
     /// entities physics removed for being crowded, non-finite or out of
     /// bounds, since the world was made
     pub(crate) removals: u64,
@@ -125,8 +124,12 @@ pub struct PhysicsWorld {
     /// set by a harness that runs without `SyncOut`
     /// (`test_support::add_physics` without write back): the crowd check
     /// and removals are off, since they change components the harness
-    /// predicts. the pair budget still holds
+    /// predicts
     pub(crate) no_removals: bool,
+    /// tests only: the crowd check is off, so the count after the step is
+    /// what finds a crowd
+    #[cfg(test)]
+    pub(crate) skip_crowd_check: bool,
     /// teleports applied, for tests
     #[cfg(test)]
     pub(crate) teleports: u32,

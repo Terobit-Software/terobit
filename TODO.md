@@ -161,7 +161,7 @@ Roughly in the order they depend on each other.
   - Step 7: joints and character controllers.
   - Step 8 is done: hardening. A crowd check before every step (no collider reaches
     rapier's broad phase overlapping more than `MAX_COLLIDER_PAIRS` colliders its size or
-    larger) and a pair budget in rapier's hooks; bodies that come out of the step not
+    larger) and a count of rapier's pairs after it; bodies that come out of the step not
     finite or past `MAX_POSITION` removed instead of written; per-module caps lowered to
     1,024 bodies and 2,048 colliders with world caps four times that; a per-stage budget
     of colliders queries may reach; a step-time watchdog in the sandbox that warns, then

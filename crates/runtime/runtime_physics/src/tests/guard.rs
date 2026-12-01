@@ -1,19 +1,15 @@
 //! the guards against hostile scenes: crowds removed before rapier pairs
-//! them, the pair budget, bodies whose state blew up, and the query budget
-
-use std::sync::atomic::AtomicU32;
+//! them, the count after the step, bodies whose state blew up, and the
+//! query budget
 
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::{Entity, On, ResMut, Resource, With, World};
 use bevy_math::Vec3;
 use bevy_time::TimePlugin;
 use bevy_transform::components::Transform;
-use rapier3d::prelude::{
-    ColliderBuilder, ColliderSet, PairFilterContext, PhysicsHooks, RigidBodySet,
-};
 use runtime_consts::physics::{MAX_COLLIDER_PAIRS, MAX_POSITION, MAX_RAY_LENGTH};
 
-use crate::guard::{PairBudget, pose_problem};
+use crate::guard::pose_problem;
 use crate::{
     CollisionGroups, PhysicsBody, PhysicsCollider, PhysicsPlugin, PhysicsRemoved, PhysicsSettings,
     PhysicsVelocity, PhysicsWorld, QueryBudget, QueryBudgetExhausted, QueryFilterSpec, RayRequest,
@@ -334,68 +330,51 @@ fn pose_problems() {
     );
 }
 
-/// two colliders of radius `r1` and `r2`, in a set rapier's hooks can see
-fn two(r1: f32, r2: f32) -> (ColliderSet, [rapier3d::prelude::ColliderHandle; 2]) {
-    let mut colliders = ColliderSet::new();
-    let a = colliders.insert(ColliderBuilder::ball(r1));
-    let b = colliders.insert(ColliderBuilder::ball(r2));
-    (colliders, [a, b])
-}
-
-fn filter(
-    budget: &PairBudget,
-    colliders: &ColliderSet,
-    a: rapier3d::prelude::ColliderHandle,
-    b: rapier3d::prelude::ColliderHandle,
-) -> bool {
-    let bodies = RigidBodySet::new();
-    let context = PairFilterContext {
-        bodies: &bodies,
-        colliders,
-        collider1: a,
-        collider2: b,
-        rigid_body1: None,
-        rigid_body2: None,
-    };
-    budget.filter_contact_pair(&context).is_some()
+#[test]
+fn a_crowd_the_check_misses_is_removed_after_the_step() {
+    let mut app = app();
+    app.world_mut()
+        .resource_mut::<PhysicsWorld>()
+        .skip_crowd_check = true;
+    let floor = ground(app.world_mut());
+    let pile: Vec<Entity> = (0..40)
+        .map(|_| cube(app.world_mut(), Vec3::new(0.0, 3.0, 0.0), unit()))
+        .collect();
+    tick(&mut app, 1);
+    let got: Vec<Entity> = removed(&app).iter().map(|(e, _)| *e).collect();
+    assert_eq!(got, pile);
+    for (_, reason) in removed(&app) {
+        // each paired with the other 39, all its size
+        assert_eq!(*reason, RemovalReason::Crowded { pairs: 39 });
+    }
+    assert!(app.world().entity(floor).contains::<PhysicsBody>());
+    crate::test_support::assert_consistent(app.world_mut());
 }
 
 #[test]
-fn the_pair_budget_charges_the_smaller_and_refuses_past_the_cap() {
-    let charges: Vec<AtomicU32> = (0..2).map(|_| AtomicU32::new(0)).collect();
-    let budget = PairBudget::new(&charges);
-    let (colliders, [small, big]) = two(0.5, 5.0);
-    // the big one pays nothing: the floor under a thousand boxes
-    for _ in 0..MAX_COLLIDER_PAIRS {
-        assert!(filter(&budget, &colliders, small, big));
+fn the_count_after_the_step_charges_the_smaller_collider() {
+    let mut app = app();
+    app.world_mut()
+        .resource_mut::<PhysicsWorld>()
+        .skip_crowd_check = true;
+    // 40 small balls inside one big box: the box pays for none, each ball
+    // for its 39 neighbours and not the box... so they go, the box stays
+    let big = cube(
+        app.world_mut(),
+        Vec3::new(0.0, 3.0, 0.0),
+        PhysicsCollider::cuboid(3.0, 3.0, 3.0).unwrap(),
+    );
+    for _ in 0..40 {
+        cube(
+            app.world_mut(),
+            Vec3::new(0.0, 3.0, 0.0),
+            PhysicsCollider::sphere(0.2).unwrap(),
+        );
     }
-    assert!(
-        !filter(&budget, &colliders, big, small),
-        "the small one is spent"
-    );
-    let load = |i: usize| charges[i].load(std::sync::atomic::Ordering::Relaxed);
-    assert_eq!(load(big.into_raw_parts().0 as usize), 0);
-    assert_eq!(
-        load(small.into_raw_parts().0 as usize),
-        MAX_COLLIDER_PAIRS + 1
-    );
-
-    // the same size: both pay
-    let charges: Vec<AtomicU32> = (0..2).map(|_| AtomicU32::new(0)).collect();
-    let budget = PairBudget::new(&charges);
-    let (colliders, [a, b]) = two(1.0, 1.0);
-    assert!(filter(&budget, &colliders, a, b));
-    assert_eq!(load_all(&charges), [1, 1]);
-    // a slot the table doesn't have is refused
-    let empty: Vec<AtomicU32> = Vec::new();
-    assert!(!filter(&PairBudget::new(&empty), &colliders, a, b));
-}
-
-fn load_all(charges: &[AtomicU32]) -> Vec<u32> {
-    charges
-        .iter()
-        .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
-        .collect()
+    tick(&mut app, 1);
+    assert_eq!(removed(&app).len(), 40);
+    assert!(removed(&app).iter().all(|(e, _)| *e != big));
+    assert!(app.world().entity(big).contains::<PhysicsBody>());
 }
 
 #[test]
