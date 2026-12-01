@@ -10,6 +10,7 @@ use bevy::{
     transform::TransformPlugin,
 };
 use runtime_assets::RuntimePackReaderPlugin;
+use runtime_physics::PhysicsPlugin;
 use runtime_run_flags::RuntimeRunFlagsPlugin;
 use runtime_sandbox::RuntimeSandboxPlugin;
 
@@ -50,6 +51,9 @@ impl PluginGroup for RuntimeCorePlugins {
             .add(AssetPlugin::default())
             .add(RuntimeRunFlagsPlugin)
             .add(RuntimeSandboxPlugin)
+            // after the pack reader, whose `PackReadEvent` carries the realm's
+            // physics settings, and after `TimePlugin`, for `Time<Fixed>`
+            .add(PhysicsPlugin)
     }
 }
 
@@ -71,6 +75,11 @@ mod plugin_tests {
         assert!(
             app.world()
                 .get_resource::<runtime_assets::RuntimePackConfig>()
+                .is_some()
+        );
+        assert!(
+            app.world()
+                .get_resource::<runtime_physics::PhysicsSettings>()
                 .is_some()
         );
     }

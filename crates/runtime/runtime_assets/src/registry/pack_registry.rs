@@ -24,6 +24,12 @@ impl PackRegistry {
         Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// the loaded realm's physics settings, the defaults when nothing is
+    /// loaded
+    pub fn physics(&self) -> crate::pack::PhysicsV1 {
+        self.source().physics()
+    }
+
     /// the pack path of an asset
     pub fn resolve(&self, handle: &AssetHandle) -> Option<String> {
         self.source().resolve(handle).map(str::to_owned)

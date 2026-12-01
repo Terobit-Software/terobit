@@ -6,6 +6,12 @@ realm_id = 7
 owner_id = 9
 access = "Free"
 pack_version = 3
+tick_rate = 120
+gravity = [
+    0.5,
+    -20.0,
+    0.25,
+]
 index_len = 170
 index_hash = "a4a7ccfdba4c921a928b4f966915543b9a0ef1dbd162484a9056ef6976e46374"
 
@@ -15,7 +21,7 @@ version = 1
 flags = 0
 header_length = 24
 reserved = 0
-body_length = 200
+body_length = 213
 
 [[files]]
 path = "client/hello.txt"

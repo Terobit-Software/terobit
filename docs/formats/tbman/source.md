@@ -18,6 +18,11 @@ owner_id = 1
 pack_version = 1
 access = "licensed"     # or "free"
 
+# optional, the whole realm: both packs get the same values
+[physics]
+tick_rate = 60              # Hz
+gravity = [0.0, -9.81, 0.0] # m/s², [x, y, z]
+
 # assets both sides need, copied into both packs
 [assets]
 "self:map" = "models/map.glb"
@@ -46,6 +51,7 @@ access = "licensed"     # or "free"
 | `owner_id`         | yes      | both packs                                   |
 | `pack_version`     | yes      | both packs                                   |
 | `access`           | yes      | both packs, `"free"` or `"licensed"`         |
+| `[physics]`        | no       | `physics` of both packs, see below           |
 | `[assets]`         | no       | `assets` of both packs, id = path            |
 | `[client.assets]`  | no       | `assets` of the client pack only             |
 | `[client.modules]` | no       | `modules` of the client pack only, id = path |
@@ -59,6 +65,21 @@ each pack's `files` is built from every path referenced by that pack's entries,
 deduplicated and sorted. a file that nothing references isn't packed. every path must
 follow the [path rules](../common/CONVENTIONS.md#paths-inside-a-pack), checked by both the
 dev loader and the pack tool.
+
+## physics
+
+the realm's physics settings. the table and each field are optional, a missing one takes
+the default. see [PHYSICS](../../PHYSICS.md).
+
+| key         | default            | rule                                                     |
+|-------------|--------------------|----------------------------------------------------------|
+| `tick_rate` | `60`               | an integer from 10 to 240, physics ticks per second       |
+| `gravity`   | `[0.0, -9.81, 0.0]` | exactly 3 numbers in m/s², each finite, magnitude at most 100 |
+
+the bounds are `runtime_consts::physics` (`MIN_TICK_RATE`, `MAX_TICK_RATE`,
+`MAX_GRAVITY`). integers are fine in `gravity` (`[0, -10, 0]`). `[physics]` must be a
+table, not an array, and unknown keys are rejected. the pack tool and the dev loader
+check the values, and readers check them again in the built pack.
 
 code shared by both sides is shared at the source level (a rust crate both modules depend
 on) and compiled into each side's `.wasm` separately.

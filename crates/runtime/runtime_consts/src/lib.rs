@@ -10,6 +10,7 @@
 pub mod integrity;
 pub mod pack;
 pub mod paths;
+pub mod physics;
 pub mod sandbox;
 pub mod units;
 

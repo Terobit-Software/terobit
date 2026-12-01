@@ -119,6 +119,27 @@ Roughly in the order they depend on each other.
 - [ ] **F11. Installed store.** The client's on-disk store (chunks by hash, partial updates)
   from [tbpk REF](docs/formats/tbpk/REF.md#installed).
 
+- [ ] **F12. Physics.** `rapier3d` driven by `runtime_physics`, see
+  [PHYSICS](docs/PHYSICS.md).
+  - Step 0 is done: the spike (1,000 bodies, about 0.2 ms a step on average and the same
+    hash every run), `runtime_consts::physics`, the `[physics]` table (tick rate and
+    gravity) in `manifest.toml` and tbman v1, checked at load and again in the pack, and
+    `PhysicsPlugin`, which keeps `PhysicsSettings` and `Time<Fixed>` in step with the
+    loaded pack and runs an empty step in `FixedUpdate`.
+  - Step 1: bodies and colliders. `RigidBody` (6) and `Collider` (7) in
+    `terobit_v1_abi`, decoded and checked like the other components, the entity to rapier
+    handle sync in a fixed order, Transforms written back for dynamic bodies, the
+    per-module body and collider caps, and `MAX_PHYSICS_TICKS_PER_FRAME` enforced.
+    `rapier3d` moves from dev-dependencies to dependencies.
+  - Step 2: move the pre-physics and post-physics module stages into the tick, and
+    interpolate rendered Transforms on the client.
+  - Step 3: `Velocity` (8), `ExternalForce` (9) and `ExternalImpulse` (10).
+  - Step 4: raycast, shapecast and overlap host calls, with read-only handles for hits on
+    other modules' entities.
+  - Step 5: contact notices, capped per tick.
+  - Then: SDK support in `terobit_v1`, an example realm, fuzzing the new components, and
+    the server running physics (F5).
+
 ## 2. Cleanup
 
 - [x] **C1. The chunker logs at `info!` for every file and every chunk.** Per-file lines are

@@ -1,4 +1,4 @@
-use crate::pack::{CommonHeader, EncodeError, MagicValue, Signed, encode_file};
+use crate::pack::{CommonHeader, EncodeError, MagicValue, PhysicsV1, Signed, encode_file};
 use runtime_consts::pack::TBMAN_CURRENT_VERSION;
 
 /// a `.tbman` file. not serde, encode with `TbManifest::encode`
@@ -21,7 +21,8 @@ impl TbManifest {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
+/// not `Eq`: `physics` holds floats
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct ManifestV1 {
     /// which side this pack is for. covered by the signature, so it can't be
     /// swapped
@@ -37,6 +38,8 @@ pub struct ManifestV1 {
     /// rejects a client whose pack_version doesn't match the server's.
     /// not related to the format version in the header.
     pub pack_version: u32,
+    /// the realm's physics settings, the same in both packs
+    pub physics: PhysicsV1,
     /// sorted by path, byte order
     pub files: Vec<FileEntry>,
     pub assets: Vec<AssetEntry>,

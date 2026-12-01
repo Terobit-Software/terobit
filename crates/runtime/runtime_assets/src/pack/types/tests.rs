@@ -8,8 +8,8 @@ use serde::de::DeserializeOwned;
 
 use crate::pack::{
     Access, AssetEntry, Certificate, ChunkEntry, CommonHeader, Compression, FileEntry,
-    FileLocation, IndexRef, IndexV1, MagicValue, ManifestV1, ModuleEntry, Purpose, SignatureV1,
-    TableOfContents, Target, TbManifest, TbSignature,
+    FileLocation, IndexRef, IndexV1, MagicValue, ManifestV1, ModuleEntry, PhysicsV1, Purpose,
+    SignatureV1, TableOfContents, Target, TbManifest, TbSignature,
 };
 
 fn encode<T: Serialize>(value: &T) -> Vec<u8> {
@@ -143,6 +143,10 @@ fn manifest(index_bytes: &[u8]) -> ManifestV1 {
         owner_id: 2,
         access: Access::Licensed,
         pack_version: 3,
+        physics: PhysicsV1 {
+            tick_rate: 240,
+            gravity: [1.5, -100.0, -0.0],
+        },
         files: vec![
             FileEntry {
                 path: "a.png".into(),
@@ -194,6 +198,7 @@ fn empty_manifest_round_trips() {
         owner_id: 1,
         access: Access::Free,
         pack_version: 0,
+        physics: PhysicsV1::default(),
         files: Vec::new(),
         assets: Vec::new(),
         modules: Vec::new(),

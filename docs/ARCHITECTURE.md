@@ -43,12 +43,13 @@ client uses (`crates/server` and `crates/editor` will follow the same pattern).
 
 | crate               | what it does                                                                 |
 |---------------------|------------------------------------------------------------------------------|
-| `runtime_core`      | every Bevy plugin group the runtime uses: `RuntimeCorePlugins` (task pools, time, transforms, states, the asset server, run flags, the pack reader; add it first) plus window, render, ui, input, scene, animation, audio and picking, one module each |
+| `runtime_core`      | every Bevy plugin group the runtime uses: `RuntimeCorePlugins` (task pools, time, transforms, states, the asset server, run flags, the pack reader, the sandbox and physics; add it first) plus window, render, ui, input, scene, animation, audio and picking, one module each |
 | `runtime_assets`    | everything about packs: format types, `manifest.toml` loading, the pack writer, the pack reader and the asset registry. See its [README](../crates/runtime/runtime_assets/README.md) |
-| `runtime_consts`    | dependency free, `no_std` constants: pack format limits and versions, integrity contexts, wasm fuel, and the runtime tools' log names and paths |
+| `runtime_consts`    | dependency free, `no_std` constants: pack format limits and versions, integrity contexts, wasm fuel, physics limits and defaults, and the runtime tools' log names and paths |
 | `runtime_run_flags` | turns `--flag value value --other` into the `RuntimeFlags` resource         |
 | `runtime_logging`   | terminal and daily log file output, plus a panic hook that logs panics       |
 | `runtime_sandbox`   | runs wasm modules: loading, update stages, the command buffer and per-module entity handles. See [Modules](#modules) (F6) |
+| `runtime_physics`   | physics with `rapier3d`, stepped at the realm's fixed rate in `FixedUpdate`. No render dependencies. See [PHYSICS](PHYSICS.md) (F12) |
 | `client_consts`     | dependency free, `no_std` client constants: run flag names, the client's log names, binary name and output folder |
 | `client_dev`        | the client's `--pack-file` handling in both modes, and `--dev`, which is compiled only with its `dev` feature (which also turns on `runtime_assets/dev`, the only way to trust the dev root) |
 
@@ -70,14 +71,18 @@ animation, audio, picking, then client plugins.
   `RuntimePackConfig`)
 - inside core, `RuntimePackReaderPlugin` comes before `AssetPlugin`, because Bevy only
   accepts the `pack://` asset source it registers before `AssetPlugin` is added
+- `PhysicsPlugin` is last in core: it reads the realm's settings from the `PackRegistry`
+  the pack reader adds, and on each `PackReadEvent`, and sets `Time<Fixed>`, which
+  `TimePlugin` adds. Its step runs in `FixedUpdate`, see [PHYSICS](PHYSICS.md#the-fixed-tick)
 
 ## Building a pack
 
 This part works. `PackWriter` in `runtime_assets::pack::writers` does it, and
 `cargo xtask pkgen` drives it.
 
-1. `load_manifest` parses `manifest.toml` and checks ids, handles and every path against
-   the [path rules](formats/common/CONVENTIONS.md#paths-inside-a-pack)
+1. `load_manifest` parses `manifest.toml` and checks ids, handles, the `[physics]`
+   settings and every path against the
+   [path rules](formats/common/CONVENTIONS.md#paths-inside-a-pack)
 2. `build_tbpk(target)`, once per side:
    1. collect that side's files: shared `[assets]` plus `[client.*]` or `[server.*]`,
       sorted by path, with sizes read from disk. Every dev directory file is opened through

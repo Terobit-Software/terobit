@@ -9,3 +9,4 @@ bevy = { workspace = true, features = ["std", "async_executor", "multi_threaded"
 runtime_run_flags.workspace = true
 runtime_assets.workspace = true
 runtime_sandbox.workspace = true
+runtime_physics.workspace = true

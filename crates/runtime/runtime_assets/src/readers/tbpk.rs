@@ -194,6 +194,11 @@ pub enum PackReadError {
     #[snafu(display("manifest target is {found:?}, but this is the {expected:?} side"))]
     WrongTarget { expected: Target, found: Target },
 
+    #[snafu(display("manifest physics settings are out of range"))]
+    InvalidPhysics {
+        source: crate::pack::PhysicsSettingsError,
+    },
+
     #[snafu(display("manifest realm_id is {found}, but realm {expected} was asked for"))]
     WrongRealm { expected: u64, found: u64 },
 
