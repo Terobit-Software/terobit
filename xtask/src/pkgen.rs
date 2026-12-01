@@ -427,6 +427,7 @@ mod fn_tests {
                 out: out.to_path_buf(),
                 name: None,
                 root: None,
+                uncertified: false,
             })
             .unwrap();
             (files.seed, files.certificate)

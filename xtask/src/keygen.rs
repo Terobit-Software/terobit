@@ -38,11 +38,18 @@ pub struct KeygenArgs {
     /// Root seed file to certify with. Only the insecure dev root is ever
     /// accepted, this exists so a wrong root is refused loudly instead of
     /// used. Defaults to the dev root
-    #[arg(long)]
+    #[arg(long, conflicts_with = "uncertified")]
     pub root: Option<PathBuf>,
+
+    /// Make a real signing key with no certificate: writes `<name>.seed` and
+    /// `<name>.pub` (its public half, for `cargo x root certify` on the
+    /// offline machine). Defaults the name to `pack_signing` or
+    /// `license_signing`
+    #[arg(long)]
+    pub uncertified: bool,
 }
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum PurposeArg {
     Pack,
     License,
@@ -103,6 +110,63 @@ pub enum KeygenError {
 
     #[snafu(display("failed to encode the certificate"))]
     Encode { source: KeyFileError },
+}
+
+/// the files a `--uncertified` keygen run wrote
+#[derive(Debug)]
+pub struct UncertifiedFiles {
+    /// the raw 32 byte seed, owner only on unix
+    pub seed: PathBuf,
+    /// the public half as 64 hex characters
+    pub public: PathBuf,
+}
+
+/// makes a real signing key with no certificate, and writes `<name>.seed` and
+/// `<name>.pub` into `args.out`. the `.pub` is what goes to the offline
+/// machine for `cargo x root certify`
+#[tracing::instrument(skip_all, fields(purpose = ?args.purpose, out = %args.out.display()))]
+pub fn run_uncertified(args: &KeygenArgs) -> Result<UncertifiedFiles, KeygenError> {
+    let purpose = Purpose::from(args.purpose);
+    let name = match &args.name {
+        Some(name) => name.clone(),
+        None => match purpose {
+            Purpose::Pack => "pack_signing".to_owned(),
+            Purpose::License => "license_signing".to_owned(),
+        },
+    };
+    ensure!(
+        !name.is_empty() && Path::new(&name).file_name() == Some(name.as_ref()),
+        BadNameSnafu { name }
+    );
+    let seed_path = args.out.join(format!("{name}.seed"));
+    let pub_path = args.out.join(format!("{name}.pub"));
+    for path in [&seed_path, &pub_path] {
+        ensure!(!path.exists(), ExistsSnafu { path });
+    }
+
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).context(RandomSnafu)?;
+    let key = SigningKey::from_bytes(&seed);
+    seed.fill(0);
+    let public = key.verifying_key().to_bytes();
+
+    std::fs::create_dir_all(&args.out).context(CreateOutDirSnafu { path: &args.out })?;
+    write_new(&seed_path, &key.to_bytes())?;
+    if let Err(e) = write_new(&pub_path, format!("{}\n", hex(&public)).as_bytes()) {
+        let _ = std::fs::remove_file(&seed_path);
+        return Err(e);
+    }
+    let files = UncertifiedFiles {
+        seed: seed_path,
+        public: pub_path,
+    };
+    info!(
+        "Wrote an uncertified {purpose:?} signing key, key id {}: seed `{}` (keep it private), public half `{}`. Certify the .pub with `cargo x root certify` on the offline machine",
+        hex(&key_id(&public)),
+        files.seed.display(),
+        files.public.display()
+    );
+    Ok(files)
 }
 
 /// makes a key, certifies it with the dev root, and writes `<name>.seed` and
@@ -177,7 +241,7 @@ pub fn run(args: &KeygenArgs) -> Result<KeyFiles, KeygenError> {
 
 /// writes `bytes` to a file that mustn't exist yet, readable and writable by
 /// its owner only on unix
-fn write_new(path: &Path, bytes: &[u8]) -> Result<(), KeygenError> {
+pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), KeygenError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -194,7 +258,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), KeygenError> {
         .context(WriteFileSnafu { path })
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -241,6 +305,7 @@ mod fn_tests {
             out: out.to_path_buf(),
             name: None,
             root,
+            uncertified: false,
         }
     }
 
@@ -249,8 +314,28 @@ mod fn_tests {
         let args = parse(&[]).unwrap();
         assert!(matches!(args.purpose, PurposeArg::Pack));
         assert_eq!(args.out, Path::new(DEV_KEYS_OUT));
-        assert!(args.name.is_none() && args.root.is_none());
+        assert!(args.name.is_none() && args.root.is_none() && !args.uncertified);
         assert!(parse(&["--purpose", "root"]).is_none());
+        assert!(parse(&["--uncertified", "--root", "x"]).is_none());
+    }
+
+    #[test]
+    fn uncertified_writes_a_seed_and_its_public_half() {
+        let dir = TempDir::new("keygen_uncertified");
+        let mut a = args(&dir.0, PurposeArg::Pack, None);
+        a.uncertified = true;
+        let files = run_uncertified(&a).unwrap();
+        assert_eq!(files.seed, dir.0.join("pack_signing.seed"));
+        assert_eq!(files.public, dir.0.join("pack_signing.pub"));
+        let key = read_signing_key(&files.seed).unwrap();
+        let text = std::fs::read_to_string(&files.public).unwrap();
+        assert_eq!(text.trim(), hex(key.verifying_key().as_bytes()));
+        // no certificate, and never overwritten
+        assert!(!dir.0.join("pack_signing.cert").exists());
+        assert!(matches!(
+            run_uncertified(&a),
+            Err(KeygenError::Exists { .. })
+        ));
     }
 
     #[test]

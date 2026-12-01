@@ -5,6 +5,7 @@ mod keygen;
 mod modules;
 mod pkgen;
 mod regen;
+mod root;
 mod run;
 
 use std::process::ExitCode;
@@ -40,6 +41,11 @@ enum Command {
     /// test packs. Never certifies with any other root
     Keygen(keygen::KeygenArgs),
 
+    /// Offline root key tasks: make a root key, log its public half, and
+    /// certify signing keys. Only run on a machine that never touches a network
+    #[command(subcommand)]
+    Root(root::RootCommand),
+
     /// Write generated example dev directories for testing pkgen and the
     /// chunker
     Regen(regen::RegenArgs),
@@ -59,6 +65,9 @@ enum TaskError {
 
     #[snafu(display("keygen failed"))]
     Keygen { source: keygen::KeygenError },
+
+    #[snafu(display("root failed"))]
+    Root { source: root::RootError },
 }
 
 fn main() -> ExitCode {
@@ -72,7 +81,11 @@ fn main() -> ExitCode {
         Command::Run(command) => run::run(command).context(RunSnafu),
         Command::RunBuild(command) => run::run_build(command).context(RunSnafu),
         Command::Pkgen(args) => pkgen::run(&args).map(drop).context(PkgenSnafu),
+        Command::Keygen(args) if args.uncertified => keygen::run_uncertified(&args)
+            .map(drop)
+            .context(KeygenSnafu),
         Command::Keygen(args) => keygen::run(&args).map(drop).context(KeygenSnafu),
+        Command::Root(command) => root::run(&command).context(RootSnafu),
         Command::Regen(args) => regen::run(args).context(RegenSnafu),
     };
 
