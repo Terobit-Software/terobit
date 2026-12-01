@@ -27,6 +27,7 @@ mod mirror;
 mod notices;
 mod pack;
 mod render;
+mod stages;
 mod wasm;
 
 const POOL_PTR: u32 = 0;

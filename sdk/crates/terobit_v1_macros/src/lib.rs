@@ -46,7 +46,9 @@ entrypoint!(
 );
 
 entrypoint!(
-    /// Called before rendering and physics. Update stage 1 (first).
+    /// Called before each physics tick, once per tick: 0 to 4 times a frame.
+    /// Advance by `FrameInfo::fixed_delta_secs`, not `delta_secs`. Update
+    /// stage 1 (first).
     ///
     /// `fn()` -> `()`
     ///
@@ -57,15 +59,15 @@ entrypoint!(
     ///
     /// #[update::pre_physics]
     /// fn pre_physics () {
-    ///     println!("This code is run every frame BEFORE physics.");
+    ///     println!("This code is run before every physics tick.");
     /// }
     /// ```
     pre_physics(PRE_PHYSICS_ENTRYPOINT)
 );
 
 entrypoint!(
-    /// Called every frame after physics, but before pre-rendering. Update stage
-    /// 2.
+    /// Called after each physics tick, once per tick: as many times a frame as
+    /// pre-physics. Update stage 2.
     ///
     /// `fn()` -> `()`
     ///
@@ -76,15 +78,15 @@ entrypoint!(
     ///
     /// #[update::post_physics]
     /// fn post_physics () {
-    ///     println!("This code is run every frame AFTER physics.");
+    ///     println!("This code is run after every physics tick.");
     /// }
     /// ```
     post_physics(POST_PHYSICS_ENTRYPOINT)
 );
 
 entrypoint!(
-    /// Called every frame before rendering, but after post-physics. Update
-    /// stage 3.
+    /// Called every frame before rendering, after the frame's physics ticks.
+    /// Update stage 3.
     ///
     /// `fn()` -> `()`
     ///

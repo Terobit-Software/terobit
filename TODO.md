@@ -131,7 +131,10 @@ Roughly in the order they depend on each other.
     `FixedUpdate` in spawn order, teleports on `Transform` writes, removal through
     observers, the four-tick cap on `Time<Virtual>`, and client-side interpolation.
     `rapier3d` is a dependency.
-  - Step 2: move the pre-physics and post-physics module stages into the tick.
+  - Step 2 is done: the pre-physics and post-physics module stages run once per tick in
+    `FixedUpdate` (`SandboxSystems`), around the physics step (`RuntimeStageOrderPlugin`
+    in `runtime_core`), and `FrameInfo` grew the tick fields (`tick`,
+    `fixed_delta_secs`, `ticks_this_frame`, `overstep_fraction`; 48 bytes).
   - Step 3: the ABI components: `RigidBody` (6), `Collider` (7), `Velocity` (8),
     `ExternalForce` (9) and `ExternalImpulse` (10) in `terobit_v1_abi`, decoded into the
     host components, with the per-module body and collider caps.

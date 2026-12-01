@@ -29,3 +29,7 @@ wat.workspace = true
 [[bench]]
 name = "mirror"
 harness = false
+
+[[bench]]
+name = "stages"
+harness = false

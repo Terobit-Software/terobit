@@ -1,10 +1,25 @@
 use bevy::{
-    ecs::resource::Resource,
-    prelude::{App, First, IntoScheduleConfigs, Plugin, PostUpdate, Update},
+    app::{RunFixedMainLoop, RunFixedMainLoopSystems},
+    ecs::{resource::Resource, schedule::SystemSet},
+    prelude::{App, First, FixedUpdate, IntoScheduleConfigs, Plugin, PostUpdate, Update},
 };
 use runtime_consts::sandbox::WASM_EPOCH_TICK;
 
+/// runs modules. needs `TimePlugin` for the physics stages, which run on its
+/// fixed clock
 pub struct RuntimeSandboxPlugin;
+
+/// the module stages that run once per physics tick, in `FixedUpdate`. the
+/// sandbox orders them against each other; whoever adds physics orders them
+/// around its step (`runtime_core` does, against `PhysicsSystems`)
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SandboxSystems {
+    /// the pre-physics stage, with its mirror sync, writeback and command
+    /// apply. before the physics sync, so its commands reach this tick
+    PrePhysics,
+    /// the post-physics stage, after the physics step and sync out
+    PostPhysics,
+}
 
 #[doc(hidden)]
 pub mod bench_support;
@@ -36,6 +51,13 @@ pub struct ModuleInstance {
     pub loaded_at: std::time::Duration,
     /// Frame number the next frame info write will carry, starting at 0.
     pub frame: u64,
+    /// Physics ticks run since the module was loaded: the tick in progress
+    /// during the physics stages, the last completed one otherwise.
+    pub tick: u64,
+    /// What was last written into the guest's frame info buffer. The frame
+    /// fields are set once per frame and the tick fields before each physics
+    /// stage, and the whole of it is written each time.
+    pub frame_info: terobit_v1_abi::frame_info::FrameInfo,
     /// Set once a call into the module traps. A trap doesn't unwind, so the
     /// guest may be stuck mid-write (held `RefCell` borrows, a half-encoded
     /// command, a heap left mid-allocation). The host never calls into or reads
@@ -124,16 +146,25 @@ impl Plugin for RuntimeSandboxPlugin {
         app.add_observer(observe_load_module_event);
         app.add_observer(observe_pack_read_event);
 
+        // once per frame, after the clocks advance and before the fixed loop,
+        // so the first tick already sees this frame's fields
         app.add_systems(
-            Update,
-            (
-                frame_info::write_frame_info_update,
-                update::pre_physics_update,
-                update::post_physics_update,
-                update::pre_render_update,
-            )
-                .chain(),
+            RunFixedMainLoop,
+            frame_info::write_frame_fields.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
         );
+        // once per physics tick: 0 to 4 times a frame
+        app.configure_sets(
+            FixedUpdate,
+            SandboxSystems::PrePhysics.before(SandboxSystems::PostPhysics),
+        );
+        app.add_systems(
+            FixedUpdate,
+            (
+                update::pre_physics_update.in_set(SandboxSystems::PrePhysics),
+                update::post_physics_update.in_set(SandboxSystems::PostPhysics),
+            ),
+        );
+        app.add_systems(Update, update::pre_render_update);
         // the previous frame has been rendered by the time `First` runs
         app.add_systems(First, update::post_render_update);
         app.add_systems(Update, host::window::apply_pending_title);

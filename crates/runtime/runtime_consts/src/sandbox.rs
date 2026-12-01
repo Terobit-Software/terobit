@@ -12,10 +12,14 @@ pub const HOST_MODULES: &[&str] = &["terobit_v1"];
 /// time budget
 pub const WASM_EPOCH_TICK: Duration = Duration::from_millis(1);
 
-/// wall-clock budget for each update cycle (pre-physics, post-physics,
-/// pre-render, post-render) and for module instantiation, shared across all
-/// instances
-pub const WASM_CYCLE_BUDGET: Duration = Duration::from_millis(5000 / 4); // max of 5 seconds across all updates before poison
+/// wall-clock budget for one call into one module: each stage call, each
+/// frame info write, and instantiation. a trap guard, not a frame budget: the
+/// deadline is set afresh before every call, so a module running past it is
+/// poisoned, however many calls came before it. the physics stages run once
+/// per tick, up to `MAX_PHYSICS_TICKS_PER_FRAME` (4) times a frame, so one
+/// module can hold a frame for at most 10 calls (4 x 2 physics, pre-render,
+/// post-render) of this budget, 12.5 s
+pub const WASM_CYCLE_BUDGET: Duration = Duration::from_millis(5000 / 4);
 
 /// wall-clock budget for an instance's main entrypoint
 pub const MAIN_WASM_BUDGET: Duration = Duration::from_millis(5000); // instantiate, max 5 seconds

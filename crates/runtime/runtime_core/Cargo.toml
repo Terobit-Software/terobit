@@ -10,3 +10,9 @@ runtime_run_flags.workspace = true
 runtime_assets.workspace = true
 runtime_sandbox.workspace = true
 runtime_physics.workspace = true
+
+[dev-dependencies]
+# encoding test command buffers and reading frame info in the stage tests
+terobit_v1_abi.workspace = true
+runtime_consts.workspace = true
+bytemuck.workspace = true

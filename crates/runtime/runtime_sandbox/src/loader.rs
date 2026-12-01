@@ -92,7 +92,9 @@ pub fn observe_load_module_event(
     }
 }
 
-fn load_module(world: &mut World, handle: AssetHandle, bytes: Vec<u8>) {
+/// compiles, instantiates and preps `bytes` as a module named `handle`, and
+/// adds it to the sandbox. any failure is logged
+pub(crate) fn load_module(world: &mut World, handle: impl std::fmt::Display, bytes: Vec<u8>) {
     let loaded_at = world.resource::<Time>().elapsed();
 
     world.resource_scope(|world, mut sandbox: Mut<crate::RuntimeSandboxResource>| {
@@ -135,6 +137,8 @@ fn load_module(world: &mut World, handle: AssetHandle, bytes: Vec<u8>) {
             store,
             loaded_at,
             frame: 0,
+            tick: 0,
+            frame_info: Default::default(),
             poisoned: false,
         };
 

@@ -6057,10 +6057,13 @@ name = "runtime_core"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bytemuck",
  "runtime_assets",
+ "runtime_consts",
  "runtime_physics",
  "runtime_run_flags",
  "runtime_sandbox",
+ "terobit_v1_abi",
 ]
 
 [[package]]

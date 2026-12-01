@@ -3,11 +3,12 @@
 How physics works in terobit, what's built, and what's still to come. Open work is
 tracked as [F12](../TODO.md) in the TODO.
 
-**State:** step 1 (the core simulation, host only). Host code and tests make bodies and
+**State:** step 2 (module stages on the tick). Host code and tests make bodies and
 colliders with `PhysicsBody` and `PhysicsCollider`; they are synced into rapier, stepped
 at the realm's tick rate, and written back to `Transform`s, at most four ticks a frame,
-with the client drawing between ticks. No module can make a body yet: the ABI components
-come in step 3.
+with the client drawing between ticks. Modules' pre-physics and post-physics stages run
+once per tick around the step, and `FrameInfo` tells them which tick it is. No module can
+make a body yet: the ABI components come in step 3.
 
 ## Engine
 
@@ -51,10 +52,14 @@ ticks: after a stall the rest are dropped and the game slows down instead of spi
 frame
  ├─ First        when PhysicsSettings changed: Time<Fixed>'s timestep and
  │               Time<Virtual>'s max delta (before the clocks advance);
- │               module post-render stage
+ │               module post-render stage, for the frame before
  ├─ PreUpdate    input
+ ├─ RunFixedMainLoop, before the loop
+ │               write FrameInfo's frame fields, with the ticks the loop will run
  ├─ FixedUpdate  0 to 4 times:
- │    ├─ module pre-physics stage            (moves here in step 2)
+ │    ├─ SandboxSystems::PrePhysics           module pre-physics stage: tick fields,
+ │    │                                       mirror sync, the call, writeback,
+ │    │                                       command apply
  │    ├─ PhysicsSystems::SyncIn
  │    │    ├─ settings: step length from Time<Fixed>, gravity if it changed
  │    │    ├─ new and changed PhysicsBody     (spawn order)
@@ -63,15 +68,25 @@ frame
  │    ├─ PhysicsSystems::Step                 one rapier step, 1 / tick_rate seconds
  │    ├─ PhysicsSystems::SyncOut              body poses back to Transform
  │    ├─ queue contact notices               (step 5)
- │    └─ module post-physics stage           (moves here in step 2)
+ │    └─ SandboxSystems::PostPhysics          module post-physics stage
  ├─ Update       module pre-render stage
  ├─ PostUpdate   client only: interpolate drawn Transforms between the last two ticks,
  │               then transform propagation
  └─ render
 ```
 
-Today the pre-physics and post-physics stages run once per frame in `Update`. Step 2
-moves them into the tick, so a module sees exactly one stage pair per physics step.
+A module sees exactly one pre-physics and post-physics pair per physics step, and none in
+a frame that runs no tick. Pre-physics commands are applied before `SyncIn`, so a module
+moving something in pre-physics moves it in that same tick's step.
+
+The sandbox and physics don't know about each other. Each orders only its own sets:
+`SandboxSystems::PrePhysics` before `PostPhysics`, and `SyncIn`, `Step`, `SyncOut` in a
+chain. `RuntimeStageOrderPlugin` in `runtime_core`, where both are added, puts
+`PrePhysics` before `SyncIn` and `PostPhysics` after `SyncOut`. The sandbox alone (its
+tests, a tool with no physics) runs the physics stages on `Time<Fixed>` all the same.
+
+Simulation code in the physics stages must advance by `FrameInfo::fixed_delta_secs`, the
+tick's length, not `delta_secs`, the frame's.
 
 ### The tick cap
 

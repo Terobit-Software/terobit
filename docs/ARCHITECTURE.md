@@ -71,6 +71,9 @@ animation, audio, picking, then client plugins.
   `RuntimePackConfig`)
 - inside core, `RuntimePackReaderPlugin` comes before `AssetPlugin`, because Bevy only
   accepts the `pack://` asset source it registers before `AssetPlugin` is added
+- `RuntimeStageOrderPlugin` in core orders the sandbox's `SandboxSystems::PrePhysics`
+  before physics' `SyncIn` and `PostPhysics` after `SyncOut`, so neither crate depends on
+  the other. Set ordering doesn't depend on plugin order
 - `PhysicsPlugin` is last in core: it reads the realm's settings from the `PackRegistry`
   the pack reader adds, and on each `PackReadEvent`, and sets `Time<Fixed>` and the
   `Time<Virtual>` tick cap, which `TimePlugin` adds. Its sync and step run in
@@ -176,13 +179,42 @@ whole and reported back, never a panic. The ABI lives in `terobit_v1_abi`, the R
 
 1. load: instantiate, fill the handle pool, run `main`, write back its mirrors, apply its
    commands
-2. every frame: write `FrameInfo`, then call pre-physics, post-physics, pre-render and
-   post-render. Before each stage the host frees slots of entities that were removed,
-   writes the next batch of despawn notices and tops up the pool. During it the module
-   may read and write its entities' components through DIRECT queries and its MIRROR
-   copies. Mirrors are synced before the stage and written back after it, then the
-   command buffer is applied and its status written
-3. a module that traps is poisoned and never called again
+2. every frame: post-render for the frame before (in `First`), then write `FrameInfo`'s
+   frame fields, then pre-physics and post-physics once per physics tick (0 to 4 times,
+   in `FixedUpdate` around the physics step, see
+   [PHYSICS](PHYSICS.md#the-fixed-tick)), then pre-render (in `Update`). The tick fields
+   are written again before each physics stage call. Before each stage call the host
+   frees slots of entities that were removed, writes the next batch of despawn notices
+   and tops up the pool, so a frame of four ticks does this ten times and a notice is
+   still delivered once. During the call the module may read and write its entities'
+   components through DIRECT queries and its MIRROR copies. Mirrors are synced before
+   the call and written back after it, then the command buffer is applied and its status
+   written
+3. a module that traps is poisoned and never called again, not even in the rest of the
+   frame's ticks
+
+Every call into a module (each stage call, each frame info write, instantiation) gets a
+fresh `WASM_CYCLE_BUDGET` deadline, a trap guard per call rather than a frame budget.
+
+### FrameInfo
+
+The host writes a 48 byte `FrameInfo` (`terobit_v1_abi::frame_info`) at the address the
+module exports. The frame fields are written once per frame before the fixed loop, so
+the first tick already sees them; the tick fields before every physics stage call.
+Post-render sees the frame it finishes.
+
+| offset | field               | type  | kind  | meaning                                       |
+|--------|---------------------|-------|-------|-----------------------------------------------|
+| 0      | `delta_secs`        | `f64` | frame | game time since the previous frame; for render stages |
+| 8      | `elapsed_secs`      | `f64` | frame | game time since the module was loaded         |
+| 16     | `frame`             | `u64` | frame | frames since the module was loaded, from 0    |
+| 24     | `tick`              | `u64` | tick  | in the physics stages the tick being run (from 1); in the render stages the last completed one |
+| 32     | `fixed_delta_secs`  | `f64` | tick  | one tick's length, `1 / tick_rate`; what the physics stages advance by |
+| 40     | `ticks_this_frame`  | `u32` | frame | ticks this frame runs, worked out before the first one |
+| 44     | `overstep_fraction` | `f32` | frame | where between the last tick and the next the frame is drawn; for render stages |
+
+The tick fields come from `Time<Fixed>`, so they are right with or without the physics
+plugin.
 
 ### Entity handles
 
@@ -280,7 +312,7 @@ Before each stage the host writes the next batch to the address the module expor
 | `u32` (LE)            | `overflow`, 1 if more stay queued, else 0       |
 | `[Handle; 64]`        | `handles`, only `..count` are valid             |
 
-520 bytes, kept apart from `FrameInfo`, which stays 24. Notices past 64 wait for the next
+520 bytes, kept apart from `FrameInfo`, which is 48. Notices past 64 wait for the next
 stages. A module without the export gets none, and its queue is dropped. The SDK's
 `despawned()` returns them as `Entity` values, which are already stale.
 
