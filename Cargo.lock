@@ -2338,11 +2338,11 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "client_consts"
-version = "0.1.0"
+version = "0.0.1"
 
 [[package]]
 name = "client_dev"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bevy",
  "client_consts",
@@ -3837,14 +3837,14 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hello_cubes1"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "terobit_v1",
 ]
 
 [[package]]
 name = "hello_world1"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "terobit_v1",
 ]
@@ -5528,14 +5528,14 @@ dependencies = [
 
 [[package]]
 name = "physics_cubes1"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "terobit_v1",
 ]
 
 [[package]]
 name = "physics_cubes1_neighbor"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "terobit_v1",
 ]
@@ -6043,7 +6043,7 @@ dependencies = [
 
 [[package]]
 name = "runtime_assets"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "arbitrary",
  "bevy",
@@ -6065,11 +6065,11 @@ dependencies = [
 
 [[package]]
 name = "runtime_consts"
-version = "0.1.0"
+version = "0.0.1"
 
 [[package]]
 name = "runtime_core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bevy",
  "blake3",
@@ -6084,7 +6084,7 @@ dependencies = [
 
 [[package]]
 name = "runtime_logging"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "snafu",
  "tracing",
@@ -6095,7 +6095,7 @@ dependencies = [
 
 [[package]]
 name = "runtime_physics"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -6113,7 +6113,7 @@ dependencies = [
 
 [[package]]
 name = "runtime_run_flags"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bevy",
  "tracing",
@@ -6121,7 +6121,7 @@ dependencies = [
 
 [[package]]
 name = "runtime_sandbox"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "arbitrary",
  "bevy",
@@ -6712,7 +6712,7 @@ dependencies = [
 
 [[package]]
 name = "terobit_client"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bevy",
  "client_consts",
@@ -6725,15 +6725,15 @@ dependencies = [
 
 [[package]]
 name = "terobit_editor"
-version = "0.1.0"
+version = "0.0.1"
 
 [[package]]
 name = "terobit_server"
-version = "0.1.0"
+version = "0.0.1"
 
 [[package]]
 name = "terobit_v1"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bytemuck",
  "terobit_v1_abi",
@@ -6742,14 +6742,14 @@ dependencies = [
 
 [[package]]
 name = "terobit_v1_abi"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "terobit_v1_macros"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -8462,7 +8462,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "blake3",
  "clap",
