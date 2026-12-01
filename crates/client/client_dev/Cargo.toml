@@ -11,6 +11,11 @@ runtime_run_flags.workspace = true
 tracing.workspace = true
 runtime_assets.workspace = true
 
+[dev-dependencies]
+# the pack writer and a signing key, to build the packs the loading tests read
+runtime_assets = { workspace = true, features = ["writer"] }
+ed25519-dalek.workspace = true
+
 [features]
 # --dev: read dev directories in place of signed packs. never on in release builds
 dev = []

@@ -4,6 +4,7 @@ use runtime_consts::pack::{
 };
 use snafu::{ResultExt, Snafu, ensure};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tracing::info;
 
 use crate::HeaderReadError;
@@ -77,6 +78,11 @@ pub enum PackReadError {
         "pack has no signature section (signature_len is 0), but unsigned packs are off (`allow_unsigned` is false, only dev builds and tests turn it on)"
     ))]
     UnsignedNotAllowed,
+
+    #[snafu(display(
+        "pack has a {len} byte signature section, but this build can't check signatures yet (pack loading step 3), so it refuses every signed pack while `require_verified_signature` is on. only dev builds turn it off"
+    ))]
+    SignatureNotVerified { len: u64 },
 
     #[snafu(display("the {section} section has an invalid common header"))]
     SectionHeader {
@@ -369,8 +375,7 @@ impl PackReader {
             }
         );
 
-        // TODO(pack loading step 2): hand the archive to the registry, so the
-        // asset reader serves files from it
+        registry.set(TbpkSource::archive(Arc::new(archive)));
         Ok(())
     }
 }

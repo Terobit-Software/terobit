@@ -19,7 +19,7 @@ dev directory (manifest.toml + files)
    |
    |  platform checks and signs (not in this repo)          not built
    v
-terobit_client loads the client pack                        F1, F4
+terobit_client loads the client pack                        reads, refuses until F2
 terobit_server loads the server pack                        F5
 ```
 
@@ -50,7 +50,7 @@ client uses (`crates/server` and `crates/editor` will follow the same pattern).
 | `runtime_logging`   | terminal and daily log file output, plus a panic hook that logs panics       |
 | `runtime_sandbox`   | runs wasm modules: loading, update stages, the command buffer and per-module entity handles. See [Modules](#modules) (F6) |
 | `client_consts`     | dependency free, `no_std` client constants: run flag names, the client's log names, binary name and output folder |
-| `client_dev`        | the client's `--dev` and `--pack-file` handling, compiled only with its `dev` feature |
+| `client_dev`        | the client's `--pack-file` handling in both modes, and `--dev`, which is compiled only with its `dev` feature |
 
 ### Why the plugin groups share a crate
 
@@ -92,27 +92,45 @@ This part works. `PackWriter` in `runtime_assets::pack::writers` does it, and
 
 ## Loading a pack
 
-What happens today when you run `terobit_client --dev --pack-file <dir>`, built with
-`--features dev`:
+What happens when you run `terobit_client --pack-file <path>`:
 
 1. `RuntimeRunFlagsPlugin` stores the command line in `RuntimeFlags`
-2. `ClientDevPlugin` sees `--dev`, allows directory reads in `RuntimePackConfig`, and
-   triggers `LoadPackFileEvent` with the path
+2. `ClientDevPlugin` sets `RuntimePackConfig` for the mode, then triggers
+   `LoadPackFileEvent` with the first `--pack-file` path as the client side
+   - normal mode: `allow_dir_read` and `allow_unsigned` off, `require_verified_signature`
+     on. Signatures aren't verified yet (F2), so **normal mode refuses every pack** until
+     they are: a directory, an unsigned pack and a signed one alike
+   - `--dev` (builds with `--features dev`): all three loosened, so dev directories,
+     unsigned packs and signed packs (signature unchecked) load
 3. `RuntimePackReaderPlugin`'s observer calls `PackReader::read_pack`
    - a directory: parses and validates `manifest.toml`, then puts the shared and
      `[client.*]` entries in `PackRegistry`
-   - a file: checks it is at least 24 bytes, then stops (F1)
-4. game code calls `PackAssets::load::<T>(&"self:cube".parse()?)`, which looks the handle up
+   - a file: `TbpkArchive::open` checks the header, table of contents, signature
+     section against the config, the manifest and its rules, and the index and its hash
+     ([tbpk v1](formats/tbpk/v1.md#reading-a-pack)), then the archive goes in
+     `PackRegistry`. Nothing is read from the data section yet
+   - either way the registry's previous pack is replaced whole, and `PackReadEvent` fires
+4. `runtime_sandbox` hears `PackReadEvent` and loads every module with
+   `PackRegistry::read_module`, checks its imports on the bytes it will compile, and
+   instantiates it
+5. game code calls `PackAssets::load::<T>(&"self:cube".parse()?)`, which looks the handle up
    in the registry and loads `pack://meshes/mesh.obj`. The `pack://` reader only serves
-   files the loaded side declares, so a client can't read server files even in dev
+   files the loaded side declares, so a client can't read server files even in dev.
+   Folders (`load_folder`) are answered from the same file list
 
-What reading a `.tbpk` should do (from the [tbpk docs](formats/tbpk/v1.md#reading-a-pack)):
+Reading a file from an archive (`TbpkArchive::read_file`):
 
-1. read and check the header, table of contents, manifest and signature
-2. check the license if the realm is `Licensed` (F3)
-3. check the index hash and decode the index
-4. add the pack to `PackRegistry`, then load assets the same way as from a dev directory.
-   Each chunk is hash checked before it is decompressed
+- `PackAssetReader` runs it on a blocking thread (`blocking::unblock`), so positional
+  reads, hashing and decompression never stall Bevy's async executor
+- each chunk the file touches is read once with a positional read, hash checked in
+  memory, then decompressed into exactly `raw_len` bytes
+- chunks a read only used part of (shared by small files) go in a per-archive LRU of
+  verified chunks, capped at `CHUNK_CACHE_BYTES` (64 MiB), so the next small file in that
+  chunk isn't read or decompressed again. A failed chunk is never cached
+- a read holds its own handle on the pack, so a pack swapped in mid-read can't mix two
+  packs' bytes. Assets Bevy already loaded stay in Bevy's own cache after a swap
+
+Still to come: signature verification (F2) and the license check (F3).
 
 ## Modules
 

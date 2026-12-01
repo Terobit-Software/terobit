@@ -37,12 +37,12 @@ Roughly in the order they depend on each other.
     `read_file` and `read_range` read chunks with positional reads, hash them before
     decompressing, and decompress to exactly `raw_len`. Unsigned packs need the new
     `RuntimePackConfig::allow_unsigned` (dev builds and tests only). `read_pack` opens
-    the archive and logs a summary. Tested by round trips of `basic1` and a fixture with
+    the archive and, since step 2, hands it to `PackRegistry`. Tested by round trips of `basic1` and a fixture with
     every file shape through the real writer, a test per rejection, and random corruption.
   - Left: verify the signature section (step 3, F2); it's read and kept but **not
     checked**, so until then any non-empty signature section is accepted even with
-    `allow_unsigned` off. Hand the archive to `PackRegistry` so the asset reader serves
-    from it (step 2). Check `realm_id` once realms exist. Golden files from
+    `allow_unsigned` off, unless `require_verified_signature` (step 2) refuses it.
+    Check `realm_id` once realms exist. Golden files from
     [VERSIONING](docs/formats/common/VERSIONING.md#golden-files).
 
 - [ ] **F2. Signing keys and signature checks.**
@@ -56,8 +56,11 @@ Roughly in the order they depend on each other.
   ([tblic REF](docs/formats/tblic/REF.md#what-this-can-and-cant-stop)).
 
 - [ ] **F4. Load packs without `--dev`.**
-  Without `--dev` the client ignores `--pack-file` and loads nothing. Needs F1, and F2 for
-  signed packs.
+  - Done: normal mode loads `--pack-file` as the client side with `allow_dir_read` and
+    `allow_unsigned` off and the new `require_verified_signature` on. The flag parsing is
+    shared with dev mode (`client_dev/src/pack_file.rs`).
+  - Left: signatures aren't verified (F2), so `require_verified_signature` makes normal
+    mode refuse **every** pack until then. F2 replaces the flag with real verification.
 
 - [ ] **F5. Server.** `terobit_server` prints "Hello, world!". See its
   [README](bins/terobit_server/README.md) for the plan.
@@ -70,13 +73,13 @@ Roughly in the order they depend on each other.
 - [ ] **F7. Editor.** `terobit_editor` prints "Hello, world!". See its
   [README](bins/terobit_editor/README.md).
 
-- [ ] **F8. Async, positional reads in the asset reader.** `PackRegistry::read_bytes` is a
-  blocking `std::fs::read` inside Bevy's async reader (`registry/pack_registry.rs:95`, the
-  code notes it). Use positional reads, never memory maps, as the
-  [installed form](docs/formats/tbpk/REF.md#installed) explains.
+- [x] **F8. Async, positional reads in the asset reader.** `PackAssetReader::read` reads
+  through `PackRegistry` on a blocking thread (`blocking::unblock`). Archives use
+  positional reads and keep a capped LRU of verified chunks; no memory maps. The module
+  loader still reads modules synchronously in its observer, once per pack load.
 
-- [ ] **F9. Folder loading.** `read_directory` and `is_directory` in `PackAssetReader`
-  always return not found. Answer them from the manifest's file list.
+- [x] **F9. Folder loading.** `read_directory` and `is_directory` in `PackAssetReader`
+  answer from the manifest's file list, for archives and dev directories.
 
 - [ ] **F10. Configurable chunk size.** `PackWriter` always uses 1 MiB and has no setter.
   `MIN_CHUNK_SIZE` and `MAX_CHUNK_SIZE` are unused until the reader checks them (F1).

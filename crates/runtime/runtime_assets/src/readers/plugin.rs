@@ -26,12 +26,26 @@ pub struct PackReadEvent {
     pub target: Target,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct RuntimePackConfig {
     allow_dir_read: bool,
     /// accept `.tbpk` files with no signature section. off by default, only
     /// `dev` builds and tests turn it on
     allow_unsigned: bool,
+    /// refuse a `.tbpk` whose signature hasn't been verified. signatures
+    /// aren't verified yet (pack loading step 3), so while this is on every
+    /// signed pack is refused. on by default, only `dev` builds turn it off
+    require_verified_signature: bool,
+}
+
+impl Default for RuntimePackConfig {
+    fn default() -> Self {
+        Self {
+            allow_dir_read: false,
+            allow_unsigned: false,
+            require_verified_signature: true,
+        }
+    }
 }
 
 impl RuntimePackConfig {
@@ -48,6 +62,16 @@ impl RuntimePackConfig {
     pub fn set_allow_unsigned(&mut self, value: bool) {
         self.allow_unsigned = value;
         info!("RuntimePack allow_unsigned has been set to {}", value);
+    }
+    pub fn get_require_verified_signature(&self) -> &bool {
+        &self.require_verified_signature
+    }
+    pub fn set_require_verified_signature(&mut self, value: bool) {
+        self.require_verified_signature = value;
+        info!(
+            "RuntimePack require_verified_signature has been set to {}",
+            value
+        );
     }
 }
 
@@ -99,6 +123,11 @@ mod struct_tests {
     #[test]
     fn config_defaults_to_no_unsigned_packs() {
         assert!(!*RuntimePackConfig::default().get_allow_unsigned());
+    }
+
+    #[test]
+    fn config_defaults_to_requiring_verified_signatures() {
+        assert!(*RuntimePackConfig::default().get_require_verified_signature());
     }
 
     #[test]

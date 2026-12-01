@@ -11,16 +11,19 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::ops::RangeInclusive;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use runtime_consts::integrity::{CHUNK, INDEX};
 use runtime_consts::pack::{
-    HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN, MIN_CHUNK_SIZE,
-    MODULE_EXTENSION, TBMAN_CURRENT_VERSION, TBPK_CURRENT_VERSION, TOC_LEN,
+    CHUNK_CACHE_BYTES, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
+    MIN_CHUNK_SIZE, MODULE_EXTENSION, TBMAN_CURRENT_VERSION, TBPK_CURRENT_VERSION, TOC_LEN,
 };
 use serde::de::DeserializeOwned;
 use snafu::{OptionExt, ResultExt, ensure};
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
+use super::chunk_cache::ChunkCache;
 use super::pread::read_exact_at;
 use crate::pack::{
     CommonHeader, Compression, IndexV1, MagicValue, ManifestV1, TableOfContents, Target,
@@ -51,6 +54,11 @@ pub struct TbpkArchive {
     /// chunks laid end to end. one longer than `index.chunks`, the last entry
     /// is the total
     raw_starts: Vec<u64>,
+    /// verified, decompressed chunks that reads only used part of, so the
+    /// other files sharing them don't read and decompress them again
+    cache: Mutex<ChunkCache>,
+    /// chunks read from disk (and so hashed and decompressed) so far
+    chunk_reads: AtomicU64,
 }
 
 impl std::fmt::Debug for TbpkArchive {
@@ -73,6 +81,17 @@ impl TbpkArchive {
         target: Target,
         config: &RuntimePackConfig,
     ) -> Result<Self, PackReadError> {
+        Self::open_with_cache(path, target, config, CHUNK_CACHE_BYTES)
+    }
+
+    /// `open` with a chunk cache of `cache_bytes` instead of
+    /// `CHUNK_CACHE_BYTES`
+    pub(crate) fn open_with_cache(
+        path: &Path,
+        target: Target,
+        config: &RuntimePackConfig,
+        cache_bytes: u64,
+    ) -> Result<Self, PackReadError> {
         let file = File::open(path).context(OpenSnafu { path })?;
         let file_len = file.metadata().context(MetadataSnafu { path })?.len();
         info!("Opening pack file, {file_len} bytes");
@@ -93,7 +112,7 @@ impl TbpkArchive {
                 .context(HeaderSnafu { path })?;
 
         let toc = read_toc(&file, &header, file_len)?;
-        let signature = read_signature(&file, &toc, *config.get_allow_unsigned())?;
+        let signature = read_signature(&file, &toc, config)?;
         let manifest = read_manifest(&file, &toc, target)?;
         let (index, raw_starts) = read_index(&file, &toc, &manifest)?;
 
@@ -105,7 +124,26 @@ impl TbpkArchive {
             index,
             signature,
             raw_starts,
+            cache: Mutex::new(ChunkCache::new(cache_bytes)),
+            chunk_reads: AtomicU64::new(0),
         })
+    }
+
+    /// how many chunks have been read from disk, hashed and decompressed.
+    /// cache hits don't count
+    pub fn chunk_reads(&self) -> u64 {
+        self.chunk_reads.load(Ordering::Relaxed)
+    }
+
+    /// bytes in the chunk cache now
+    pub fn cached_bytes(&self) -> u64 {
+        self.cache().bytes()
+    }
+
+    fn cache(&self) -> MutexGuard<'_, ChunkCache> {
+        // the cache only holds verified copies, so whatever state a panic left
+        // it in can't serve wrong bytes
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn header(&self) -> &CommonHeader {
@@ -194,7 +232,11 @@ impl TbpkArchive {
             .with_context(past_chunks)?;
 
         while (out.len() as u64) < len {
-            let raw = self.chunk_raw(chunk)?;
+            let cached = self.cache().get(chunk);
+            let raw = match cached {
+                Some(raw) => raw,
+                None => self.chunk_raw(chunk)?,
+            };
             let chunk_start = self
                 .raw_starts
                 .get(chunk)
@@ -208,6 +250,11 @@ impl TbpkArchive {
                 .filter(|bytes| !bytes.is_empty())
                 .with_context(past_chunks)?;
             out.extend_from_slice(bytes);
+            // a read that used all of a chunk won't need it again, only a
+            // chunk shared with other files is worth keeping
+            if bytes.len() < raw.len() {
+                self.cache().insert(chunk, Arc::clone(&raw));
+            }
             pos += bytes.len() as u64;
             chunk += 1;
         }
@@ -216,7 +263,7 @@ impl TbpkArchive {
 
     /// chunk `chunk`'s raw bytes: read once into memory, hashed, then
     /// decompressed from that same buffer
-    fn chunk_raw(&self, chunk: usize) -> Result<Vec<u8>, PackReadError> {
+    fn chunk_raw(&self, chunk: usize) -> Result<Arc<Vec<u8>>, PackReadError> {
         let entry = self.index.chunks.get(chunk).context(FilePastChunksSnafu {
             path: String::new(),
             size: 0u64,
@@ -234,6 +281,7 @@ impl TbpkArchive {
                     data_len: self.toc.data_len,
                 })?;
 
+        self.chunk_reads.fetch_add(1, Ordering::Relaxed);
         let mut stored = zeroed(u64::from(entry.stored_len), "a chunk's stored bytes")?;
         read_exact_at(&self.file, &mut stored, offset).context(ReadChunkSnafu {
             chunk,
@@ -253,7 +301,7 @@ impl TbpkArchive {
 
         match entry.compression {
             // `open` checked stored_len == raw_len
-            Compression::None => Ok(stored),
+            Compression::None => Ok(Arc::new(stored)),
             Compression::Zstd => {
                 // one byte more than raw_len, so a chunk that would inflate
                 // past it either fills that byte or fails, and is rejected
@@ -274,7 +322,7 @@ impl TbpkArchive {
                     }
                 );
                 raw.truncate(written);
-                Ok(raw)
+                Ok(Arc::new(raw))
             }
         }
     }
@@ -356,20 +404,27 @@ fn read_toc(
 fn read_signature(
     file: &File,
     toc: &TableOfContents,
-    allow_unsigned: bool,
+    config: &RuntimePackConfig,
 ) -> Result<Option<Vec<u8>>, PackReadError> {
     if toc.signature_len == 0 {
-        ensure!(allow_unsigned, UnsignedNotAllowedSnafu);
+        ensure!(*config.get_allow_unsigned(), UnsignedNotAllowedSnafu);
         warn!(
             "Pack is unsigned. It is only accepted because `allow_unsigned` is on, which only dev builds and tests do"
         );
         return Ok(None);
     }
-    let raw = read_section(file, "signature", toc.signature_offset, toc.signature_len)?;
     // TODO(pack loading step 3): verify the signature before the manifest is
-    // decoded, and reject the pack if it doesn't verify
-    debug!(
-        "Pack has a {} byte signature section, it isn't checked yet (pack loading step 3)",
+    // decoded, reject the pack if it doesn't verify, and remove
+    // `require_verified_signature`
+    ensure!(
+        !*config.get_require_verified_signature(),
+        SignatureNotVerifiedSnafu {
+            len: toc.signature_len
+        }
+    );
+    let raw = read_section(file, "signature", toc.signature_offset, toc.signature_len)?;
+    warn!(
+        "Pack has a {} byte signature section, but signatures aren't checked yet (pack loading step 3). It is only accepted because `require_verified_signature` is off, which only dev builds do",
         raw.len()
     );
     Ok(Some(raw))

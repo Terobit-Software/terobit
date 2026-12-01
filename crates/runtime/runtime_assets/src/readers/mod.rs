@@ -6,6 +6,8 @@ pub use archive::*;
 
 mod pread;
 
+mod chunk_cache;
+
 mod plugin;
 pub use plugin::*;
 

@@ -24,6 +24,12 @@ pub const MIN_CHUNK_SIZE: u32 = 64 * KIB as u32;
 pub const MAX_CHUNK_SIZE: u32 = 16 * MIB as u32;
 /// chunk size the v1 pack tool writes
 pub const DEFAULT_CHUNK_SIZE: u32 = MIB as u32;
+/// most decompressed, verified chunk bytes one open pack keeps in memory, so
+/// small files sharing a chunk don't each decompress it. 64 chunks at the
+/// default chunk size, which holds every shared small-file chunk a typical
+/// scene loads at once, and still 4 of the largest chunks a reader accepts.
+/// it's per pack and only one pack is loaded at a time, so this is the cap
+pub const CHUNK_CACHE_BYTES: u64 = 64 * MIB;
 /// files this size or bigger start their own chunks when writing
 pub const LARGE_FILE_THRESHOLD: u64 = 256 * KIB;
 

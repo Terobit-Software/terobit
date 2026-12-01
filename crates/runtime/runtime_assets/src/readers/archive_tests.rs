@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ed25519_dalek::SigningKey;
 use runtime_consts::integrity::CHUNK;
 use runtime_consts::pack::{
-    DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
-    MIN_CHUNK_SIZE, TOC_LEN,
+    CHUNK_CACHE_BYTES, DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN,
+    MAX_SIGNATURE_LEN, MIN_CHUNK_SIZE, TOC_LEN,
 };
 
 use super::*;
@@ -148,9 +148,12 @@ fn rich_client() -> Vec<u8> {
     )
 }
 
+/// step 1 behavior: signed packs are read without verifying them. the
+/// default config, which refuses them, has its own tests
 fn config(allow_unsigned: bool) -> RuntimePackConfig {
     let mut config = RuntimePackConfig::default();
     config.set_allow_unsigned(allow_unsigned);
+    config.set_require_verified_signature(false);
     config
 }
 
@@ -1328,5 +1331,189 @@ fn random_garbage_is_handled() {
             );
         }
         open_and_read_all(&bad);
+    }
+}
+
+// signature gate
+
+/// signatures aren't verified until pack loading step 3, so the default
+/// config refuses every signed pack
+#[test]
+fn signed_pack_is_rejected_by_the_default_config() {
+    let bytes = build(&basic1(), Target::Client, DEFAULT_CHUNK_SIZE, true);
+    let file = Temp::new("signed_default.tbpk");
+    std::fs::write(&file.0, &bytes).unwrap();
+    let err = TbpkArchive::open(&file.0, Target::Client, &RuntimePackConfig::default()).err();
+    assert!(
+        matches!(err, Some(PackReadError::SignatureNotVerified { .. })),
+        "{err:?}"
+    );
+    let message = err.map(|e| e.to_string()).unwrap_or_default();
+    assert!(message.contains("can't check signatures yet"), "{message}");
+}
+
+#[test]
+fn unsigned_pack_is_rejected_by_the_default_config() {
+    let file = Temp::new("unsigned_default.tbpk");
+    std::fs::write(&file.0, rich_client()).unwrap();
+    let err = TbpkArchive::open(&file.0, Target::Client, &RuntimePackConfig::default()).err();
+    assert!(
+        matches!(err, Some(PackReadError::UnsignedNotAllowed)),
+        "{err:?}"
+    );
+}
+
+// chunk cache
+
+/// an archive with a chunk cache of `cap` bytes. the file lives as long as
+/// the returned `Temp`
+fn open_cached(bytes: &[u8], cap: u64) -> (Temp, TbpkArchive) {
+    let file = Temp::new("cached.tbpk");
+    std::fs::write(&file.0, bytes).unwrap();
+    let archive =
+        TbpkArchive::open_with_cache(&file.0, Target::Client, &config(true), cap).unwrap();
+    (file, archive)
+}
+
+fn first_chunk_of(archive: &TbpkArchive, path: &str) -> u32 {
+    let file = archive
+        .manifest()
+        .files
+        .iter()
+        .position(|f| f.path == path)
+        .unwrap();
+    archive.index().files[file].first_chunk
+}
+
+#[test]
+fn files_sharing_a_chunk_decompress_it_once() {
+    let (_file, archive) = open_cached(&rich_client(), CHUNK_CACHE_BYTES);
+    assert_eq!(
+        first_chunk_of(&archive, "tiny/a.txt"),
+        first_chunk_of(&archive, "tiny/b.txt"),
+        "the fixture's tiny files should share a chunk"
+    );
+    let a = archive.read_file("tiny/a.txt").unwrap();
+    assert_eq!(a, b"alpha");
+    assert_eq!(archive.chunk_reads(), 1);
+    archive.read_file("tiny/b.txt").unwrap();
+    archive.read_file("tiny/a.txt").unwrap();
+    assert_eq!(archive.chunk_reads(), 1, "the shared chunk was read again");
+}
+
+#[test]
+fn chunks_a_read_used_whole_arent_cached() {
+    let (_file, archive) = open_cached(&rich_client(), CHUNK_CACHE_BYTES);
+    // a large file's chunks are its own, a read uses each one whole
+    archive.read_file("big/noise.bin").unwrap();
+    assert_eq!(archive.cached_bytes(), 0);
+}
+
+#[test]
+fn cache_never_passes_its_cap() {
+    let cap = 100 * 1024;
+    let (_file, archive) = open_cached(&rich_client(), cap);
+    let paths: Vec<String> = archive
+        .manifest()
+        .files
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    let mut rng = Rng(9);
+    for _ in 0..50 {
+        let path = &paths[rng.below(paths.len())];
+        let size = archive
+            .manifest()
+            .files
+            .iter()
+            .find(|f| &f.path == path)
+            .unwrap()
+            .size;
+        let start = rng.below(size as usize + 1) as u64;
+        let len = rng.below((size - start) as usize + 1) as u64;
+        let file = archive
+            .manifest()
+            .files
+            .iter()
+            .position(|f| &f.path == path)
+            .unwrap();
+        archive.read_range(file, start, len).unwrap();
+        assert!(archive.cached_bytes() <= cap, "{}", archive.cached_bytes());
+    }
+}
+
+#[test]
+fn chunk_bigger_than_the_cap_is_never_cached() {
+    let (_file, archive) = open_cached(&rich_client(), 1);
+    archive.read_file("tiny/a.txt").unwrap();
+    archive.read_file("tiny/a.txt").unwrap();
+    assert_eq!(archive.cached_bytes(), 0);
+    assert_eq!(archive.chunk_reads(), 2);
+}
+
+#[test]
+fn corrupted_chunk_is_never_cached() {
+    let bytes = rich_client();
+    let toc = toc_of(&bytes);
+    let (_clean, clean) = open_cached(&bytes, CHUNK_CACHE_BYTES);
+    let chunk = first_chunk_of(&clean, "tiny/a.txt") as usize;
+    let offset = clean.index().chunks[chunk].offset;
+
+    let mut bad = bytes.clone();
+    bad[(toc.data_offset + offset) as usize] ^= 0x01;
+    let (_file, archive) = open_cached(&bad, CHUNK_CACHE_BYTES);
+    for read in 1..=3 {
+        let err = archive.read_file("tiny/a.txt").err();
+        assert!(
+            matches!(err, Some(PackReadError::ChunkHashMismatch { .. })),
+            "{err:?}"
+        );
+        assert_eq!(
+            archive.chunk_reads(),
+            read,
+            "a bad chunk came from the cache"
+        );
+    }
+    assert_eq!(archive.cached_bytes(), 0);
+}
+
+// concurrency
+
+#[test]
+fn concurrent_reads_of_different_files_are_right() {
+    let dir = rich_dir();
+    let bytes = build(
+        &dir.0.join("manifest.toml"),
+        Target::Client,
+        MIN_CHUNK_SIZE,
+        false,
+    );
+    // a small cache, so threads also evict each other's chunks
+    let (_file, archive) = open_cached(&bytes, 128 * 1024);
+    let archive = std::sync::Arc::new(archive);
+    let expected: Vec<(String, Vec<u8>)> = archive
+        .manifest()
+        .files
+        .iter()
+        .map(|f| (f.path.clone(), std::fs::read(dir.0.join(&f.path)).unwrap()))
+        .collect();
+    let expected = std::sync::Arc::new(expected);
+
+    let threads: Vec<_> = (0..8u64)
+        .map(|seed| {
+            let archive = std::sync::Arc::clone(&archive);
+            let expected = std::sync::Arc::clone(&expected);
+            std::thread::spawn(move || {
+                let mut rng = Rng(seed + 1);
+                for _ in 0..40 {
+                    let (path, want) = &expected[rng.below(expected.len())];
+                    let got = archive.read_file(path).unwrap();
+                    assert!(&got == want, "`{path}` read back wrong");
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        assert!(thread.join().is_ok(), "a reader thread panicked");
     }
 }

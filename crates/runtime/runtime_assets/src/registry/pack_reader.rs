@@ -1,36 +1,73 @@
-use bevy::asset::io::{AssetReader, AssetReaderError, Reader, VecReader};
-use std::path::Path;
+use bevy::asset::io::{AssetReader, AssetReaderError, PathStream, Reader, VecReader};
+use bevy::tasks::futures_lite::stream;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use crate::registry::PackRegistry;
+use crate::registry::{PackFileError, PackRegistry};
 
 /// the `pack://` asset source. its paths are pack paths, like `meshes/mesh.obj`
 pub(crate) struct PackAssetReader(pub(crate) PackRegistry);
 
+/// a pack path as the registry's `&str`. a path that isn't utf-8 can't be in
+/// a pack
+fn pack_path(path: &Path) -> Result<String, AssetReaderError> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| AssetReaderError::NotFound(path.into()))
+}
+
 impl AssetReader for PackAssetReader {
     async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
-        let full_path = self
-            .0
-            .full_path(path)
-            .ok_or_else(|| AssetReaderError::NotFound(path.into()))?;
-        Ok(VecReader::new(std::fs::read(full_path)?))
+        let pack_path = pack_path(path)?;
+        // the source, not the registry, so a pack swapped in mid read can't
+        // mix two packs' bytes
+        let source = self.0.source();
+        // positional reads, hashing and decompressing block, so they run on a
+        // blocking thread instead of one of Bevy's async executor threads
+        let read = blocking::unblock(move || source.read(&pack_path)).await;
+        match read {
+            Ok(bytes) => Ok(VecReader::new(bytes)),
+            Err(PackFileError::NoPack { .. } | PackFileError::NotInPack { .. }) => {
+                Err(AssetReaderError::NotFound(path.into()))
+            }
+            Err(e) => {
+                let report = snafu::Report::from_error(&e).to_string();
+                tracing::error!("Failed to read pack asset `{}`: {report}", path.display());
+                Err(AssetReaderError::Io(Arc::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    report,
+                ))))
+            }
+        }
     }
 
     async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
         Err::<VecReader, _>(AssetReaderError::NotFound(path.into())) // no .meta files in packs
     }
-    // read_directory / is_directory: answer from the index (folder loading)
+
     async fn read_directory<'a>(
         &'a self,
-        path: &'a std::path::Path,
-    ) -> Result<Box<bevy::asset::io::PathStream>, AssetReaderError> {
-        Err(AssetReaderError::NotFound(path.into()))
+        path: &'a Path,
+    ) -> Result<Box<PathStream>, AssetReaderError> {
+        let dir = pack_path(path)?;
+        let children = self
+            .0
+            .source()
+            .read_directory(&dir)
+            .ok_or_else(|| AssetReaderError::NotFound(path.into()))?;
+        let children: Vec<PathBuf> = children.into_iter().map(PathBuf::from).collect();
+        Ok(Box::new(stream::iter(children)))
     }
 
-    async fn is_directory<'a>(
-        &'a self,
-        path: &'a std::path::Path,
-    ) -> Result<bool, AssetReaderError> {
-        // TODO: answer from the index once folder loading is supported
-        Err(AssetReaderError::NotFound(path.into()))
+    async fn is_directory<'a>(&'a self, path: &'a Path) -> Result<bool, AssetReaderError> {
+        let pack_path = pack_path(path)?;
+        let source = self.0.source();
+        if source.is_directory(&pack_path) {
+            Ok(true)
+        } else if source.contains(&pack_path) {
+            Ok(false)
+        } else {
+            Err(AssetReaderError::NotFound(path.into()))
+        }
     }
 }

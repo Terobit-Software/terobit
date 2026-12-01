@@ -8,6 +8,7 @@ edition = "2024"
 runtime_consts.workspace = true
 bevy = { workspace = true, features=["std", "bevy_asset"]}
 zstd.workspace = true
+blocking.workspace = true
 zstd-sys.workspace = true
 postcard.workspace = true
 serde.workspace = true

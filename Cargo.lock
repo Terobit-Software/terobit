@@ -2346,6 +2346,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "client_consts",
+ "ed25519-dalek",
  "runtime_assets",
  "runtime_run_flags",
  "tracing",
@@ -5833,6 +5834,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "blake3",
+ "blocking",
  "ed25519-dalek",
  "postcard",
  "runtime_consts",

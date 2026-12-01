@@ -7,7 +7,11 @@ use bevy::ecs::{
 };
 use bevy::time::Time;
 use runtime_assets::module_imports::{ModuleImportError, check_module_imports};
-use runtime_assets::{PackReadEvent, pack::AssetHandle, registry::PackRegistry};
+use runtime_assets::{
+    PackReadEvent,
+    pack::AssetHandle,
+    registry::{PackFileError, PackRegistry},
+};
 use runtime_consts::sandbox::WASM_CYCLE_TICKS;
 
 use crate::HostState;
@@ -18,22 +22,17 @@ pub struct LoadModuleEvent {
     pub handle: AssetHandle,
 }
 
-use snafu::{OptionExt, ResultExt, Snafu};
-use std::path::Path;
+use snafu::{ResultExt, Snafu};
 
 mod prep;
 pub use prep::prep_instance;
 
 #[derive(Debug, Snafu)]
 pub enum ModuleLoadError {
-    #[snafu(display("no loaded pack declares module `{handle}`"))]
-    UnknownHandle { handle: AssetHandle },
-    #[snafu(display("module `{handle}` resolves to `{path}`, which isn't in the pack"))]
-    MissingFile { handle: AssetHandle, path: String },
-    #[snafu(display("failed to read module `{handle}`"))]
+    #[snafu(display("failed to read module `{handle}` from the loaded pack"))]
     Read {
         handle: AssetHandle,
-        source: std::io::Error,
+        source: PackFileError,
     },
     #[snafu(display("refusing to load module `{handle}`"))]
     Imports {
@@ -46,24 +45,14 @@ fn get_module_bytes(
     handle: &AssetHandle,
     registry: &PackRegistry,
 ) -> Result<Vec<u8>, ModuleLoadError> {
-    let path = registry
-        .resolve_module(handle)
-        .context(UnknownHandleSnafu {
-            handle: handle.clone(),
-        })?;
-
-    let full = registry
-        .full_path(Path::new(&path))
-        .context(MissingFileSnafu {
-            handle: handle.clone(),
-            path: path.clone(),
-        })?;
-
-    let bytes = std::fs::read(full).context(ReadSnafu {
+    // an archive's chunks are hash checked as they're read, a dev directory's
+    // files aren't checked at all
+    let bytes = registry.read_module(handle).context(ReadSnafu {
         handle: handle.clone(),
     })?;
 
-    // packs are checked when they're written, but a pack can come from anywhere
+    // packs are checked when they're written, but a pack can come from
+    // anywhere. these are the exact bytes `load_module` compiles
     check_module_imports(&bytes).context(ImportsSnafu {
         handle: handle.clone(),
     })?;
