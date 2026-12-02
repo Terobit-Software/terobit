@@ -319,9 +319,9 @@ impl<F: QueryFilter + 'static> Query<F> {
     /// first time any `Query<F>` is used, so nothing needs to happen in
     /// `main`.
     ///
-    /// Only DIRECT mode exists so far, so every query is read in DIRECT mode
-    /// whether or not [`direct`](Self::direct) is called. MIRROR mode will be
-    /// opt-in when it exists.
+    /// A `Query` is always read in DIRECT mode, whether or not
+    /// [`direct`](Self::direct) is called. For MIRROR mode use
+    /// [`Mirror::open`] (or [`mirror`](Self::mirror)) instead.
     ///
     /// # Errors
     ///
@@ -348,8 +348,8 @@ impl<F: QueryFilter + 'static> Query<F> {
 
 impl<F: QueryFilter> Query<F> {
     /// Reads this query in DIRECT mode: every `get` and `set` is a host call
-    /// on the live component. This is the only mode so far, so it changes
-    /// nothing yet.
+    /// on the live component. A `Query` is always DIRECT, so this only makes
+    /// that explicit; MIRROR mode is [`Mirror`].
     #[must_use]
     pub const fn direct(mut self) -> Self {
         self.direct = true;
