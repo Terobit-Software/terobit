@@ -47,18 +47,18 @@ tracing-appender = "0.2.5"
 # env-filter: RUST_LOG picks levels, see runtime_logging
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # pinned: the zstd version is part of manifest v1, see docs/formats/tbman/v1.md#compression
-zstd = "=0.14.3"
+zstd = "=0.14.5"
 # runs blocking pack reads off Bevy's async executor threads. the version
 # bevy_asset already pulls in
 blocking = "1.7.0"
 # not used directly, pins the bundled libzstd that `zstd` builds
-zstd-sys = { version = "=2.1.2", default-features = false }
+zstd-sys = { version = "=2.2.0", default-features = false }
 postcard = { version = "1.2.0", features = ["alloc"] }
 serde = { version = "1.0", default-features = false }
-toml = "1.2.2"
+toml = "1.2.3"
 clap = { version = "4.6.10", features = ["derive"] }
 "serde_with" = "3.25.0"
-blake3 = "=1.8.8"
+blake3 = "=1.8.9"
 ed25519-dalek = "3.0.0"
 # xtask keygen's dev signing key seeds. the version already in the lockfile
 getrandom = { version = "0.4.3", features = ["std"] }
@@ -72,7 +72,7 @@ syn = { version = "3.0.10", features = ["full"] }
 quote = "1.0.47"
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
 # fuzzing only, see fuzz/README.md
-arbitrary = { version = "1.4.2", features = ["derive"] }
+arbitrary = { version = "1.5.0", features = ["derive"] }
 # physics engine, see docs/PHYSICS.md. default features only (dim3, f32, std)
 rapier3d = "0.36.1"
 # runtime_physics uses the bevy crates it needs directly, so it can't pull in
@@ -84,7 +84,7 @@ bevy_time = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_transform = { version = "0.20.1", default-features = false, features = ["std", "bevy-support"] }
 bevy_math = { version = "0.20.1", default-features = false, features = ["std"] }
 # benches only
-criterion = { version = "0.7.0", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 
 # Internal crates
 runtime_core = { path = "crates/runtime/runtime_core" }
