@@ -1,3 +1,4 @@
+use regex::Regex;
 use snafu::{ensure, ResultExt, Snafu};
 
 #[derive(Debug, Snafu)]
@@ -9,7 +10,7 @@ pub enum VerisonCheckError {
 
 pub fn run_version_check() -> Result<&'static str, VerisonCheckError> {
     let current_toml = include_str!("../../Cargo.toml");
-    Ok(current_toml)
+    Ok("ok")
 }
 
 pub fn run() {

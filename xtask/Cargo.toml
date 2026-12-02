@@ -15,6 +15,7 @@ runtime_consts.workspace = true
 runtime_logging.workspace = true
 snafu.workspace = true
 tracing.workspace = true
+regex.workspace = true
 
 [dev-dependencies]
 # the tests open the packs pkgen signs, which needs the dev root trusted
