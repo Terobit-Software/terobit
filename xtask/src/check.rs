@@ -6,15 +6,18 @@
 //!   version")
 //! - the `check` job from `.github/workflows/ci.yml`: the nightly format check,
 //!   then `cargo check` of the whole workspace with the ci profile
+//! - the `test` job from the same workflow: nextest over the whole workspace,
+//!   then `client_dev` with its `dev` feature, both with the ci profile
 //!
 //! It stops at the first that fails. Cargo's own output goes straight to
-//! the terminal.
+//! the terminal, except the tests': those log only their counts, and the
+//! names of any that failed.
 
 use std::{path::Path, process::Command};
 
 use regex::Regex;
 use snafu::{ensure, OptionExt, ResultExt, Snafu};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 /// the branch PRs land in
 const MAIN: &str = "main";
@@ -135,6 +138,30 @@ const CHECK_JOB: [&[&str]; 2] = [
     &["check", "--workspace", "--all-targets", "--profile", "ci"],
 ];
 
+/// the commands of CI's `test` job, in order. needs cargo-nextest
+const TEST_JOB: [&[&str]; 2] = [
+    &[
+        "nextest",
+        "run",
+        "--workspace",
+        "--no-tests=pass",
+        "--no-fail-fast",
+        "--cargo-profile",
+        "ci",
+    ],
+    &[
+        "nextest",
+        "run",
+        "-p",
+        "client_dev",
+        "--features",
+        "dev",
+        "--no-fail-fast",
+        "--cargo-profile",
+        "ci",
+    ],
+];
+
 /// a check failed
 #[derive(Debug, Snafu)]
 pub enum CheckError {
@@ -154,6 +181,97 @@ pub enum CheckError {
         args: String,
         status: std::process::ExitStatus,
     },
+
+    /// a test run failed
+    #[snafu(display("`cargo {args}`: {summary}"))]
+    TestsFailed { args: String, summary: String },
+}
+
+/// nextest's closing counts, `"725 passed, 4 skipped"`, as
+/// `"725 tests passed, 4 skipped"`. None if `output` has no summary line
+fn test_summary(output: &str) -> Option<String> {
+    let counts = output
+        .lines()
+        .rev()
+        .filter(|line| line.trim_start().starts_with("Summary"))
+        .find_map(|line| line.split_once("tests run: ").map(|(_, counts)| counts))?
+        .trim();
+    // "0 tests run" has nothing after it
+    if counts.is_empty() {
+        return Some("no tests ran".to_owned());
+    }
+    Some(match counts.split_once(' ') {
+        Some((n, rest)) => format!("{n} tests {rest}"),
+        None => counts.to_owned(),
+    })
+}
+
+/// the names of the tests nextest reports as failed, once each, in order
+fn failed_tests(output: &str) -> Vec<&str> {
+    let mut failed = Vec::new();
+    for line in output.lines() {
+        let line = line.trim_start();
+        let Some(rest) = line
+            .strip_prefix("FAIL ")
+            .or_else(|| line.strip_prefix("TIMEOUT "))
+        else {
+            continue;
+        };
+        // "[   0.035s] (5/12) crate path::to::test", the duration and counter
+        // optional
+        let name = rest
+            .rsplit_once(']')
+            .map_or(rest, |(_, name)| name)
+            .trim_start();
+        let name = name.strip_prefix('(').map_or(name, |counted| {
+            counted.split_once(") ").map_or(counted, |(_, n)| n)
+        });
+        if !name.is_empty() && !failed.contains(&name) {
+            failed.push(name);
+        }
+    }
+    failed
+}
+
+/// runs `cargo nextest args` in `root` with its output kept, logging only
+/// the counts on success, and the failed tests (or, if it never got to the
+/// tests, the whole output) on failure
+fn tests(root: &Path, args: &[&str]) -> Result<(), CheckError> {
+    let shown = args.join(" ");
+    info!("Running `cargo {shown}`...");
+    let output = Command::new("cargo")
+        .args(args)
+        .current_dir(root)
+        .env("CARGO_TERM_COLOR", "never")
+        .output()
+        .context(CargoSnafu { args: &shown })?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let summary = test_summary(&text);
+    if output.status.success() {
+        info!("{}", summary.as_deref().unwrap_or("tests passed"));
+        return Ok(());
+    }
+    let Some(summary) = summary else {
+        // a build error, or nextest missing: show what cargo said
+        error!("{}", text.trim_end());
+        return CargoFailedSnafu {
+            args: shown,
+            status: output.status,
+        }
+        .fail();
+    };
+    for name in failed_tests(&text) {
+        error!("FAILED {name}");
+    }
+    TestsFailedSnafu {
+        args: shown,
+        summary,
+    }
+    .fail()
 }
 
 /// runs `cargo args` in `root`, its output going to the terminal
@@ -188,6 +306,9 @@ pub fn run() -> Result<(), CheckError> {
     for args in CHECK_JOB {
         cargo(root, args)?;
     }
+    for args in TEST_JOB {
+        tests(root, args)?;
+    }
     info!("Every check passed");
     Ok(())
 }
@@ -220,6 +341,35 @@ version = "1.0.0"
         let none = "[workspace.package]\npublish = false\n\n[other]\nversion = \"1\"\n";
         assert_eq!(table_version(none, "workspace.package").ok(), Some(None));
         assert_eq!(table_version("", "package").ok(), Some(None));
+    }
+
+    #[test]
+    fn test_summaries_are_just_the_counts() {
+        let passed = "    Starting 3 tests\n        PASS [   0.016s] (1/3) a b\n────────────\n     Summary [  22.529s] 725 tests run: 725 passed, 4 skipped\n";
+        assert_eq!(
+            test_summary(passed).as_deref(),
+            Some("725 tests passed, 4 skipped")
+        );
+        let failed = "     Summary [   0.030s] 12 tests run: 10 passed, 2 failed, 83 skipped\n        FAIL [   0.035s] ( 5/12) runtime_physics tests::guard::one\n        FAIL [   0.067s] ( 9/12) runtime_physics tests::guard::two\n";
+        assert_eq!(
+            test_summary(failed).as_deref(),
+            Some("10 tests passed, 2 failed, 83 skipped")
+        );
+        assert_eq!(
+            failed_tests(failed),
+            [
+                "runtime_physics tests::guard::one",
+                "runtime_physics tests::guard::two"
+            ]
+        );
+        // the same failure listed during the run and again at the end
+        let twice = format!("{failed}{failed}");
+        assert_eq!(failed_tests(&twice).len(), 2);
+        assert_eq!(test_summary("error[E0425]: oops\n"), None);
+        assert_eq!(
+            test_summary("     Summary [   0.001s] 0 tests run: \n").as_deref(),
+            Some("no tests ran")
+        );
     }
 
     #[test]

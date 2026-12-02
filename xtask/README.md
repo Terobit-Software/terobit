@@ -222,8 +222,13 @@ cargo x check
 2. CI's `check` job (`.github/workflows/ci.yml`): `cargo +nightly fmt --all --check`, then
    `cargo check --workspace --all-targets --profile ci`. Needs the nightly toolchain's
    rustfmt, since `rustfmt.toml` uses unstable options
+3. CI's `test` job: `cargo nextest run --workspace --no-tests=pass --no-fail-fast
+   --cargo-profile ci`, then `cargo nextest run -p client_dev --features dev --no-fail-fast
+   --cargo-profile ci`. Needs `cargo-nextest` installed. Each run logs only its counts
+   (`725 tests passed, 4 skipped`), and on failure the names of the failed tests; if it
+   never got to the tests (a build error), cargo's whole output
 
-The tests and the examples job aren't run yet.
+The examples job isn't run yet.
 
 ## TODO
 
