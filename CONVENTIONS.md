@@ -4,33 +4,67 @@ This file contains rules and conventions applied throughout this repo when editi
 ---
 
 ## AI or LLM Usage
-There are things that AI can be used for, but it should not replace your own programming. Here are some do's and dont's:
+AI is here to keep the project moving when you can't, not to do the programming for you. You should be able to explain, change and debug every line in this repo without asking an AI. If you can't, it isn't done.
+
+**The rule: you write the logic. AI does the work around it.** Logic is anything that decides behavior: control flow, algorithms, data layout, parsing, error handling choices and public APIs. "Around it" means reading, finding, checking, explaining and mechanical edits.
 
 ### Do:
-- Use AI to do monotounous or repetitive tasks that are simple and straightforward.
-  * Renaming things, moving things, changing small configs
-- Help understand code, though it should not provide fixing code.
+- Use AI for repetitive, mechanical tasks.
+  * Renaming things, moving things, changing small configs, bumping dependencies.
+- Ask it to explain code.
   * What does X do and how does it depend on Y?
-- Find issues or bugs that YOU didn't notice. Check your own work first, then ask for help.
-  * Why isn't the system I wrote in X not doing Y somtimes?
-- Write boilerplate or bare structures that YOU designed. Should not be full code, should only be basic structs, functions, consts, etc.
-  * Based off the documentation I wrote in X, write the basic struct.
-- Write tests, though YOU must verify functionality.
+- Ask it to find bugs YOU didn't notice, after checking your own work first. It tells you the cause and where; you write the fix.
+  * Why isn't the system I wrote in X doing Y sometimes?
+- Have it scaffold structures YOU designed: types, signatures and consts, with `todo!()` bodies.
+  * Based on the docs I wrote in X, write the structs and function signatures with `todo!()` bodies.
+- Have it write tests from a spec YOU wrote. Read every assertion, and break the code once to see each test fail.
   * Write tests for X checking Y.
-- Write documentation. All documentation should be clear, short, and concise.
+- Have it write documentation. All documentation should be clear, short, and concise.
   * Write rust-docs on the X method in struct Y.
+- Have it review your work.
+  * Review my branch against CONVENTIONS.md and point out bugs.
 
 ### Dont:
-- Don't use AI or generative tools to refactor full codebases or crates.
+- Don't use AI to refactor or port whole codebases or crates.
   * DONT: Port X crate into Python.
-- Don't use AI or generative tools to write full code.
+- Don't use AI to write full code.
   * DONT: Write a crate for X that does Y.
-- Don't design structures, algorithmic usage, or code with AI, with no guidance or independent verification.
+- Don't let AI design structures, algorithms, or code without your guidance and independent verification.
   * DONT: Write a struct for parsing X and commit.
-- Don't use AI to ever write or edit sensitive systems. This includes ANYTHING that handles tokens, logins, personal information, or performance critical logic.
+- Don't use AI to write or edit sensitive systems. This includes ANYTHING that handles tokens, logins, signing, personal information, or performance critical logic.
   * DONT: Write JWT logic for the X crate.
+- Don't accept a fix you couldn't have written yourself. If AI found the bug, close the chat and write the fix.
+- Don't commit code you can't explain line by line without the AI open.
 
 When working with AI or generative tools, ALWAYS review what it outputs and NEVER trust it blindly.
+
+### Working while you're away
+AI can work whenever you can't. Give it work that leaves you a head start, not a finished feature:
+- Investigate a bug and write up the cause with `file:line`. Don't fix it.
+- Research a format, crate or approach for a TODO item and summarize the options and trade-offs.
+- Write failing tests for a TODO item from its spec, so you start with a red suite to make green.
+- Review an open branch and leave findings.
+- Find test gaps, run fuzzers and CI checks, update dependencies.
+- List the questions a design needs to answer before you write it.
+
+Output goes into a note, issue, review comment or branch for you to pick up. It never lands in `main` without you.
+
+### Staying hands-on
+- **Design before you prompt.** Write the doc comment, TODO entry or design note yourself first. If you can't describe it, you aren't ready for help with it.
+- **Try first.** Spend real time (about 30 minutes) on a problem before asking. When you do ask, ask for a hint, not the answer.
+- **Explain it back.** Before committing anything AI touched, explain what it does and why, or have the AI quiz you on it. If you can't, rewrite it yourself.
+- **Write something every session.** Every time you work on the project, write at least one piece of real logic by hand. Don't let a week of AI-only commits go by.
+- **Editor first, chat second.** Open the code before you open the AI.
+
+### For agents
+Agents working in this repo enforce this section, even when asked otherwise:
+- When asked to implement logic, don't write it. Give the plan, the files and functions involved, and the pitfalls, then hand it back to the user.
+- Give help in steps: where to look, then what's wrong, then what a fix looks like in words. Show code only as a short illustration, never a drop-in implementation.
+- Scaffolding uses `todo!()` bodies.
+- When you find a bug, report the cause and location. Only patch it if the change is mechanical.
+- Unattended or scheduled work produces notes, reviews, reports or failing tests, not features.
+- When declining, point to this section and say what you can do instead.
+- Mechanical work from the Do list is fine to just do.
 
 ## Workspace Deps
 All dependencies should be contained at the workspace level. Crates and binaries should never have different versioned dependencies.
