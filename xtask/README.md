@@ -221,7 +221,8 @@ cargo x check
    fails (offline) it warns and compares against the last fetched `main`
 2. CI's `check` job (`.github/workflows/ci.yml`): `cargo +nightly fmt --all --check`, then
    `cargo check --workspace --all-targets --profile ci`. Needs the nightly toolchain's
-   rustfmt, since `rustfmt.toml` uses unstable options
+   rustfmt, since `rustfmt.toml` uses unstable options. Each logs one line when it passes,
+   and cargo's whole output (the format diff, the compile errors) when it fails
 3. CI's `test` job: `cargo nextest run --workspace --no-tests=pass --no-fail-fast
    --cargo-profile ci`, then `cargo nextest run -p client_dev --features dev --no-fail-fast
    --cargo-profile ci`. Needs `cargo-nextest` installed. Each run logs only its counts

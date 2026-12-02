@@ -9,9 +9,9 @@
 //! - the `test` job from the same workflow: nextest over the whole workspace,
 //!   then `client_dev` with its `dev` feature, both with the ci profile
 //!
-//! It stops at the first that fails. Cargo's own output goes straight to
-//! the terminal, except the tests': those log only their counts, and the
-//! names of any that failed.
+//! It stops at the first that fails. Cargo's own output is kept: a passing
+//! step logs one line (the tests their counts), and a failing one what cargo
+//! said (the tests only the names of the ones that failed).
 
 use std::{path::Path, process::Command};
 
@@ -131,11 +131,20 @@ pub fn run_version_check(root: &Path) -> Result<Versions, VersionCheckError> {
     Ok(Versions { ours, main })
 }
 
-/// the commands of CI's `check` job, in order. fmt is nightly because
-/// rustfmt.toml uses unstable options
-const CHECK_JOB: [&[&str]; 2] = [
-    &["+nightly", "fmt", "--all", "--check"],
-    &["check", "--workspace", "--all-targets", "--profile", "ci"],
+/// the commands of CI's `check` job, in order, with what each logs when it
+/// passes. fmt is nightly because rustfmt.toml uses unstable options
+const CHECK_JOB: [(&[&str], &str); 2] = [
+    // rustfmt colours its diff whatever cargo's colour setting says
+    (
+        &[
+            "+nightly", "fmt", "--all", "--check", "--", "--color", "never",
+        ],
+        "formatting is clean",
+    ),
+    (
+        &["check", "--workspace", "--all-targets", "--profile", "ci"],
+        "the workspace builds",
+    ),
 ];
 
 /// the commands of CI's `test` job, in order. needs cargo-nextest
@@ -274,23 +283,32 @@ fn tests(root: &Path, args: &[&str]) -> Result<(), CheckError> {
     .fail()
 }
 
-/// runs `cargo args` in `root`, its output going to the terminal
-fn cargo(root: &Path, args: &[&str]) -> Result<(), CheckError> {
+/// runs `cargo args` in `root` with its output kept: on success it logs
+/// only `passed`, on failure everything cargo said (the format diff, the
+/// compile errors)
+fn cargo(root: &Path, args: &[&str], passed: &str) -> Result<(), CheckError> {
     let shown = args.join(" ");
     info!("Running `cargo {shown}`...");
-    let status = Command::new("cargo")
+    let output = Command::new("cargo")
         .args(args)
         .current_dir(root)
-        .status()
+        .env("CARGO_TERM_COLOR", "never")
+        .output()
         .context(CargoSnafu { args: &shown })?;
-    ensure!(
-        status.success(),
-        CargoFailedSnafu {
-            args: shown,
-            status
-        }
+    if output.status.success() {
+        info!("{passed}");
+        return Ok(());
+    }
+    error!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr).trim_end()
     );
-    Ok(())
+    CargoFailedSnafu {
+        args: shown,
+        status: output.status,
+    }
+    .fail()
 }
 
 /// runs every check, from the workspace root wherever cargo is run from
@@ -303,8 +321,8 @@ pub fn run() -> Result<(), CheckError> {
     let Versions { ours, main } = run_version_check(root).context(VersionSnafu)?;
     info!("Version {main} -> {ours}");
 
-    for args in CHECK_JOB {
-        cargo(root, args)?;
+    for (args, passed) in CHECK_JOB {
+        cargo(root, args, passed)?;
     }
     for args in TEST_JOB {
         tests(root, args)?;
