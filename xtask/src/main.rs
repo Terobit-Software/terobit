@@ -1,6 +1,7 @@
 //! Workspace tasks, run with `cargo xtask <command>` (or `cargo x`) from the
 //! workspace root
 
+mod check;
 mod keygen;
 mod modules;
 mod pkgen;
@@ -49,6 +50,9 @@ enum Command {
     /// Write generated example dev directories for testing pkgen and the
     /// chunker
     Regen(regen::RegenArgs),
+
+    /// Pre-push to origin checks. Runs what CI does.
+    Check,
 }
 
 /// a task failed
@@ -107,6 +111,10 @@ fn main() -> ExitCode {
         Command::Keygen(args) => keygen::run(&args).map(drop).context(KeygenSnafu),
         Command::Root(command) => root::run(&command).context(RootSnafu),
         Command::Regen(args) => regen::run(&args).context(RegenSnafu),
+        Command::Check => {
+            check::run();
+            Ok(())
+        }
     };
 
     match result {
