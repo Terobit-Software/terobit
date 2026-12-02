@@ -4,29 +4,50 @@
 //! - `step`: one whole tick (`SyncIn`, the step with the crowd check and
 //!   contact collection, `SyncOut`) of 1,000 and 10,000 awake bodies, each
 //!   resting on the ground on its own, never sleeping
-//! - `sync`: `SyncIn` with every body's velocity written, and `SyncOut`
-//!   after a step moved every body; per body is the time over 1,000
-//! - `query`: one raycast, raycast_all, shapecast and overlap into the
-//!   spike scene, settled
-//! - `contacts`: the tick 1,000 bodies land on the ground in, with and
-//!   without every collider reporting events
+//! - `sync`: `SyncIn` with every body's velocity written, and `SyncOut` after a
+//!   step moved every body; per body is the time over 1,000
+//! - `query`: one raycast, `raycast_all`, shapecast and overlap into the spike
+//!   scene, settled
+//! - `contacts`: the tick 1,000 bodies land on the ground in, with and without
+//!   every collider reporting events
 //! - `hostile`: one module's worst scenes at its caps, after the guards (see
 //!   docs/PHYSICS.md, "Hostile load"; the `hostile` example prints their
-//!   contact pairs and memory too): the tick a pile of 1,024 at one point
-//!   is spawned in, a packed block of 1,024 that never sleeps, a stack of
-//!   1,024, 1,024 CCD spheres at the speed cap, and one stage of 1,024
-//!   `raycast_all`s against the query budget
+//!   contact pairs and memory too): the tick a pile of 1,024 at one point is
+//!   spawned in, a packed block of 1,024 that never sleeps, a stack of 1,024,
+//!   1,024 CCD spheres at the speed cap, and one stage of 1,024 `raycast_all`s
+//!   against the query budget
 //!
 //! `cargo bench -p runtime_physics --features test-support --bench physics`
+
+#![allow(
+    missing_docs,
+    reason = "criterion_main! generates an undocumented main"
+)]
+#![allow(clippy::print_stderr, reason = "a bench reports progress on stderr")]
+#![allow(clippy::panic, reason = "a bench aborts on a broken fixture")]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::many_single_char_names,
+    reason = "short names for coordinates and fixtures"
+)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "a table-driven test reads best as one function"
+)]
 
 use std::time::{Duration, Instant};
 
 use bevy_ecs::prelude::World;
 use bevy_transform::components::Transform;
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use runtime_physics::{
-    ColliderShape, OverlapRequest, PhysicsBody, PhysicsCollider, PhysicsVelocity, PhysicsWorld,
-    QueryFilterSpec, QueryShape, RayRequest, ShapeCastRequest, test_support,
+    test_support, ColliderShape, OverlapRequest, PhysicsBody, PhysicsCollider, PhysicsVelocity,
+    PhysicsWorld, QueryFilterSpec, QueryShape, RayRequest, ShapeCastRequest,
 };
 
 fn world() -> World {
@@ -56,7 +77,11 @@ fn awake(n: u32, height: f32, report: bool) -> World {
             PhysicsCollider::sphere(0.5)
                 .unwrap_or_else(|e| panic!("{e}"))
                 .with_report_events(report),
-            Transform::from_xyz(x - side as f32 * 0.75, height, z - side as f32 * 0.75),
+            Transform::from_xyz(
+                (side as f32).mul_add(-0.75, x),
+                height,
+                (side as f32).mul_add(-0.75, z),
+            ),
             PhysicsVelocity::ZERO,
         ));
     }
@@ -73,7 +98,7 @@ fn step(c: &mut Criterion) {
             test_support::step(&mut world);
         }
         group.bench_function(BenchmarkId::new("awake bodies", n), |b| {
-            b.iter(|| test_support::step(&mut world))
+            b.iter(|| test_support::step(&mut world));
         });
     }
     group.finish();
@@ -102,7 +127,7 @@ fn sync(c: &mut Criterion) {
                 total += at.elapsed();
             }
             total
-        })
+        });
     });
     group.bench_function(BenchmarkId::new("out, every body moved", n), |b| {
         b.iter_custom(|iters| {
@@ -114,7 +139,7 @@ fn sync(c: &mut Criterion) {
                 total += at.elapsed();
             }
             total
-        })
+        });
     });
     group.finish();
 }
@@ -151,11 +176,11 @@ fn query(c: &mut Criterion) {
     let overlap = OverlapRequest::new(area, filter);
     group.bench_function("raycast down", |b| b.iter(|| physics.raycast(&down)));
     group.bench_function("raycast_all along a row", |b| {
-        b.iter(|| physics.raycast_all(&ray))
+        b.iter(|| physics.raycast_all(&ray));
     });
     group.bench_function("shapecast down", |b| b.iter(|| physics.shapecast(&cast)));
     group.bench_function("overlap 6 x 4 x 6 m", |b| {
-        b.iter(|| physics.overlap(&overlap))
+        b.iter(|| physics.overlap(&overlap));
     });
     group.finish();
 }
@@ -174,7 +199,7 @@ fn contacts(c: &mut Criterion) {
                     world.resource::<PhysicsWorld>().contact_events().len()
                 },
                 criterion::BatchSize::LargeInput,
-            )
+            );
         });
     }
     group.finish();
@@ -211,7 +236,7 @@ fn hostile(c: &mut Criterion) {
             },
             test_support::step,
             criterion::BatchSize::LargeInput,
-        )
+        );
     });
     let side = (n as f32).cbrt().ceil() as u32;
     let mut block = scene(n, |i| {
@@ -230,7 +255,10 @@ fn hostile(c: &mut Criterion) {
         )
     });
     let mut ccd = scene(n, |i| {
-        let (x, y) = ((i % 64) as f32 * 1.2 - 38.0, (i / 64) as f32 * 1.2 + 1.0);
+        let (x, y) = (
+            ((i % 64) as f32).mul_add(1.2, -38.0),
+            ((i / 64) as f32).mul_add(1.2, 1.0),
+        );
         (
             PhysicsBody::dynamic().with_ccd(true),
             PhysicsCollider::sphere(0.1).unwrap_or_else(|e| panic!("{e}")),
@@ -241,7 +269,7 @@ fn hostile(c: &mut Criterion) {
     for i in 0..64 {
         ccd.spawn((
             PhysicsCollider::cuboid(50.0, 50.0, 0.05).unwrap_or_else(|e| panic!("{e}")),
-            Transform::from_xyz(0.0, 50.0, 10.0 + i as f32 * 0.5),
+            Transform::from_xyz(0.0, 50.0, (i as f32).mul_add(0.5, 10.0)),
         ));
     }
     for (name, world) in [
@@ -251,7 +279,7 @@ fn hostile(c: &mut Criterion) {
     ] {
         test_support::step(world);
         group.bench_function(BenchmarkId::new(name, n), |b| {
-            b.iter(|| test_support::step(world))
+            b.iter(|| test_support::step(world));
         });
     }
 
@@ -267,7 +295,7 @@ fn hostile(c: &mut Criterion) {
     for i in 0..n * 2 {
         line.spawn((
             PhysicsCollider::cuboid(0.2, 0.2, 0.2).unwrap_or_else(|e| panic!("{e}")),
-            Transform::from_xyz(i as f32 * 0.5 + 0.25, 1.0, 0.0),
+            Transform::from_xyz((i as f32).mul_add(0.5, 0.25), 1.0, 0.0),
         ));
     }
     test_support::step(&mut line);
@@ -295,7 +323,7 @@ fn hostile(c: &mut Criterion) {
                 }
             }
             answered
-        })
+        });
     });
     group.finish();
 }

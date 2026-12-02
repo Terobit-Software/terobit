@@ -2,14 +2,16 @@
 //! way `--dev` reads them, so nothing checked them at pack time: the loader's
 //! own import check, compile, instantiate and main budget are all that stand
 //! between a module and the host
+#![allow(clippy::similar_names, reason = "paired fixtures")]
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::{
+    fmt::Write as _,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
-use bevy::app::App;
-use bevy::time::Time;
-use runtime_assets::pack::Target;
-use runtime_assets::{LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
+use bevy::{app::App, time::Time};
+use runtime_assets::{pack::Target, LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
 use runtime_consts::sandbox::{MAIN_WASM_BUDGET, WASM_CYCLE_BUDGET, WASM_MEMORY_LIMIT};
 
 use crate::{RuntimeSandboxPlugin, RuntimeSandboxResource};
@@ -37,7 +39,7 @@ fn dev(name: &str, modules: &[(&str, Vec<u8>)]) -> Dev {
     );
     for (id, bytes) in modules {
         std::fs::write(dir.0.join(format!("modules/{id}.wasm")), bytes).unwrap();
-        manifest.push_str(&format!("\"self:{id}\" = \"modules/{id}.wasm\"\n"));
+        let _ = writeln!(manifest, "\"self:{id}\" = \"modules/{id}.wasm\"");
     }
     std::fs::write(dir.0.join("manifest.toml"), manifest).unwrap();
     dir
@@ -153,12 +155,18 @@ fn a_host_import_that_doesnt_exist_fails_to_link() {
             (import "terobit_v1" "no_such_function" (func))
             (memory (export "memory") 1)
             (func (export "_terobit_v1_main")))"#);
-    assert!(loads("unknown_host_fn", module).is_empty());
+    assert_eq!(
+        loads("unknown_host_fn", module),
+        [] as [(bool, std::option::Option<u32>); 0]
+    );
 }
 
 #[test]
 fn a_component_is_refused() {
-    assert!(loads("component", wat("(component)")).is_empty());
+    assert_eq!(
+        loads("component", wat("(component)")),
+        [] as [(bool, std::option::Option<u32>); 0]
+    );
 }
 
 #[test]
@@ -166,7 +174,10 @@ fn a_module_that_doesnt_validate_is_refused() {
     // structurally fine, so the import check passes, but the body leaves an
     // i32 on the stack of a function returning nothing
     let module = wat(r#"(module (func (export "_terobit_v1_main") i32.const 1))"#);
-    assert!(loads("invalid", module).is_empty());
+    assert_eq!(
+        loads("invalid", module),
+        [] as [(bool, std::option::Option<u32>); 0]
+    );
 }
 
 #[test]
@@ -228,7 +239,10 @@ fn a_start_function_that_never_returns_is_stopped_by_its_budget() {
             (start $spin)
             (func (export "_terobit_v1_main")))"#);
     let started = Instant::now();
-    assert!(loads("loop_start", module).is_empty());
+    assert_eq!(
+        loads("loop_start", module),
+        [] as [(bool, std::option::Option<u32>); 0]
+    );
     assert!(started.elapsed() < WASM_CYCLE_BUDGET + Duration::from_secs(10));
 }
 
@@ -238,7 +252,10 @@ fn a_memory_bigger_than_the_limit_is_refused() {
     let module = wat(&format!(
         r#"(module (memory (export "memory") {pages}) (func (export "_terobit_v1_main")))"#
     ));
-    assert!(loads("huge_memory", module).is_empty());
+    assert_eq!(
+        loads("huge_memory", module),
+        [] as [(bool, std::option::Option<u32>); 0]
+    );
 }
 
 #[test]
@@ -281,7 +298,10 @@ fn a_declared_module_missing_from_the_directory_loads_nothing() {
     std::fs::remove_file(dir.0.join("modules/main.wasm")).unwrap();
     let mut app = app();
     load(&mut app, &dir.0);
-    assert!(instances(&mut app).is_empty());
+    assert_eq!(
+        instances(&mut app),
+        [] as [(bool, std::option::Option<u32>); 0]
+    );
 }
 
 #[cfg(unix)]
@@ -296,7 +316,10 @@ fn a_symlinked_module_is_never_read() {
     let mut app = app();
     load(&mut app, &dir.0);
     let _ = std::fs::remove_file(&outside);
-    assert!(instances(&mut app).is_empty());
+    assert_eq!(
+        instances(&mut app),
+        [] as [(bool, std::option::Option<u32>); 0]
+    );
 }
 
 #[test]

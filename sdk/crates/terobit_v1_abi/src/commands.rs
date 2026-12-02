@@ -28,6 +28,7 @@
 //! [`COMMAND_STATUS_PTR_ENDPOINT`](crate::endpoints::COMMAND_STATUS_PTR_ENDPOINT),
 //! and on a flush to the same place, also returning the code.
 
+/// identifies a command record's kind
 pub type Opcode = u32;
 
 /// Size of the record header (opcode + payload length).
@@ -35,7 +36,7 @@ pub const HEADER_LEN: usize = 8;
 
 /// Max size of the command buffer that the host will accept, any larger and the
 /// module it poisoned 50mb
-pub const MAX_COMMAND_BUFFER_SIZE: u32 = 5e7 as u32;
+pub const MAX_COMMAND_BUFFER_SIZE: u32 = 50_000_000;
 
 /// Spawn a new entity bound to a handle the GUEST took from its pool.
 ///
@@ -121,8 +122,11 @@ pub const REMOVE: Opcode = 3;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CommandStatus {
+    /// [`STATUS_OK`] or one of the `STATUS_*` reasons
     pub code: u32,
+    /// index of the failing record, or [`NO_RECORD`]
     pub record: u32,
+    /// opcode of the failing record, else 0
     pub opcode: u32,
 }
 
@@ -146,8 +150,10 @@ pub const NO_RECORD: u32 = u32::MAX;
 /// Every record was applied.
 pub const STATUS_OK: u32 = 0;
 /// A record header or payload length runs past the end of the buffer, or the
-/// buffer is outside guest memory. `record` is the first record that doesn't
-/// fit, or [`NO_RECORD`] if the buffer couldn't be read at all.
+/// buffer is outside guest memory.
+///
+/// `record` is the first record that doesn't fit, or [`NO_RECORD`] if the
+/// buffer couldn't be read at all.
 pub const STATUS_MALFORMED_BUFFER: u32 = 1;
 /// The opcode isn't one this HOST knows.
 pub const STATUS_UNKNOWN_OPCODE: u32 = 2;
@@ -174,8 +180,9 @@ pub const STATUS_BAD_COMPONENT: u32 = 8;
 pub const STATUS_UNKNOWN_COMPONENT: u32 = 9;
 /// Applying the buffer would give the module more rigid bodies than
 /// `MAX_MODULE_BODIES` (1,024) or more colliders than `MAX_MODULE_COLLIDERS`
-/// (2,048), or all modules together more than four times that. Counted
-/// record by record, as the buffer would apply.
+/// (2,048), or all modules together more than four times that.
+///
+/// Counted record by record, as the buffer would apply.
 pub const STATUS_LIMIT_REACHED: u32 = 10;
 /// A `SPAWN`, `DESPAWN`, `INSERT` or `REMOVE` names a read-only handle: one a
 /// physics query gave the module for an entity it doesn't own.

@@ -1,13 +1,12 @@
 //! positional reads: each read names its own offset, so readers sharing one
 //! `File` never race on a cursor
 
-use std::fs::File;
-use std::io;
+use std::{fs::File, io};
 
 /// fills `buf` from `offset`, or fails. a file shorter than `offset +
 /// buf.len()` is `UnexpectedEof`
 #[cfg(unix)]
-pub(crate) fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
+pub fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
     std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
 }
 
@@ -50,7 +49,7 @@ pub(crate) fn read_exact_at(_file: &File, _buf: &mut [u8], _offset: u64) -> io::
 /// fuzzing, which read packs from memory so every run doesn't touch the disk.
 /// both are read the same way, by offset, and everything above this treats
 /// them alike
-pub(crate) enum PackSource {
+pub enum PackSource {
     File(File),
     #[cfg(any(test, feature = "fuzzing"))]
     Memory(Vec<u8>),
@@ -60,9 +59,9 @@ impl PackSource {
     /// fills `buf` from `offset`, or fails with `UnexpectedEof` past the end
     pub(crate) fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
         match self {
-            PackSource::File(file) => read_exact_at(file, buf, offset),
+            Self::File(file) => read_exact_at(file, buf, offset),
             #[cfg(any(test, feature = "fuzzing"))]
-            PackSource::Memory(bytes) => {
+            Self::Memory(bytes) => {
                 let from = usize::try_from(offset)
                     .ok()
                     .and_then(|start| Some((start, start.checked_add(buf.len())?)))

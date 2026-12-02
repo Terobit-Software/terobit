@@ -1,26 +1,33 @@
-use snafu::{Report, ResultExt, Snafu};
+//! Logging to the terminal and to a log file, set up once at startup with
+//! [`init_logging`].
+
 use std::path::PathBuf;
-use tracing_appender::non_blocking::WorkerGuard;
-use tracing_appender::rolling;
-use tracing_subscriber::EnvFilter;
-use tracing_subscriber::filter::LevelFilter;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::{Layer, fmt};
+
+use snafu::{Report, ResultExt, Snafu};
+use tracing_appender::{non_blocking::WorkerGuard, rolling};
+use tracing_subscriber::{filter::LevelFilter, fmt, layer::SubscriberExt, EnvFilter, Layer};
 
 /// the log file couldn't be set up, logging falls back to the terminal only
 #[derive(Debug, Snafu)]
 pub enum LoggingError {
+    /// environment variable `var` is needed to find the log directory, but it
+    /// isn't set or isn't valid unicode
     #[snafu(display(
         "environment variable `{var}` is needed to find the log directory, but it isn't set or isn't valid unicode"
     ))]
     MissingEnv {
+        /// the environment variable
         var: &'static str,
+        /// the error underneath
         source: std::env::VarError,
     },
 
+    /// failed to create log directory `path`
     #[snafu(display("failed to create log directory `{}`", path.display()))]
     CreateLogDir {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 }
@@ -82,18 +89,19 @@ fn panic_hook(info: &std::panic::PanicHookInfo<'_>) {
     let payload = info.payload();
 
     // Extract the panic message if it's a string slice or an owned String
-    let message = if let Some(s) = payload.downcast_ref::<&str>() {
-        *s
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.as_str()
-    } else {
-        "Box<dyn Any>"
-    };
+    let message = payload.downcast_ref::<&str>().map_or_else(
+        || {
+            payload
+                .downcast_ref::<String>()
+                .map_or("Box<dyn Any>", |s| s.as_str())
+        },
+        |s| *s,
+    );
 
-    let location = info
-        .location()
-        .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
-        .unwrap_or_else(|| "unknown location".to_string());
+    let location = info.location().map_or_else(
+        || "unknown location".to_owned(),
+        |loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()),
+    );
 
     // Emit standard tracing error event
     tracing::error!(target: "panic", message = %message, location = %location, "A PANIC occurred");
@@ -203,7 +211,7 @@ mod fn_tests {
 
         assert_eq!(
             get_log_directory("Terobit", "Client").unwrap(),
-            PathBuf::from(format!("/Users/{}/Library/Logs/Terobit/Client", user))
+            PathBuf::from(format!("/Users/{user}/Library/Logs/Terobit/Client"))
         );
     }
 

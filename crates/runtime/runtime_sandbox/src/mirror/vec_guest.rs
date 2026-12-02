@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use terobit_v1_abi::{
     ecs::mirror::{
-        MIRROR_COLUMN_LEN, MIRROR_HEADER_LEN, MirrorColumn, MirrorHeader, dirty_words,
-        mirror_header_len,
+        dirty_words, mirror_header_len, MirrorColumn, MirrorHeader, MIRROR_COLUMN_LEN,
+        MIRROR_HEADER_LEN,
     },
-    handles::{HANDLE_LEN, Handle},
+    handles::{Handle, HANDLE_LEN},
 };
 
 use super::{MirrorGuest, ReserveError};
@@ -48,6 +48,7 @@ pub struct VecGuest {
 
 impl VecGuest {
     /// `start` bytes are left for whatever else the test puts in memory.
+    #[must_use]
     pub fn new(start: usize) -> Self {
         Self {
             memory: vec![0; start],
@@ -64,14 +65,14 @@ impl VecGuest {
         if self.memory.len() < self.next {
             self.memory.resize(self.next, 0);
         }
-        at as u32
+        crate::abi::u32_of(at)
     }
 
     /// Lays out an empty header for `query` and returns its address.
     pub fn add_mirror(&mut self, query: u32, terms: &[(Access, ComponentKind)]) -> u32 {
         let header = self.alloc(mirror_header_len(terms.len()));
         let fixed = MirrorHeader {
-            term_count: terms.len() as u32,
+            term_count: crate::abi::u32_of(terms.len()),
             ..MirrorHeader::default()
         };
         self.write(header, bytemuck::bytes_of(&fixed));
@@ -85,6 +86,7 @@ impl VecGuest {
         header
     }
 
+    #[must_use]
     pub fn header_ptr(&self, query: u32) -> u32 {
         self.mirrors.get(&query).map_or(0, |m| m.header)
     }
@@ -96,14 +98,15 @@ impl VecGuest {
         }
     }
 
+    #[must_use]
     pub fn read<T: bytemuck::Pod>(&self, at: u32) -> T {
         let at = at as usize;
-        match self.memory.get(at..at.saturating_add(size_of::<T>())) {
-            Some(bytes) => bytemuck::pod_read_unaligned(bytes),
-            None => T::zeroed(),
-        }
+        self.memory
+            .get(at..at.saturating_add(size_of::<T>()))
+            .map_or_else(T::zeroed, |bytes| bytemuck::pod_read_unaligned(bytes))
     }
 
+    #[must_use]
     pub fn header(&self, query: u32) -> MirrorHeader {
         self.read(self.header_ptr(query))
     }
@@ -113,35 +116,42 @@ impl VecGuest {
         self.write(at, bytemuck::bytes_of(&header));
     }
 
+    #[must_use]
     pub fn column(&self, query: u32, term: usize) -> MirrorColumn {
-        self.read(
-            self.header_ptr(query)
-                .saturating_add((MIRROR_HEADER_LEN + term * MIRROR_COLUMN_LEN) as u32),
-        )
+        self.read(self.header_ptr(query).saturating_add(crate::abi::u32_of(
+            MIRROR_HEADER_LEN + term * MIRROR_COLUMN_LEN,
+        )))
     }
 
     pub fn set_column(&mut self, query: u32, term: usize, column: MirrorColumn) {
-        let at = self
-            .header_ptr(query)
-            .saturating_add((MIRROR_HEADER_LEN + term * MIRROR_COLUMN_LEN) as u32);
+        let at = self.header_ptr(query).saturating_add(crate::abi::u32_of(
+            MIRROR_HEADER_LEN + term * MIRROR_COLUMN_LEN,
+        ));
         self.write(at, bytemuck::bytes_of(&column));
     }
 
     /// The handle column, `..len`. The header is guest memory, so `len` is
     /// clamped to `capacity` and to what fits in memory.
+    #[must_use]
     pub fn handles(&self, query: u32) -> Vec<Handle> {
         let h = self.header(query);
         let fits = self.memory.len().saturating_sub(h.handles_ptr as usize) / HANDLE_LEN;
         let rows = (h.len.min(h.capacity) as usize).min(fits);
         (0..rows)
-            .map(|row| self.read(h.handles_ptr.saturating_add((row * HANDLE_LEN) as u32)))
+            .map(|row| {
+                self.read(
+                    h.handles_ptr
+                        .saturating_add(crate::abi::u32_of(row * HANDLE_LEN)),
+                )
+            })
             .collect()
     }
 
     /// `row` of term `term`'s column as `T`.
+    #[must_use]
     pub fn value<T: bytemuck::Pod>(&self, query: u32, term: usize, row: u32) -> T {
         let data = self.column(query, term).data_ptr;
-        self.read(data.saturating_add(row.saturating_mul(size_of::<T>() as u32)))
+        self.read(data.saturating_add(row.saturating_mul(crate::abi::u32_of(size_of::<T>()))))
     }
 
     /// Writes `row` of term `term`, and sets its dirty bit if `dirty`.
@@ -157,7 +167,7 @@ impl VecGuest {
         self.write(
             column
                 .data_ptr
-                .saturating_add(row.saturating_mul(size_of::<T>() as u32)),
+                .saturating_add(row.saturating_mul(crate::abi::u32_of(size_of::<T>()))),
             bytemuck::bytes_of(&value),
         );
         if dirty {
@@ -176,11 +186,12 @@ impl VecGuest {
     }
 
     /// The dirty bitset of term `term`, `..dirty_words(capacity)`.
+    #[must_use]
     pub fn dirty(&self, query: u32, term: usize) -> Vec<u64> {
         let capacity = (self.header(query).capacity as usize).min(self.memory.len() * 8);
         let at = self.column(query, term).dirty_ptr;
         (0..dirty_words(capacity))
-            .map(|w| self.read(at.saturating_add(w as u32 * 8)))
+            .map(|w| self.read(at.saturating_add(crate::abi::u32_of(w) * 8)))
             .collect()
     }
 

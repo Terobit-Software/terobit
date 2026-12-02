@@ -2,6 +2,11 @@
 //! is warned about, then poisoned and its physics removed; one that only
 //! shares the load is not
 
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use std::time::Duration;
 
 use bevy::{
@@ -14,10 +19,10 @@ use runtime_consts::sandbox::{PHYSICS_WATCHDOG_POISON_TICKS, PHYSICS_WATCHDOG_WA
 use runtime_physics::{PhysicsBody, PhysicsCollider, PhysicsPlugin};
 
 use crate::{
-    RuntimeSandboxPlugin,
     bench_support::{is_poisoned, load_module, probe, spawn_owned, with_module_state},
     owned::ModuleOwned,
     physics_guard::PhysicsWatchdog,
+    RuntimeSandboxPlugin,
 };
 
 /// the sandbox with one probe module, physics, and a watchdog whose budget
@@ -25,7 +30,7 @@ use crate::{
 fn app() -> App {
     let mut app = App::new();
     app.add_plugins((TimePlugin, RuntimeSandboxPlugin, PhysicsPlugin::default()));
-    load_module(app.world_mut(), "hog", probe::wat(0).into_bytes());
+    load_module(app.world_mut(), "hog", &probe::wat(0).into_bytes());
     app.update();
     app.world_mut().resource_mut::<PhysicsWatchdog>().budget = Duration::ZERO;
     app

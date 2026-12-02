@@ -6,15 +6,15 @@
 //! machine.
 //!
 //! it is NEVER trusted by a release build:
-//! - this module only exists with the `dev` or `writer` feature, or in tests.
-//!   a client built without them (`cargo xtask run client --final`) doesn't
+//! - this module only exists with the `dev` or `writer` feature, or in tests. a
+//!   client built without them (`cargo xtask run client --final`) doesn't
 //!   contain it at all
 //! - even then, a pack is only checked against it when
-//!   `RuntimePackConfig::set_trust_dev_root` turned that on, which only
-//!   exists with the `dev` feature (or in tests) and which only the client's
-//!   `--dev` mode calls
-//! - it must never be added to `runtime_consts::integrity::ROOT_PUBLIC_KEYS`,
-//!   a test checks it isn't
+//!   `RuntimePackConfig::set_trust_dev_root` turned that on, which only exists
+//!   with the `dev` feature (or in tests) and which only the client's `--dev`
+//!   mode calls
+//! - it must never be added to `runtime_consts::integrity::ROOT_PUBLIC_KEYS`, a
+//!   test checks it isn't
 
 /// the dev root's ed25519 public key
 pub const DEV_ROOT_PUBLIC_KEY: [u8; 32] = [
@@ -32,9 +32,10 @@ pub const DEV_ROOT_SEED: [u8; 32] = [
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use ed25519_dalek::SigningKey;
     use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
+
+    use super::*;
 
     #[test]
     fn seed_matches_the_public_key() {

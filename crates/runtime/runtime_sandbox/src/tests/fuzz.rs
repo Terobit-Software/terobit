@@ -2,9 +2,14 @@
 //! inputs as a smoke test, and every crash the fuzzer found, kept as a
 //! regression in `fuzz/regressions/sandbox_paths/`.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use arbitrary::{Arbitrary, Unstructured};
 
-use crate::fuzz::{FuzzInput, run, seed};
+use crate::fuzz::{run, seed, FuzzInput};
 
 /// Runs the harness on `bytes` the way the fuzz target does.
 fn run_bytes(bytes: &[u8]) {

@@ -9,16 +9,23 @@
 //!
 //! `cargo bench -p runtime_sandbox --bench stages`
 
+#![allow(
+    missing_docs,
+    reason = "criterion_main! generates an undocumented main"
+)]
+#![allow(clippy::print_stderr, reason = "a bench reports progress on stderr")]
+#![allow(clippy::panic, reason = "a bench aborts on a broken fixture")]
+
 use std::time::Duration;
 
 use bevy::{
     app::App,
     time::{Fixed, Time, TimePlugin, TimeUpdateStrategy},
 };
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use runtime_sandbox::{
-    RuntimeSandboxPlugin,
     bench_support::{load_module, module_memory, probe},
+    RuntimeSandboxPlugin,
 };
 
 const STEP: Duration = Duration::from_millis(10);
@@ -33,7 +40,7 @@ fn app(work: u32) -> App {
     app.world_mut()
         .resource_mut::<Time<Fixed>>()
         .set_timestep(STEP);
-    load_module(app.world_mut(), "probe", probe::wat(work).into_bytes());
+    load_module(app.world_mut(), "probe", &probe::wat(work).into_bytes());
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
     app.update();
     app

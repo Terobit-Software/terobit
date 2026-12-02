@@ -1,17 +1,31 @@
-use crate::HostState;
 use runtime_consts::sandbox::{MAIN_WASM_TICKS, WASM_CYCLE_TICKS};
 use snafu::{ResultExt, Snafu};
-use terobit_v1_abi::*;
+use terobit_v1_abi::endpoints;
+
+use crate::HostState;
 
 #[derive(Debug, Snafu)]
 pub enum InstancePrepError {
+    /// no main entrypoint `endpoints::MAIN_ENTRYPOINT`
     #[snafu(display("no main entrypoint `{}`", endpoints::MAIN_ENTRYPOINT))]
-    NoMainEntryPoint { source: wasmtime::Error },
+    NoMainEntryPoint {
+        /// the error underneath
+        source: wasmtime::Error,
+    },
 
+    /// main entrypoint failed
     #[snafu(display("main entrypoint failed"))]
-    MainFailed { source: wasmtime::Error },
+    MainFailed {
+        /// the error underneath
+        source: wasmtime::Error,
+    },
 }
 
+/// sets up a new instance's host state before its first call
+///
+/// # Errors
+///
+/// Returns an `InstancePrepError` if an export it needs is missing or fails.
 pub fn prep_instance(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,

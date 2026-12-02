@@ -10,25 +10,25 @@ use terobit_v1_abi::{
     ecs::direct::{DIRECT_UNAVAILABLE, DIRECT_UNKNOWN_QUERY},
     endpoints,
 };
-use wasmtime::{AsContextMut, Caller, Linker, Memory, Result, TypedFunc, bail};
+use wasmtime::{bail, AsContextMut, Caller, Linker, Memory, Result, TypedFunc};
 
 use crate::{
-    HostState,
     mirror::{
-        MirrorGuest, MirrorRegistry, ModuleView, ReserveError, ReserveTrapped, sync_mirror,
-        sync_mirrors, writeback_mirrors,
+        sync_mirror, sync_mirrors, writeback_mirrors, MirrorGuest, MirrorRegistry, ModuleView,
+        ReserveError, ReserveTrapped,
     },
+    HostState,
 };
 
 type Reserve = TypedFunc<(i32, i32), i32>;
 
-pub(crate) fn link(linker: &mut Linker<HostState>) -> Result<()> {
+pub fn link(linker: &mut Linker<HostState>) -> Result<()> {
     linker.func_wrap(HOST_MODULE, "mirror_register", mirror_register)?;
     Ok(())
 }
 
 /// A guest reached through a store or a caller.
-pub(crate) struct WasmGuest<C> {
+pub struct WasmGuest<C> {
     ctx: C,
     memory: Memory,
     reserve: Option<Reserve>,
@@ -50,7 +50,7 @@ impl<C: AsContextMut<Data = HostState>> MirrorGuest for WasmGuest<C> {
             state.in_reserve = true;
             state.world.take()
         };
-        let result = reserve.call(&mut self.ctx, (query as i32, rows as i32));
+        let result = reserve.call(&mut self.ctx, (query.cast_signed(), rows.cast_signed()));
         {
             let mut ctx = self.ctx.as_context_mut();
             let state = ctx.data_mut();
@@ -102,7 +102,7 @@ fn with_mirrors<C: AsContextMut<Data = HostState>, R>(
 
 /// Syncs every mirror of the module behind `store`. A trap in the reserve
 /// export comes back as an error, so the caller can poison the module.
-pub(crate) fn sync_instance(
+pub fn sync_instance(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
     world: &mut World,
@@ -128,7 +128,7 @@ pub(crate) fn sync_instance(
 }
 
 /// Writes back every mirror of the module behind `store`.
-pub(crate) fn writeback_instance(
+pub fn writeback_instance(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
     world: &mut World,
@@ -144,7 +144,7 @@ pub(crate) fn writeback_instance(
 }
 
 /// Writes back `state`'s mirrors from `data`.
-pub(crate) fn writeback(world: &mut World, data: &mut [u8], state: &mut HostState, flush: bool) {
+pub fn writeback(world: &mut World, data: &mut [u8], state: &mut HostState, flush: bool) {
     let view = ModuleView {
         module: state.id,
         table: &state.handles,
@@ -156,12 +156,12 @@ pub(crate) fn writeback(world: &mut World, data: &mut [u8], state: &mut HostStat
 fn reserve_of(caller: &mut Caller<'_, HostState>) -> Option<Reserve> {
     caller
         .get_export(endpoints::MIRROR_RESERVE_ENDPOINT)
-        .and_then(|e| e.into_func())
+        .and_then(wasmtime::Extern::into_func)
         .and_then(|f| f.typed::<(i32, i32), i32>(&*caller).ok())
 }
 
 /// Syncs every mirror from inside a host call (after a flush's commands).
-pub(crate) fn sync_caller(
+pub fn sync_caller(
     caller: &mut Caller<'_, HostState>,
     memory: Memory,
     world: &mut World,
@@ -176,7 +176,10 @@ pub(crate) fn sync_caller(
 }
 
 fn mirror_register(mut caller: Caller<'_, HostState>, query: i32, header_ptr: i32) -> Result<i32> {
-    let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+    let Some(memory) = caller
+        .get_export("memory")
+        .and_then(wasmtime::Extern::into_memory)
+    else {
         bail!("guest has no exported `memory`");
     };
     let state = caller.data();
@@ -192,7 +195,10 @@ fn mirror_register(mut caller: Caller<'_, HostState>, query: i32, header_ptr: i3
     else {
         return Ok(DIRECT_UNKNOWN_QUERY);
     };
-    caller.data_mut().mirrors.register(query, header_ptr as u32);
+    caller
+        .data_mut()
+        .mirrors
+        .register(query, header_ptr.cast_unsigned());
 
     // SAFETY: set by `with_world` for the length of this guest call; the
     // reserve export can't reach it, `WasmGuest::reserve` hides it

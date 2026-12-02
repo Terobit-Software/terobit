@@ -1,11 +1,15 @@
 //! checks for tests, here and in crates that drive physics through their own
 //! components (the sandbox). only built for tests and with the
 //! `test-support` feature
+#![allow(
+    clippy::missing_panics_doc,
+    reason = "test helper: panicking is how it reports failure"
+)]
 
 use bevy_ecs::prelude::{IntoScheduleConfigs, Mut, Resource, Schedule, With, World};
 use bevy_time::{Fixed, Time};
 
-use crate::{PhysicsBody, PhysicsCollider, PhysicsSettings, PhysicsWorld, sync};
+use crate::{sync, PhysicsBody, PhysicsCollider, PhysicsSettings, PhysicsWorld};
 
 /// one tick's systems, in the order `PhysicsPlugin` runs them, and `SyncIn`
 /// and `SyncOut` on their own

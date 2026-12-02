@@ -1,12 +1,18 @@
 //! Real wasm guests (hand written WAT): the flush and end of stage paths, the
 //! command status they write, and despawn and contact notice delivery.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use terobit_v1_abi::{
     commands::{CommandStatus, DESPAWN, STATUS_UNKNOWN_HANDLE, STATUS_UNKNOWN_OPCODE},
-    handles::{HANDLE_POOL_CAPACITY, Handle, NULL_HANDLE},
+    handles::{Handle, HANDLE_POOL_CAPACITY, NULL_HANDLE},
     notices::{
-        CONTACT_NOTICE_CAPACITY, CONTACT_NOTICES_LEN, CONTACT_REMOVED, CONTACT_STOPPED,
-        ContactEvent, ContactNotices, DESPAWN_NOTICE_CAPACITY, DESPAWN_NOTICES_LEN, DespawnNotices,
+        ContactEvent, ContactNotices, DespawnNotices, CONTACT_NOTICES_LEN, CONTACT_NOTICE_CAPACITY,
+        CONTACT_REMOVED, CONTACT_STOPPED, DESPAWN_NOTICES_LEN, DESPAWN_NOTICE_CAPACITY,
     },
 };
 
@@ -15,7 +21,7 @@ use crate::{
     commands::read_and_apply_commands,
     handles::init_pool,
     host::{flush, mirror, query, state::with_world},
-    owned::{ModuleDespawnLog, on_module_owned_removed},
+    owned::{on_module_owned_removed, ModuleDespawnLog},
     update::deliver_notices,
 };
 
@@ -450,8 +456,7 @@ fn mover() -> String {
     (i32.store (i32.const 6116)
       (call $get (local.get $q) (i32.const 0) (i32.const 1) (i32.const 12100) (i32.const 40))))
 )
-"#
-    .to_string()
+"#.to_owned()
 }
 
 #[test]
@@ -513,22 +518,22 @@ fn mirror_mover() -> String {
   (func (export "_terobit_v1_mirror_reserve") (param $q i32) (param $rows i32) (result i32)
     (if (global.get $trap) (then unreachable))
     (if (i32.gt_u (local.get $rows) (i32.const 64)) (then (return (i32.const -1))))
-    (i32.store (i32.const {h}) (local.get $rows))
-    (i32.store offset=4 (i32.const {h}) (i32.const 20000))
-    (i32.store offset=52 (i32.const {h}) (i32.const 24000))
-    (i32.store offset=56 (i32.const {h}) (i32.const 23000))
+    (i32.store (i32.const {MIRROR_HEADER}) (local.get $rows))
+    (i32.store offset=4 (i32.const {MIRROR_HEADER}) (i32.const 20000))
+    (i32.store offset=52 (i32.const {MIRROR_HEADER}) (i32.const 24000))
+    (i32.store offset=56 (i32.const {MIRROR_HEADER}) (i32.const 23000))
     (i32.const 0))
 
   ;; 6200: mirror_register's code
   (func (export "register_mirror")
-    (i32.store offset=8 (i32.const {h}) (i32.const 1))
-    (i32.store (i32.const 6200) (call $mirror_register (call $query) (i32.const {h}))))
+    (i32.store offset=8 (i32.const {MIRROR_HEADER}) (i32.const 1))
+    (i32.store (i32.const 6200) (call $mirror_register (call $query) (i32.const {MIRROR_HEADER}))))
 
   (func (export "lift")
     (local $i i32) (local $at i32)
     (block $done
       (loop $next
-        (br_if $done (i32.ge_u (local.get $i) (i32.load offset=16 (i32.const {h}))))
+        (br_if $done (i32.ge_u (local.get $i) (i32.load offset=16 (i32.const {MIRROR_HEADER}))))
         (local.set $at (i32.add (i32.const 24004) (i32.mul (local.get $i) (i32.const 40))))
         (f32.store (local.get $at) (f32.add (f32.load (local.get $at)) (f32.const 1)))
         (i64.store (i32.const 23000)
@@ -536,8 +541,7 @@ fn mirror_mover() -> String {
             (i64.shl (i64.const 1) (i64.extend_i32_u (local.get $i)))))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br $next))))
-"#,
-        h = MIRROR_HEADER
+"#
     );
     // imports go first, the rest before the module's closing paren
     let import =
@@ -549,10 +553,10 @@ fn mirror_mover() -> String {
   (import "terobit_v1" "mirror_register" (func $mirror_register (param i32 i32) (result i32)))"#
         ),
     );
-    match base.rfind(')') {
-        Some(end) => format!("{}{}\n)\n", &base[..end], extra),
-        None => panic!("mover has no closing paren"),
-    }
+    base.rfind(')').map_or_else(
+        || panic!("mover has no closing paren"),
+        |end| format!("{}{}\n)\n", &base[..end], extra),
+    )
 }
 
 #[test]

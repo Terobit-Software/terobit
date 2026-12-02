@@ -20,17 +20,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libudev-dev libasound2-dev libxkbcommon-dev libwayland-dev
-      # install rust
-      - uses: dtolnay/rust-toolchain@stable
+      # install nightly rustfmt first, rustfmt.toml uses unstable options. the
+      # stable install below stays the default toolchain
+      - uses: dtolnay/rust-toolchain@nightly
         with:
           components: rustfmt
+      # install rust
+      - uses: dtolnay/rust-toolchain@stable
       # caching
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: check
           cache-on-failure: true
       # format check
-      - run: cargo fmt --all --check
+      - run: cargo +nightly fmt --all --check
       # check code
       - run: cargo check --workspace --all-targets --profile ci
 
@@ -63,3 +66,46 @@ jobs:
       - run: cargo nextest run --workspace --no-tests=pass --no-fail-fast --cargo-profile ci
       # run nextest on client dev with dev feat enabled
       - run: cargo nextest run -p client_dev --features dev --no-fail-fast --cargo-profile ci
+
+  examples:
+    # builds each example's modules for wasm32 and runs the client on it for
+    # 10 seconds; fails if the client exits before then
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [hello_world1, hello_cubes1, physics_cubes1]
+    steps:
+      - uses: actions/checkout@v7
+      # uninstall stuff that we dont use during ci because we need max space
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      # bevy deps, plus a virtual display (xvfb) and software vulkan (mesa
+      # lavapipe) so the client can open a window and render with no gpu.
+      # winit loads the x11 libs at runtime, so they aren't caught at build
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libudev-dev libasound2-dev libxkbcommon-dev libwayland-dev \
+            xvfb mesa-vulkan-drivers libvulkan1 \
+            libxkbcommon-x11-0 libx11-6 libx11-xcb1 libxcursor1 libxi6 libxrandr2
+      # install rust, with the target modules build for
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      # cache
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: examples
+          cache-on-failure: true
+      # build the modules and client, then run 10 seconds. building doesn't
+      # count toward the 10 seconds
+      - name: Run ${{ matrix.example }}
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24" \
+            cargo x rb cl --manifest tests/examples/source_to_tbpk/${{ matrix.example }}/manifest.toml --run-for 10

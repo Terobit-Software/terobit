@@ -13,14 +13,18 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
-use runtime_assets::pack::insecure_dev_root::DEV_ROOT_PUBLIC_KEY;
-use runtime_assets::pack::writers::{KeyFileError, certify, encode_certificate, read_signing_key};
-use runtime_assets::pack::{Purpose, cert_digest, key_id};
+use runtime_assets::pack::{
+    cert_digest,
+    insecure_dev_root::DEV_ROOT_PUBLIC_KEY,
+    key_id,
+    writers::{certify, encode_certificate, read_signing_key, KeyFileError},
+    Purpose,
+};
 use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ensure, ResultExt, Snafu};
 use tracing::{info, warn};
 
-use crate::keygen::{PurposeArg, hex, write_new};
+use crate::keygen::{hex, write_new, PurposeArg};
 
 #[derive(Debug, Subcommand)]
 pub enum RootCommand {
@@ -70,51 +74,91 @@ pub struct CertifyArgs {
 
 #[derive(Debug, Snafu)]
 pub enum RootError {
+    /// failed to read root key `path`
     #[snafu(display("failed to read root key `{}`", path.display()))]
-    ReadRoot { path: PathBuf, source: KeyFileError },
+    ReadRoot {
+        /// the path involved
+        path: PathBuf,
+        /// the error underneath
+        source: KeyFileError,
+    },
 
+    /// `path` is the insecure dev root. it's never a real root: use `cargo x
+    /// keygen` for dev keys
     #[snafu(display(
         "`{}` is the insecure dev root. it's never a real root: use `cargo x keygen` for dev keys",
         path.display()
     ))]
-    DevRoot { path: PathBuf },
+    DevRoot {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// failed to generate a random seed
     #[snafu(display("failed to generate a random seed"))]
-    Random { source: getrandom::Error },
+    Random {
+        /// the error underneath
+        source: getrandom::Error,
+    },
 
+    /// failed to write `path`
     #[snafu(display("failed to write `{}`", path.display()))]
     Write {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: Box<crate::keygen::KeygenError>,
     },
 
+    /// failed to read public key file `path`
     #[snafu(display("failed to read public key file `{}`", path.display()))]
     ReadPublic {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// `path` isn't a public key file: it must be 64 hex characters (a `.pub`
+    /// from `keygen --uncertified`)
     #[snafu(display(
         "`{}` isn't a public key file: it must be 64 hex characters (a `.pub` from `keygen --uncertified`)",
         path.display()
     ))]
-    PublicFormat { path: PathBuf },
+    PublicFormat {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// `path` isn't a usable ed25519 public key (not a valid point, or a weak
+    /// one)
     #[snafu(display(
         "`{}` isn't a usable ed25519 public key (not a valid point, or a weak one)",
         path.display()
     ))]
-    PublicInvalid { path: PathBuf },
+    PublicInvalid {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// `path` is the root key's own public half. a root never certifies itself
     #[snafu(display(
         "`{}` is the root key's own public half. a root never certifies itself",
         path.display()
     ))]
-    PublicIsRoot { path: PathBuf },
+    PublicIsRoot {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// failed to encode the certificate
     #[snafu(display("failed to encode the certificate"))]
-    Encode { source: KeyFileError },
+    Encode {
+        /// the error underneath
+        source: KeyFileError,
+    },
 
+    /// the certificate didn't verify against the root after signing
     #[snafu(display("the certificate didn't verify against the root after signing"))]
     SelfCheck,
 }
@@ -244,8 +288,7 @@ fn log_public(public: &[u8; 32]) {
 
 #[cfg(test)]
 mod tests {
-    use runtime_assets::pack::insecure_dev_root::DEV_ROOT_SEED;
-    use runtime_assets::pack::writers::read_certificate;
+    use runtime_assets::pack::{insecure_dev_root::DEV_ROOT_SEED, writers::read_certificate};
 
     use super::*;
 
@@ -316,13 +359,12 @@ mod tests {
         assert_eq!(cert.public_key(), &public);
         assert_eq!(cert.root_key_id(), &key_id(&root_public));
         let root = VerifyingKey::from_bytes(&root_public).unwrap();
-        assert!(
-            root.verify_strict(
+        assert!(root
+            .verify_strict(
                 &cert_digest(Purpose::Pack, &public),
                 &Signature::from_bytes(cert.root_signature())
             )
-            .is_ok()
-        );
+            .is_ok());
         // and the signing key can sign packs with it
         let key_path = dir.0.join("signing.seed");
         std::fs::write(&key_path, signing.to_bytes()).unwrap();

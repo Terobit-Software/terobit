@@ -1,7 +1,9 @@
 /// Describes a Host Collider Component: a collision shape centered on the
-/// entity. On an entity with a [`RigidBody`](super::body::RigidBody) it is
-/// part of that body and gives it mass; without one it is a fixed collider
-/// at the entity's [`Transform`](super::transform::Transform).
+/// entity.
+///
+/// On an entity with a [`RigidBody`](super::body::RigidBody) it is part of that
+/// body and gives it mass; without one it is a fixed collider at the entity's
+/// [`Transform`](super::transform::Transform).
 ///
 /// | offset | bytes      | field                                             |
 /// |--------|------------|---------------------------------------------------|
@@ -13,7 +15,7 @@
 /// | 28     | `u32` (LE) | sensor, 0 or 1: detects overlaps, never pushes    |
 /// | 32     | `u32` (LE) | memberships, the groups this collider is in       |
 /// | 36     | `u32` (LE) | filter, the groups it touches                     |
-/// | 40     | `u32` (LE) | report_events, 0 or 1: send contact notices       |
+/// | 40     | `u32` (LE) | `report_events`, 0 or 1: send contact notices       |
 ///
 /// Every size is a radius, half extent or half height in meters, from
 /// `MIN_SHAPE_SIZE` (0.01) to `MAX_SHAPE_SIZE` (1,000). Size parts a shape
@@ -30,22 +32,32 @@
 /// size it uses is in range and the rest are 0, every float is finite, the
 /// density is from `MIN_DENSITY` (0.001) to `MAX_DENSITY` (100,000), the
 /// friction is from 0 to `MAX_FRICTION` (10), the restitution is from 0 to
-/// 1, and sensor and report_events are 0 or 1. Scale on the `Transform` is
+/// 1, and sensor and `report_events` are 0 or 1. Scale on the `Transform` is
 /// ignored: this sets the size. Adding a collider to an entity with no
 /// `Transform` also gives it an identity one.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Collider {
+    /// one of the `SHAPE_*` values
     pub shape: u32,
+    /// the shape's sizes, as the shape documents; unused parts 0
     pub size: [f32; 3],
+    /// mass per cubic meter
     pub density: f32,
+    /// how much it resists sliding
     pub friction: f32,
+    /// how much it bounces, from 0 to 1
     pub restitution: f32,
+    /// 1 if it only detects overlaps, else 0
     pub sensor: u32,
+    /// the collision groups it is in, one bit per group
     pub memberships: u32,
+    /// the collision groups it interacts with, one bit per group
     pub filter: u32,
+    /// 1 to report its contacts as events, else 0
     pub report_events: u32,
 }
+/// the component id of [`Collider`]
 pub const COLLIDER_COMPONENT_ID: u32 = 7;
 const _: () = assert!(core::mem::size_of::<Collider>() == 44);
 

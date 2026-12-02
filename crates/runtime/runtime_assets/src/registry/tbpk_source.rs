@@ -1,38 +1,62 @@
-use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use snafu::{OptionExt, ResultExt, Snafu};
 
-use crate::pack::{AssetHandle, PhysicsV1, Target};
-use crate::{ManifestSource, PackReadError, TbpkArchive};
+use crate::{
+    pack::{AssetHandle, PhysicsV1, Target},
+    ManifestSource, PackReadError, TbpkArchive,
+};
 
 /// a file the loaded pack couldn't give
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum PackFileError {
+    /// no pack is loaded, so `path` can't be read
     #[snafu(display("no pack is loaded, so `{path}` can't be read"))]
-    NoPack { path: String },
+    NoPack {
+        /// the path involved
+        path: String,
+    },
 
+    /// the loaded pack has no file `path`
     #[snafu(display("the loaded pack has no file `{path}`"))]
-    NotInPack { path: String },
+    NotInPack {
+        /// the path involved
+        path: String,
+    },
 
+    /// the loaded pack declares no module `handle`
     #[snafu(display("the loaded pack declares no module `{handle}`"))]
-    UnknownModule { handle: AssetHandle },
+    UnknownModule {
+        /// the handle involved
+        handle: AssetHandle,
+    },
 
+    /// failed to read dev directory file `path` at `full_path`
     #[snafu(display(
         "failed to read dev directory file `{path}` at `{}`",
         full_path.display()
     ))]
     ReadDev {
+        /// the path involved
         path: String,
+        /// the file's full path on disk
         full_path: PathBuf,
-        source: crate::DevFileError,
+        /// the error underneath
+        #[snafu(source(from(crate::DevFileError, Box::new)))]
+        source: Box<crate::DevFileError>,
     },
 
+    /// failed to read `path` from the pack
     #[snafu(display("failed to read `{path}` from the pack"))]
     ReadArchive {
+        /// the path involved
         path: String,
+        /// the error underneath
         #[snafu(source(from(PackReadError, Box::new)))]
         source: Box<PackReadError>,
     },
@@ -124,7 +148,8 @@ impl TbpkSource {
 
     /// the realm's physics settings. checked when the pack or dev directory
     /// was read, the defaults when nothing is loaded
-    pub fn physics(&self) -> PhysicsV1 {
+    #[must_use]
+    pub const fn physics(&self) -> PhysicsV1 {
         self.physics
     }
 
@@ -135,6 +160,7 @@ impl TbpkSource {
 
     /// every module this side runs, sorted so they load in the same order every
     /// run
+    #[must_use]
     pub fn module_handles(&self) -> Vec<AssetHandle> {
         let mut handles: Vec<AssetHandle> = self
             .modules
@@ -173,6 +199,7 @@ impl TbpkSource {
     }
 
     /// whether `path` is one of this side's files
+    #[must_use]
     pub fn contains(&self, path: &str) -> bool {
         match &self.backend {
             Backend::Empty => false,
@@ -187,6 +214,7 @@ impl TbpkSource {
 
     /// whether `dir` is a folder holding at least one of this side's files.
     /// `""` is the root
+    #[must_use]
     pub fn is_directory(&self, dir: &str) -> bool {
         let prefix = dir_prefix(dir);
         self.paths()
@@ -195,6 +223,7 @@ impl TbpkSource {
 
     /// the files and folders directly inside `dir`, as pack paths, sorted.
     /// `None` if `dir` isn't a folder
+    #[must_use]
     pub fn read_directory(&self, dir: &str) -> Option<Vec<String>> {
         let prefix = dir_prefix(dir);
         let children: BTreeSet<String> = self
@@ -211,6 +240,10 @@ impl TbpkSource {
 
     /// the whole file at pack path `path`. blocks on disk reads, and for an
     /// archive on hashing and decompressing
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackFileError`] saying what failed.
     pub fn read(&self, path: &str) -> Result<Vec<u8>, PackFileError> {
         match &self.backend {
             Backend::Empty => NoPackSnafu { path }.fail(),
@@ -231,6 +264,10 @@ impl TbpkSource {
     }
 
     /// the bytes of module `handle`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackFileError`] saying what failed.
     pub fn read_module(&self, handle: &AssetHandle) -> Result<Vec<u8>, PackFileError> {
         let path = self.resolve_module(handle).context(UnknownModuleSnafu {
             handle: handle.clone(),
@@ -258,7 +295,7 @@ mod tests {
         TbpkSource {
             backend: Backend::Dev {
                 root: std::env::temp_dir().join("terobit_never_read"),
-                files: files.iter().map(|f| f.to_string()).collect(),
+                files: files.iter().map(std::string::ToString::to_string).collect(),
             },
             assets: HashMap::new(),
             modules: HashMap::new(),

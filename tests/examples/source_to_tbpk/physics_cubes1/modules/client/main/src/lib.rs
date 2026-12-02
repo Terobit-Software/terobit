@@ -14,6 +14,13 @@
 //! contacts too, and every other hop aims at the neighbor's cube the row
 //! raycast found, so the log shows it hitting another module's cube.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use std::cell::Cell;
 
 use terobit_v1::{
@@ -138,12 +145,12 @@ fn main() {
         for row in 0..STACK_SIDE {
             for column in 0..STACK_SIDE {
                 let at = [
-                    column as f32 * CUBE_SIZE - offset,
-                    0.5 + layer as f32 * (CUBE_SIZE + 0.01),
-                    row as f32 * CUBE_SIZE - offset,
+                    (column as f32).mul_add(CUBE_SIZE, -offset),
+                    (layer as f32).mul_add(CUBE_SIZE + 0.01, 0.5),
+                    (row as f32).mul_add(CUBE_SIZE, -offset),
                 ];
                 let shade = layer as f32 / STACK_LAYERS as f32;
-                let color = Color::rgb(0.9, 0.5 + 0.4 * shade, 0.2);
+                let color = Color::rgb(0.9, 0.4f32.mul_add(shade, 0.5), 0.2);
                 if spawn(cube(at, color), "stack cube").is_some() {
                     cubes += 1;
                 }
@@ -244,7 +251,7 @@ fn hop() -> Result<(), QueryError> {
     for row in 0..hoppers.len() {
         let [x, _, z] = hoppers.get::<Transform>(row)?.translation;
         let (dx, dz) = (tx - x, tz - z);
-        let distance = (dx * dx + dz * dz).sqrt().max(0.1);
+        let distance = dx.hypot(dz).max(0.1);
         let push = [
             dx / distance * HOP_TOWARD,
             HOP_UP,
@@ -258,14 +265,14 @@ fn hop() -> Result<(), QueryError> {
 /// What a contact's other entity is, for the log.
 fn describe(other: Option<Target>, foreign: bool) -> String {
     match other {
-        Some(Target::Own(entity)) if Some(entity) == HOPPER.get() => "the hopper".to_string(),
+        Some(Target::Own(entity)) if Some(entity) == HOPPER.get() => "the hopper".to_owned(),
         Some(Target::Own(entity)) => format!("our cube in slot {}", entity.slot()),
         Some(Target::Foreign(entity)) => match entity.get::<Transform>() {
             Ok(Some(t)) => format!("the neighbor's cube centered at {:.2?}", t.translation),
-            _ => "the neighbor's cube, now gone".to_string(),
+            _ => "the neighbor's cube, now gone".to_owned(),
         },
-        None if foreign => "another module's cube we have no handle for".to_string(),
-        None => "something no module owns".to_string(),
+        None if foreign => "another module's cube we have no handle for".to_owned(),
+        None => "something no module owns".to_owned(),
     }
 }
 
@@ -330,7 +337,7 @@ fn look_down(what: &str, from: [f32; 3]) {
                     ROW_TARGET.set(Some(t.translation));
                     format!("{:.2?}", t.translation)
                 }
-                Ok(None) => "somewhere".to_string(),
+                Ok(None) => "somewhere".to_owned(),
                 Err(e) => format!("unknown ({e})"),
             };
             log(&format!(

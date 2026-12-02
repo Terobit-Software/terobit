@@ -14,6 +14,12 @@
 //! authoritative, so cross-platform determinism isn't a goal (see
 //! docs/PHYSICS.md, "Determinism")
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use bevy::{
     app::{App, FixedUpdate},
     ecs::{entity::Entity, world::World},
@@ -22,9 +28,9 @@ use bevy::{
 };
 use runtime_physics::PhysicsVelocity;
 use runtime_sandbox::{
-    RuntimeSandboxPlugin,
     bench_support::{is_poisoned, load_module, module_memory},
     owned::ModuleOwned,
+    RuntimeSandboxPlugin,
 };
 use terobit_v1_abi::{
     ecs::{
@@ -35,7 +41,7 @@ use terobit_v1_abi::{
             transform::{self, TRANSFORM_COMPONENT_ID},
             velocity::{self, VELOCITY_COMPONENT_ID},
         },
-        physics::{QUERY_HIT_LEN, QueryRequest},
+        physics::{QueryRequest, QUERY_HIT_LEN},
     },
     endpoints,
     handles::Handle,
@@ -191,9 +197,9 @@ fn script() -> Vec<Entry> {
             op: SPAWN,
             slot: 1 + i,
             data: cube([
-                x as f32 * 1.1 - 1.1 + layer as f32 * 0.15,
-                1.0 + layer as f32 * 1.2,
-                z as f32 * 1.1 - 0.5,
+                (layer as f32).mul_add(0.15, (x as f32).mul_add(1.1, -1.1)),
+                (layer as f32).mul_add(1.2, 1.0),
+                (z as f32).mul_add(1.1, -0.5),
             ]),
         });
     }
@@ -261,10 +267,10 @@ fn script_segments(script: &[Entry]) -> String {
         "the script's data fits"
     );
     let escape = |bytes: &[u8]| {
-        bytes
-            .iter()
-            .map(|b| format!("\\{b:02x}"))
-            .collect::<String>()
+        bytes.iter().fold(String::new(), |mut out, b| {
+            let _ = std::fmt::Write::write_fmt(&mut out, format_args!("\\{b:02x}"));
+            out
+        })
     };
     format!(
         "(data (i32.const {SCRIPT_COUNT_AT}) \"{}\")\n  (data (i32.const {DATA_AT}) \"{}\")",
@@ -387,8 +393,7 @@ fn u32_at(memory: &[u8], at: usize) -> usize {
     memory
         .get(at..at + 4)
         .and_then(|b| b.try_into().ok())
-        .map(u32::from_le_bytes)
-        .unwrap_or_default() as usize
+        .map_or_default(u32::from_le_bytes) as usize
 }
 
 /// what one run of the scene ended with
@@ -408,7 +413,7 @@ fn play() -> Outcome {
         PhysicsPlugin::default(),
         RuntimeStageOrderPlugin,
     ));
-    load_module(app.world_mut(), "scene", guest().into_bytes());
+    load_module(app.world_mut(), "scene", &guest().into_bytes());
     app.update();
     for _ in 0..TICKS {
         app.world_mut().run_schedule(FixedUpdate);
@@ -501,8 +506,10 @@ fn hash_in_a_child() -> String {
         .lines()
         .find_map(|line| line.split_once(PREFIX))
         .and_then(|(_, rest)| rest.split_whitespace().next())
-        .map(str::to_owned)
-        .unwrap_or_else(|| panic!("the child printed no hash: {stdout}"))
+        .map_or_else(
+            || panic!("the child printed no hash: {stdout}"),
+            str::to_owned,
+        )
 }
 
 #[test]

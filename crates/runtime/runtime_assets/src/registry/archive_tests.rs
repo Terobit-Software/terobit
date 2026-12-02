@@ -3,16 +3,21 @@
 
 use std::path::{Path, PathBuf};
 
-use bevy::asset::io::{AssetReader, AssetReaderError, Reader};
-use bevy::asset::{AssetLoader, LoadContext, LoadState, LoadedFolder};
-use bevy::ecs::system::RunSystemOnce;
-use bevy::prelude::*;
-use bevy::reflect::TypePath;
+use bevy::{
+    asset::{
+        io::{AssetReader, AssetReaderError, Reader},
+        AssetLoader, LoadContext, LoadState, LoadedFolder,
+    },
+    ecs::system::RunSystemOnce,
+    prelude::*,
+    reflect::TypePath,
+};
 
-use crate::pack::writers::PackWriter;
-use crate::pack::{AssetHandle, Target};
-use crate::registry::{PackAssetReader, PackAssets, PackFileError, PackRegistry, UnknownHandle};
-use crate::{LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
+use crate::{
+    pack::{writers::PackWriter, AssetHandle, Target},
+    registry::{PackAssetReader, PackAssets, PackFileError, PackRegistry, UnknownHandle},
+    LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin,
+};
 
 fn basic1() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/examples/source_to_tbpk/basic1")
@@ -37,7 +42,7 @@ impl Drop for Temp {
 /// packs the client side of the dev directory `manifest` is in
 fn pack(manifest: &Path, name: &str) -> Temp {
     let mut writer = PackWriter::new();
-    writer.load_manifest(manifest.to_path_buf()).unwrap();
+    writer.load_manifest(manifest).unwrap();
     writer.build_tbpk(Target::Client).unwrap();
     let out = Temp::new(name);
     writer.write_tbpk_out(&out.0).unwrap();
@@ -58,7 +63,7 @@ impl AssetLoader for BytesLoader {
     async fn load(
         &self,
         reader: &mut dyn Reader,
-        _: &(),
+        (): &(),
         _: &mut LoadContext<'_>,
     ) -> Result<Bytes, Self::Error> {
         let mut bytes = Vec::new();
@@ -273,12 +278,11 @@ fn loading_a_second_pack_replaces_the_first() {
     // resolved, not loaded: once Bevy has loaded a path it serves it from its
     // own cache, whatever pack is loaded after
     let car: AssetHandle = "self:car".parse().unwrap();
-    assert!(
-        app.world()
-            .resource::<PackRegistry>()
-            .resolve(&car)
-            .is_some()
-    );
+    assert!(app
+        .world()
+        .resource::<PackRegistry>()
+        .resolve(&car)
+        .is_some());
     // a source taken before the swap keeps reading the first pack
     let before = app.world().resource::<PackRegistry>().source();
 

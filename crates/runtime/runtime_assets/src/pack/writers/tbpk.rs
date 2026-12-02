@@ -1,38 +1,57 @@
-use crate::module_imports::{ModuleImportError, check_module_imports};
-use crate::pack::writers::chunker::{ChunkError, SideChunks, chunk_files};
-use crate::pack::{
-    Certificate, CommonHeader, EncodeError, FileEntry, IndexRef, IndexV1, MagicValue, ManifestV1,
-    Purpose, SignatureV1, Signed, TableOfContents, Target, TbManifest, TbPack, TbSignature,
-    pack_digest,
+use std::{
+    fmt::Write as _,
+    fs::File,
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
 };
-use crate::{ManifestLoadError, ManifestSideError, ManifestSource};
+
 use ed25519_dalek::{Signer, SigningKey};
-use runtime_consts::integrity::INDEX;
-use runtime_consts::pack::{
-    DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN, MAX_SIGNATURE_LEN,
-    MIN_CHUNK_SIZE, TBPK_CURRENT_VERSION, TOC_LEN, ZSTD_LEVEL, is_valid_chunk_size,
+use runtime_consts::{
+    integrity::INDEX,
+    pack::{
+        is_valid_chunk_size, DEFAULT_CHUNK_SIZE, HEADER_LEN, MAX_CHUNK_SIZE, MAX_MANIFEST_LEN,
+        MAX_SIGNATURE_LEN, MIN_CHUNK_SIZE, TBPK_CURRENT_VERSION, TOC_LEN, ZSTD_LEVEL,
+    },
 };
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
-use std::fs::File;
-use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use tracing::{debug, info, warn};
+
+use crate::{
+    module_imports::{check_module_imports, ModuleImportError},
+    pack::{
+        pack_digest,
+        writers::chunker::{chunk_files, ChunkError, SideChunks},
+        Certificate, CommonHeader, EncodeError, FileEntry, IndexRef, IndexV1, MagicValue,
+        ManifestV1, Purpose, SignatureV1, Signed, TableOfContents, Target, TbManifest, TbPack,
+        TbSignature,
+    },
+    ManifestLoadError, ManifestSideError, ManifestSource,
+};
 
 /// a signing key and certificate that can't be used together to sign packs
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum PackSignerError {
+    /// certificate is for `purpose` signing, but pack signing needs a
+    /// `Purpose::Pack` certificate
     #[snafu(display(
         "certificate is for {purpose:?} signing, but pack signing needs a {:?} certificate",
         Purpose::Pack
     ))]
-    WrongPurpose { purpose: Purpose },
+    WrongPurpose {
+        /// the purpose found
+        purpose: Purpose,
+    },
 
+    /// certificate public key `cert_key` doesn't match the signing key's public
+    /// key `signing_key`, the certificate was issued for a different key
     #[snafu(display(
         "certificate public key {cert_key} doesn't match the signing key's public key {signing_key}, the certificate was issued for a different key"
     ))]
     KeyMismatch {
+        /// the certified key
         cert_key: String,
+        /// the signing key involved
         signing_key: String,
     },
 }
@@ -41,159 +60,258 @@ pub enum PackSignerError {
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum PackWriterError {
+    /// zstd level `level` is out of the range zstd supports, `min`..=`max`
     #[snafu(display("zstd level {level} is out of the range zstd supports, {min}..={max}"))]
-    ZstdLevelOutOfRange { level: i32, min: i32, max: i32 },
+    ZstdLevelOutOfRange {
+        /// the compression level given
+        level: i32,
+        /// the smallest allowed
+        min: i32,
+        /// the largest allowed
+        max: i32,
+    },
 
+    /// chunk size `chunk_size` isn't a power of two from `MIN_CHUNK_SIZE` to
+    /// `MAX_CHUNK_SIZE`, readers would reject the pack
     #[snafu(display(
         "chunk size {chunk_size} isn't a power of two from {MIN_CHUNK_SIZE} to {MAX_CHUNK_SIZE}, readers would reject the pack"
     ))]
-    InvalidChunkSize { chunk_size: u32 },
+    InvalidChunkSize {
+        /// the chunk size given
+        chunk_size: u32,
+    },
 
+    /// pack writer couldn't load its source manifest
     #[snafu(display("pack writer couldn't load its source manifest"))]
     LoadManifest {
+        /// the error underneath
         #[snafu(source(from(ManifestLoadError, Box::new)))]
         source: Box<ManifestLoadError>,
     },
 
+    /// no manifest has been loaded yet, call `load_manifest` before building a
+    /// pack
     #[snafu(display(
         "no manifest has been loaded yet, call `load_manifest` before building a pack"
     ))]
     NoManifest,
 
+    /// failed to list the `target` files to pack
     #[snafu(display("failed to list the {target:?} files to pack"))]
     SideFiles {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the error underneath
         #[snafu(source(from(ManifestSideError, Box::new)))]
         source: Box<ManifestSideError>,
     },
 
+    /// failed to read `target` module `id` at `path`
     #[snafu(display("failed to read {target:?} module `{id}` at `{}`", path.display()))]
     ReadModule {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the id involved
         id: String,
+        /// the path involved
         path: PathBuf,
-        source: crate::DevFileError,
+        /// the error underneath
+        #[snafu(source(from(crate::DevFileError, Box::new)))]
+        source: Box<crate::DevFileError>,
     },
 
+    /// `target` module `id` at `path` can't be packed
     #[snafu(display("{target:?} module `{id}` at `{}` can't be packed", path.display()))]
     ModuleImports {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the id involved
         id: String,
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: ModuleImportError,
     },
 
+    /// failed to chunk the `target` files from `root`
     #[snafu(display("failed to chunk the {target:?} files from `{}`", root.display()))]
     Chunk {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the root key involved
         root: PathBuf,
+        /// the error underneath
         #[snafu(source(from(ChunkError, Box::new)))]
         source: Box<ChunkError>,
     },
 
+    /// `target` files haven't been chunked yet, `build_tbpk` chunks them before
+    /// anything reads the chunks
     #[snafu(display(
         "{target:?} files haven't been chunked yet, `build_tbpk` chunks them before anything reads the chunks"
     ))]
-    NotChunked { target: Target },
+    NotChunked {
+        /// the side, client or server, being read or built
+        target: Target,
+    },
 
+    /// failed to postcard encode the `target` index section
     #[snafu(display("failed to postcard encode the {target:?} index section"))]
     EncodeIndex {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the error underneath
         source: postcard::Error,
     },
 
+    /// failed to build the `target` manifest
     #[snafu(display("failed to build the {target:?} manifest"))]
     BuildManifest {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the error underneath
         #[snafu(source(from(ManifestSideError, Box::new)))]
         source: Box<ManifestSideError>,
     },
 
+    /// failed to encode the `target` manifest section
     #[snafu(display("failed to encode the {target:?} manifest section"))]
     EncodeManifest {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the error underneath
         #[snafu(source(from(EncodeError, Box::new)))]
         source: Box<EncodeError>,
     },
 
+    /// failed to encode the `target` signature section
     #[snafu(display("failed to encode the {target:?} signature section"))]
     EncodeSignature {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the error underneath
         #[snafu(source(from(EncodeError, Box::new)))]
         source: Box<EncodeError>,
     },
 
+    /// `target` manifest section is `len` bytes, but the most a pack allows is
+    /// `MAX_MANIFEST_LEN`
     #[snafu(display(
         "{target:?} manifest section is {len} bytes, but the most a pack allows is {MAX_MANIFEST_LEN}"
     ))]
-    ManifestTooLarge { target: Target, len: u64 },
+    ManifestTooLarge {
+        /// the side, client or server, being read or built
+        target: Target,
+        /// length in bytes
+        len: u64,
+    },
 
+    /// `target` signature section is `len` bytes, but the most a pack allows is
+    /// `MAX_SIGNATURE_LEN`
     #[snafu(display(
         "{target:?} signature section is {len} bytes, but the most a pack allows is {MAX_SIGNATURE_LEN}"
     ))]
-    SignatureTooLarge { target: Target, len: u64 },
+    SignatureTooLarge {
+        /// the side, client or server, being read or built
+        target: Target,
+        /// length in bytes
+        len: u64,
+    },
 
+    /// no pack has been built yet, call `build_tbpk` before `write_tbpk_out`
+    /// (writing to `path`)
     #[snafu(display(
         "no pack has been built yet, call `build_tbpk` before `write_tbpk_out` (writing to `{}`)",
         path.display()
     ))]
-    NotBuilt { path: PathBuf },
+    NotBuilt {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// `target` index section encoded to `actual` bytes, but the table of
+    /// contents says `expected`, the pack would be corrupt
     #[snafu(display(
         "{target:?} index section encoded to {actual} bytes, but the table of contents says {expected}, the pack would be corrupt"
     ))]
     IndexLenMismatch {
+        /// the side, client or server, being read or built
         target: Target,
+        /// what was found
         actual: u64,
+        /// what was expected
         expected: u64,
     },
 
+    /// failed to create pack file `path`
     #[snafu(display("failed to create pack file `{}`", path.display()))]
     CreateOutput {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// failed to write the `section` section (`len` bytes) to `path`
     #[snafu(display(
         "failed to write the {section} section ({len} bytes) to `{}`",
         path.display()
     ))]
     WriteSection {
+        /// the section involved
         section: &'static str,
+        /// length in bytes
         len: usize,
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// failed to open the chunk spool file `spool` to copy the data section
     #[snafu(display("failed to open the chunk spool file `{}` to copy the data section", spool.display()))]
     OpenSpool {
+        /// the spool file involved
         spool: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// failed to copy the data section from spool file `spool` to `path`
     #[snafu(display(
         "failed to copy the data section from spool file `{}` to `{}`",
         spool.display(),
         path.display()
     ))]
     CopyData {
+        /// the spool file involved
         spool: PathBuf,
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// `target` data section copied `actual` bytes, but the table of contents
+    /// says `expected`, the pack would be corrupt
     #[snafu(display(
         "{target:?} data section copied {actual} bytes, but the table of contents says {expected}, the pack would be corrupt"
     ))]
     DataLenMismatch {
+        /// the side, client or server, being read or built
         target: Target,
+        /// what was found
         actual: u64,
+        /// what was expected
         expected: u64,
     },
 
+    /// failed to flush pack file `path`
     #[snafu(display("failed to flush pack file `{}`", path.display()))]
     FlushOutput {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 }
@@ -206,6 +324,10 @@ pub struct PackSigner {
 
 impl PackSigner {
     /// fails if the certificate isn't for packs or doesn't match the key
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackSignerError`] saying what failed.
     pub fn new(key: SigningKey, cert: Certificate) -> Result<Self, PackSignerError> {
         ensure!(
             cert.purpose() == Purpose::Pack,
@@ -241,6 +363,7 @@ impl PackSigner {
     }
 }
 
+/// builds a realm's client and server packs from its source manifest
 pub struct PackWriter {
     tbpk: Option<TbPack>,
     chunk_size: u32,
@@ -268,10 +391,14 @@ impl Default for PackWriter {
 }
 
 impl PackWriter {
+    /// a writer with the default chunk size and zstd level, unsigned
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// signs every pack it writes with `signer`
+    #[must_use]
     pub fn with_signer(mut self, signer: PackSigner) -> Self {
         debug!("Pack writer will sign packs");
         self.signer = Some(signer);
@@ -281,6 +408,10 @@ impl PackWriter {
     /// overrides the zstd level, `None` stores every chunk uncompressed.
     /// anything other than `ZSTD_LEVEL` makes chunk bytes and hashes differ
     /// from what the manifest version pins, so it's for testing speed and size
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackWriterError`] saying what failed.
     pub fn with_zstd_level(mut self, level: Option<i32>) -> Result<Self, PackWriterError> {
         match level {
             Some(level) => {
@@ -317,6 +448,10 @@ impl PackWriter {
     /// overrides the chunk size. anything other than `DEFAULT_CHUNK_SIZE` makes
     /// chunk bytes and hashes differ from what the v1 pack tool writes, so
     /// it's for tests that need files to span chunks
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackWriterError`] saying what failed.
     pub fn with_chunk_size(mut self, chunk_size: u32) -> Result<Self, PackWriterError> {
         ensure!(
             is_valid_chunk_size(chunk_size),
@@ -332,25 +467,36 @@ impl PackWriter {
         Ok(self)
     }
 
-    pub fn load_manifest(&mut self, path: PathBuf) -> Result<(), PackWriterError> {
+    /// reads the source manifest at `path`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackWriterError`] if the manifest can't be read or is
+    /// invalid.
+    pub fn load_manifest(&mut self, path: &Path) -> Result<(), PackWriterError> {
         debug!("Loading manifest from {}", path.display());
-        let src = ManifestSource::from_path(&path).context(LoadManifestSnafu)?;
+        let src = ManifestSource::from_path(path).context(LoadManifestSnafu)?;
         debug!("Asset paths are relative to {}", src.get_root().display());
         self.manifest_source = Some(src);
         Ok(())
     }
 
-    fn header(&self, body_length: u64) -> CommonHeader {
+    const fn header(body_length: u64) -> CommonHeader {
         CommonHeader::new(MagicValue::TBPK, TBPK_CURRENT_VERSION, body_length)
     }
 
+    /// the loaded source manifest
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackWriterError`] if no manifest was loaded.
     pub fn get_manifest_source(&self) -> Result<&ManifestSource, PackWriterError> {
         self.manifest_source.as_ref().context(NoManifestSnafu)
     }
 
-    /// refuses the pack if any of one side's modules imports from an import module the
-    /// host doesn't provide, so a bad module fails here instead of when a
-    /// player loads it
+    /// refuses the pack if any of one side's modules imports from an import
+    /// module the host doesn't provide, so a bad module fails here instead of
+    /// when a player loads it
     fn check_modules(&self, target: Target) -> Result<(), PackWriterError> {
         let source = self.get_manifest_source()?;
         let mut count = 0;
@@ -392,13 +538,16 @@ impl PackWriter {
             files.len(),
             chunks.entries.len()
         );
-        self.chunks[target as usize] = Some(chunks);
+        if let Some(slot) = self.chunks.get_mut(target as usize) {
+            *slot = Some(chunks);
+        }
         Ok(files)
     }
 
     fn get_chunks(&self, target: Target) -> Result<&SideChunks, PackWriterError> {
-        self.chunks[target as usize]
-            .as_ref()
+        self.chunks
+            .get(target as usize)
+            .and_then(Option::as_ref)
             .context(NotChunkedSnafu { target })
     }
 
@@ -426,7 +575,7 @@ impl PackWriter {
         manifest: &Signed<TbManifest>,
         signature: Option<&TbSignature>,
     ) -> Result<TableOfContents, PackWriterError> {
-        let manifest_offset = HEADER_LEN as u64 + TOC_LEN;
+        let manifest_offset = u64::from(HEADER_LEN) + TOC_LEN;
         let manifest_len = manifest.raw.len() as u64;
         ensure!(
             manifest_len <= MAX_MANIFEST_LEN,
@@ -437,7 +586,8 @@ impl PackWriter {
         );
 
         let signature_offset = manifest_offset + manifest_len;
-        let signature_len = signature.map_or(0, |sig| HEADER_LEN as u64 + sig.header().body_length);
+        let signature_len =
+            signature.map_or(0, |sig| u64::from(HEADER_LEN) + sig.header().body_length);
         ensure!(
             signature_len <= MAX_SIGNATURE_LEN,
             SignatureTooLargeSnafu {
@@ -536,6 +686,12 @@ impl PackWriter {
             .context(EncodeSignatureSnafu { target })
     }
 
+    /// builds `target`'s pack in memory: chunks its files, then writes the
+    /// index, manifest and signature
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackWriterError`] saying which step failed.
     #[tracing::instrument(skip(self))]
     pub fn build_tbpk(&mut self, target: Target) -> Result<(), PackWriterError> {
         debug!("Building {target:?} pack");
@@ -550,10 +706,10 @@ impl PackWriter {
         let toc = self.get_table_of_contents(target, &manifest, signature.as_ref())?;
 
         // the data section is last, so its end is the end of the file
-        let body_length = toc.data_offset + toc.data_len - HEADER_LEN as u64;
+        let body_length = toc.data_offset + toc.data_len - u64::from(HEADER_LEN);
 
         let tbpk = TbPack {
-            header: self.header(body_length),
+            header: Self::header(body_length),
             toc,
             index: self.get_index(target)?,
             manifest,
@@ -564,12 +720,16 @@ impl PackWriter {
 
         debug!(
             "Built {target:?} pack, {} bytes total",
-            HEADER_LEN as u64 + body_length
+            u64::from(HEADER_LEN) + body_length
         );
         Ok(())
     }
 
     /// writes the built pack to `path`, sections in toc order with no gaps
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackWriterError`] saying what failed.
     #[tracing::instrument(skip(self), fields(path = %path.display()))]
     pub fn write_tbpk_out(&self, path: &Path) -> Result<(), PackWriterError> {
         let tbpk_value = self.tbpk.as_ref().context(NotBuiltSnafu { path })?;
@@ -628,7 +788,7 @@ impl PackWriter {
         info!(
             "Wrote {target:?} pack to {}: {} bytes, {} files, {} chunks, {}",
             path.display(),
-            HEADER_LEN as u64 + tbpk_value.header.body_length,
+            u64::from(HEADER_LEN) + tbpk_value.header.body_length,
             tbpk_value.manifest.parsed.body.files.len(),
             tbpk_value.index.chunks.len(),
             if tbpk_value.signature.is_some() {
@@ -643,15 +803,23 @@ impl PackWriter {
 
 /// lowercase hex, for logging hashes and keys
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "test values are small, fixed fixtures"
+)]
 mod tests {
-    use super::*;
-    use crate::pack::IndexV1;
     use runtime_consts::pack::{TBMAN_CURRENT_VERSION, TBSIG_CURRENT_VERSION};
     use serde::de::DeserializeOwned;
+
+    use super::*;
+    use crate::pack::IndexV1;
 
     fn basic1() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -666,13 +834,13 @@ mod tests {
     }
 
     fn section(file: &[u8], offset: u64, len: u64) -> &[u8] {
-        match file.get(offset as usize..(offset + len) as usize) {
-            Some(bytes) => bytes,
-            None => panic!(
-                "section {offset}..+{len} is outside the {} byte file",
-                file.len()
-            ),
-        }
+        file.get(offset as usize..(offset + len) as usize)
+            .unwrap_or_else(|| {
+                panic!(
+                    "section {offset}..+{len} is outside the {} byte file",
+                    file.len()
+                )
+            })
     }
 
     /// decodes exactly one `T`, with nothing left over
@@ -706,7 +874,7 @@ mod tests {
         if let Some(signer) = signer {
             writer = writer.with_signer(signer);
         }
-        ok(writer.load_manifest(basic1()));
+        ok(writer.load_manifest(&basic1()));
         ok(writer.build_tbpk(target));
         let path = std::env::temp_dir().join(format!(
             "terobit_writer_round_trip_{}_{name}.tbpk",
@@ -747,7 +915,7 @@ mod tests {
 
         let signature_raw = section(&file, toc.signature_offset, toc.signature_len);
         match &built.signature {
-            None => assert!(signature_raw.is_empty()),
+            None => assert_eq!(signature_raw, b""),
             Some(sig) => {
                 let decoded: SignatureV1 =
                     decode_file(signature_raw, MagicValue::TBSG, TBSIG_CURRENT_VERSION);

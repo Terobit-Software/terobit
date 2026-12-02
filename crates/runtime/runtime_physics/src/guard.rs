@@ -3,15 +3,15 @@
 //!
 //! - the crowd check (`crowd.rs`) keeps a pile out of rapier before the step
 //! - after the step, every contact and sensor pair rapier kept is charged to
-//!   the smaller of its two colliders (both when they are the same size),
-//!   the rule the crowd check counts by, and a collider charged more than
-//!   `MAX_COLLIDER_PAIRS` is crowded: its entity is removed from physics.
-//!   this catches what the crowd check's boxes miss (rapier pairs within a
-//!   small skin the check doesn't grow boxes by). it isn't a rapier hook:
-//!   a collider with hooks turns off rapier's contact recycling, which
-//!   changed every honest scene's results and cost a third more per step
-//! - so is any body whose pose or velocity came out of the step non-finite
-//!   or past `MAX_POSITION`
+//!   the smaller of its two colliders (both when they are the same size), the
+//!   rule the crowd check counts by, and a collider charged more than
+//!   `MAX_COLLIDER_PAIRS` is crowded: its entity is removed from physics. this
+//!   catches what the crowd check's boxes miss (rapier pairs within a small
+//!   skin the check doesn't grow boxes by). it isn't a rapier hook: a collider
+//!   with hooks turns off rapier's contact recycling, which changed every
+//!   honest scene's results and cost a third more per step
+//! - so is any body whose pose or velocity came out of the step non-finite or
+//!   past `MAX_POSITION`
 //!
 //! removing an entity from physics takes its body and collider out of
 //! rapier at once, so nothing reads them again, and queues the removal of
@@ -20,21 +20,21 @@
 
 use std::fmt;
 
-use bevy_ecs::entity::Entity;
-use bevy_ecs::event::EntityEvent;
-use bevy_ecs::system::Commands;
+use bevy_ecs::{entity::Entity, event::EntityEvent, system::Commands};
 use rapier3d::prelude::{ActiveEvents, ColliderHandle, ColliderSet};
 use runtime_consts::physics::{MAX_COLLIDER_PAIRS, MAX_POSITION};
 use tracing::warn;
 
-use crate::components::{
-    PhysicsBody, PhysicsCollider, PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity,
+use crate::{
+    components::{
+        PhysicsBody, PhysicsCollider, PhysicsExternalForce, PhysicsExternalImpulse, PhysicsVelocity,
+    },
+    contacts::RemovedCollider,
+    world::PhysicsWorld,
 };
-use crate::contacts::RemovedCollider;
-use crate::world::PhysicsWorld;
 
 /// why physics removed an entity's body and collider
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemovalReason {
     /// its pose or velocity came out of the step not finite
     NotFinite,
@@ -63,23 +63,24 @@ impl fmt::Display for RemovalReason {
 
 /// physics removed `entity`'s body and collider, and is removing its
 /// physics components. triggered after the step that found it
-#[derive(EntityEvent, Debug, Clone, Copy, PartialEq)]
+#[derive(EntityEvent, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhysicsRemoved {
+    /// the entity that lost its physics
     pub entity: Entity,
+    /// why physics removed it
     pub reason: RemovalReason,
 }
 
 /// the radius of a collider's bounding sphere, 0 if it is gone
 fn collider_radius(colliders: &ColliderSet, handle: ColliderHandle) -> f32 {
-    colliders
-        .get(handle)
-        .map(|collider| collider.shape().compute_local_bounding_sphere().radius)
-        .unwrap_or(0.0)
+    colliders.get(handle).map_or(0.0, |collider| {
+        collider.shape().compute_local_bounding_sphere().radius
+    })
 }
 
 /// whether a pose's translation is finite and within `MAX_POSITION`, and its
 /// rotation finite
-pub(crate) fn pose_problem(translation: [f32; 3], rotation: [f32; 4]) -> Option<RemovalReason> {
+pub fn pose_problem(translation: [f32; 3], rotation: [f32; 4]) -> Option<RemovalReason> {
     if !translation.iter().chain(&rotation).all(|v| v.is_finite()) {
         return Some(RemovalReason::NotFinite);
     }
@@ -134,12 +135,12 @@ impl PhysicsWorld {
                 .copied()
                 .unwrap_or(0);
             if charged > MAX_COLLIDER_PAIRS
-                && let Some(entity) = PhysicsWorld::entity_of(collider.user_data)
+                && let Some(entity) = Self::entity_of(collider.user_data)
             {
                 crowded.push((entity, charged));
             }
         }
-        crowded.sort_unstable_by_key(|(entity, _)| crate::contacts::spawn_order(entity));
+        crowded.sort_unstable_by_key(|(entity, _)| crate::contacts::spawn_order(*entity));
         crowded
     }
 
@@ -171,7 +172,7 @@ impl PhysicsWorld {
 /// takes `entity` out of physics for `reason`: out of rapier now, its
 /// physics components removed when `commands` apply, and a warning and a
 /// [`PhysicsRemoved`] for whoever owns it
-pub(crate) fn remove_from_physics(
+pub fn remove_from_physics(
     world: &mut PhysicsWorld,
     commands: &mut Commands,
     entity: Entity,

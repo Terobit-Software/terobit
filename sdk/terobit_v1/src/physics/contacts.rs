@@ -24,8 +24,8 @@
 use core::cell::RefCell;
 
 use terobit_v1_abi::notices::{
-    CONTACT_HAS_POINT, CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN, CONTACT_OTHER_REFUSED,
-    CONTACT_REMOVED, CONTACT_SENSOR, CONTACT_STOPPED, ContactEvent as AbiEvent, ContactNotices,
+    ContactEvent as AbiEvent, ContactNotices, CONTACT_HAS_POINT, CONTACT_NOTICE_CAPACITY,
+    CONTACT_OTHER_FOREIGN, CONTACT_OTHER_REFUSED, CONTACT_REMOVED, CONTACT_SENSOR, CONTACT_STOPPED,
 };
 
 use super::{ForeignEntity, Target};
@@ -81,18 +81,22 @@ impl ContactEvent {
         }
     }
 
-    pub fn kind(&self) -> ContactKind {
+    /// whether they started or stopped touching
+    #[must_use]
+    pub const fn kind(&self) -> ContactKind {
         self.kind
     }
 
     /// One of the two colliders is a sensor: something entered or left it.
-    pub fn sensor(&self) -> bool {
+    #[must_use]
+    pub const fn sensor(&self) -> bool {
         self.flags & CONTACT_SENSOR != 0
     }
 
     /// A stop because one of the two colliders was removed, or its entity
     /// despawned. That entity's handle is already stale.
-    pub fn removed(&self) -> bool {
+    #[must_use]
+    pub const fn removed(&self) -> bool {
         self.flags & CONTACT_REMOVED != 0
     }
 
@@ -100,7 +104,8 @@ impl ContactEvent {
     /// this module's, the event comes once, and this is the one that
     /// reports (or was spawned first, if both do). Stale if it was
     /// despawned since.
-    pub fn this(&self) -> Entity {
+    #[must_use]
+    pub const fn this(&self) -> Entity {
         self.this
     }
 
@@ -110,13 +115,15 @@ impl ContactEvent {
     /// another module's when this module may hold no more read-only handles
     /// ([`other_refused`](Self::other_refused)), and for another module's
     /// already despawned that this module held no handle to.
-    pub fn other(&self) -> Option<Target> {
+    #[must_use]
+    pub const fn other(&self) -> Option<Target> {
         self.other
     }
 
     /// The other entity is another module's, whether or not
     /// [`other`](Self::other) has a handle to it.
-    pub fn other_is_foreign(&self) -> bool {
+    #[must_use]
+    pub const fn other_is_foreign(&self) -> bool {
         self.flags & CONTACT_OTHER_FOREIGN != 0
     }
 
@@ -124,13 +131,15 @@ impl ContactEvent {
     /// read-only handles as it may, so [`other`](Self::other) is `None`.
     /// Releasing some (`ForeignEntity::release`) lets later events have
     /// them.
-    pub fn other_refused(&self) -> bool {
+    #[must_use]
+    pub const fn other_refused(&self) -> bool {
         self.flags & CONTACT_OTHER_REFUSED != 0
     }
 
     /// Where two solid colliders started touching, in world space: the
     /// deepest contact point. Only on [`ContactKind::Started`] without a
     /// sensor.
+    #[must_use]
     pub fn point(&self) -> Option<[f32; 3]> {
         self.point.map(|(point, _)| point)
     }
@@ -138,6 +147,7 @@ impl ContactEvent {
     /// The unit contact normal with [`point`](Self::point), pointing from
     /// the other entity toward this one: its surface normal there, so a box
     /// landing on the ground gets `[0, 1, 0]`.
+    #[must_use]
     pub fn normal(&self) -> Option<[f32; 3]> {
         self.point.map(|(_, normal)| normal)
     }
@@ -154,17 +164,20 @@ pub struct Contacts {
 
 impl Contacts {
     /// More events were queued than fit; the rest come in the next stages.
-    pub fn more_queued(&self) -> bool {
+    #[must_use]
+    pub const fn more_queued(&self) -> bool {
         self.more_queued
     }
 
     /// Events the host dropped since the last stage because this module had
     /// too many unread (`MAX_MODULE_CONTACT_NOTICES`, 4,096). They are lost.
-    pub fn dropped(&self) -> u32 {
+    #[must_use]
+    pub const fn dropped(&self) -> u32 {
         self.dropped
     }
 
     /// The events not yet iterated.
+    #[must_use]
     pub fn as_slice(&self) -> &[ContactEvent] {
         self.events.get(self.next..).unwrap_or(&[])
     }
@@ -187,16 +200,20 @@ impl Iterator for Contacts {
 
 impl ExactSizeIterator for Contacts {}
 
-/// The contact events the host wrote before this stage. Each tick's events
-/// arrive in that tick's post-physics stage, so read them there; events
-/// that didn't fit come in the next stages (any stage). The host rewrites
-/// the list before every stage, so each event is reported once.
+/// The contact events the host wrote before this stage.
+///
+/// Each tick's events arrive in that tick's post-physics stage, so read them
+/// there; events that didn't fit come in the next stages (any stage). The host
+/// rewrites the list before every stage, so each event is reported once.
+#[must_use]
 pub fn contacts() -> Contacts {
     CONTACTS.with_borrow(|notices| {
         let count = (notices.count as usize).min(CONTACT_NOTICE_CAPACITY);
         Contacts {
-            events: notices.events[..count]
+            events: notices
+                .events
                 .iter()
+                .take(count)
                 .map(ContactEvent::from_abi)
                 .collect(),
             next: 0,
@@ -207,8 +224,8 @@ pub fn contacts() -> Contacts {
 }
 
 #[cfg(test)]
-pub(crate) fn write(notices: ContactNotices) {
-    CONTACTS.with_borrow_mut(|n| *n = notices);
+pub fn write(notices: &ContactNotices) {
+    CONTACTS.with_borrow_mut(|n| *n = *notices);
 }
 
 // Name matches `terobit_v1_abi::endpoints::CONTACT_NOTICES_PTR_ENDPOINT`.
@@ -272,7 +289,7 @@ mod tests {
             normal: [0.0; 3],
         };
         notices.events[4].this = handle(77);
-        write(notices);
+        write(&notices);
 
         let contacts = contacts();
         assert!(contacts.more_queued());
@@ -301,22 +318,22 @@ mod tests {
         let host = events[3];
         assert_eq!(host.other(), None);
         assert!(!host.other_is_foreign() && !host.other_refused());
-        write(ContactNotices::EMPTY);
+        write(&ContactNotices::EMPTY);
         assert_eq!(super::contacts().count(), 0);
     }
 
     #[test]
     fn a_scribbled_count_is_clamped() {
-        for count in [CONTACT_NOTICE_CAPACITY as u32 + 1, u32::MAX] {
+        for count in [crate::abi::u32_of(CONTACT_NOTICE_CAPACITY) + 1, u32::MAX] {
             let mut notices = ContactNotices::EMPTY;
             notices.count = count;
             notices.events[0].kind = 99;
-            write(notices);
+            write(&notices);
             let contacts = contacts();
             assert_eq!(contacts.len(), CONTACT_NOTICE_CAPACITY);
             // an unknown kind reads as a start rather than failing
             assert_eq!(contacts.as_slice()[0].kind(), ContactKind::Started);
         }
-        write(ContactNotices::EMPTY);
+        write(&ContactNotices::EMPTY);
     }
 }

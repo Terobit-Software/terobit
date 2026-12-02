@@ -38,37 +38,34 @@ pub struct CommonHeader {
 
 impl MagicValue {
     /// the 4 ascii bytes at the start of the file
-    pub fn bytes(&self) -> [u8; 4] {
+    #[must_use]
+    pub const fn bytes(&self) -> [u8; 4] {
         match self {
-            MagicValue::TBPK => *b"TBPK",
-            MagicValue::TBMN => *b"TBMN",
-            MagicValue::TBSG => *b"TBSG",
-            MagicValue::TBLC => *b"TBLC",
-            MagicValue::TBRS => *b"TBRS",
+            Self::TBPK => *b"TBPK",
+            Self::TBMN => *b"TBMN",
+            Self::TBSG => *b"TBSG",
+            Self::TBLC => *b"TBLC",
+            Self::TBRS => *b"TBRS",
         }
     }
 
     /// the magic these 4 bytes spell, `None` if they aren't a terobit magic
+    #[must_use]
     pub fn from_bytes(bytes: [u8; 4]) -> Option<Self> {
-        [
-            MagicValue::TBPK,
-            MagicValue::TBMN,
-            MagicValue::TBSG,
-            MagicValue::TBLC,
-            MagicValue::TBRS,
-        ]
-        .into_iter()
-        .find(|magic| magic.bytes() == bytes)
+        [Self::TBPK, Self::TBMN, Self::TBSG, Self::TBLC, Self::TBRS]
+            .into_iter()
+            .find(|magic| magic.bytes() == bytes)
     }
 
     /// the magic as static str
-    pub fn as_str(&self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
         match self {
-            MagicValue::TBPK => "TBPK",
-            MagicValue::TBMN => "TBMN",
-            MagicValue::TBSG => "TBSG",
-            MagicValue::TBLC => "TBLC",
-            MagicValue::TBRS => "TBRS",
+            Self::TBPK => "TBPK",
+            Self::TBMN => "TBMN",
+            Self::TBSG => "TBSG",
+            Self::TBLC => "TBLC",
+            Self::TBRS => "TBRS",
         }
     }
 }
@@ -92,7 +89,8 @@ pub struct EncodeError {
 impl CommonHeader {
     /// create a new header from a magic value, version, and body length.
     /// currently, the flags and reserved are empty (0)
-    pub fn new(magic: MagicValue, version: u16, body_length: u64) -> Self {
+    #[must_use]
+    pub const fn new(magic: MagicValue, version: u16, body_length: u64) -> Self {
         Self {
             magic,
             version,
@@ -104,6 +102,7 @@ impl CommonHeader {
     }
 
     /// fixed width little endian. not postcard, which would varint the integers
+    #[must_use]
     pub fn to_bytes(&self) -> [u8; HEADER_LEN as usize] {
         let mut out = [0u8; HEADER_LEN as usize];
         // note: not le because its a string lol not a number
@@ -118,6 +117,10 @@ impl CommonHeader {
 }
 
 /// encodes a whole file. the common header then the postcard encoded body
+///
+/// # Errors
+///
+/// Returns a [`EncodeError`] saying what failed.
 pub fn encode_file<T: serde::Serialize>(
     magic: MagicValue,
     version: u16,

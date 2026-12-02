@@ -12,13 +12,16 @@ use bevy_ecs::prelude::{Entity, Query, Res, ResMut, With};
 use bevy_time::{Fixed, Time};
 use bevy_transform::components::Transform;
 
-use crate::components::PhysicsBody;
-use crate::world::PhysicsWorld;
+use crate::{components::PhysicsBody, world::PhysicsWorld};
 
 /// sets each body physics owns to `overstep_fraction` of the way from its
 /// previous tick pose to its current one. a `Transform` that something else
 /// wrote since physics last did is left alone, so the next tick teleports it
-pub(crate) fn interpolate(
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
+pub fn interpolate(
     time: Res<Time<Fixed>>,
     mut bodies: Query<(Entity, &mut Transform), With<PhysicsBody>>,
     mut world: ResMut<PhysicsWorld>,

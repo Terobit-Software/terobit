@@ -7,6 +7,18 @@
 //!
 //! `cargo bench -p runtime_sandbox --bench physics_tick`
 
+#![allow(
+    missing_docs,
+    reason = "criterion_main! generates an undocumented main"
+)]
+#![allow(clippy::print_stderr, reason = "a bench reports progress on stderr")]
+#![allow(clippy::panic, reason = "a bench aborts on a broken fixture")]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use std::time::{Duration, Instant};
 
 use bevy::{
@@ -15,14 +27,13 @@ use bevy::{
     time::TimePlugin,
     transform::components::Transform,
 };
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use runtime_physics::{
     PhysicsBody, PhysicsCollider, PhysicsPlugin, PhysicsSystems, PhysicsVelocity, PhysicsWorld,
 };
 use runtime_sandbox::{
-    HostState, RuntimeSandboxPlugin, SandboxSystems,
     bench_support::{self, load_module, module_memory, spawn_owned, with_module_state},
-    contacts,
+    contacts, HostState, RuntimeSandboxPlugin, SandboxSystems,
 };
 use terobit_v1_abi::{
     ecs::{
@@ -113,7 +124,10 @@ fn guest() -> String {
 
 /// 1,000 spheres apart on a host ground, never sleeping
 fn body(i: usize) -> (PhysicsBody, PhysicsCollider, Transform, PhysicsVelocity) {
-    let (x, z) = ((i % 32) as f32 * 1.5 - 24.0, (i / 32) as f32 * 1.5 - 24.0);
+    let (x, z) = (
+        ((i % 32) as f32).mul_add(1.5, -24.0),
+        ((i / 32) as f32).mul_add(1.5, -24.0),
+    );
     (
         PhysicsBody::dynamic().with_can_sleep(false),
         PhysicsCollider::sphere(0.5).unwrap_or_else(|e| panic!("{e}")),
@@ -139,7 +153,7 @@ fn app(module: bool) -> App {
     ));
     if module {
         // `main` registers the mirror; the next stage's sync fills it
-        load_module(app.world_mut(), "mirror", guest().into_bytes());
+        load_module(app.world_mut(), "mirror", &guest().into_bytes());
         with_module_state(app.world_mut(), 0, |world, state| {
             spawn_owned(world, state, BODIES, body);
         });
@@ -173,7 +187,7 @@ fn tick(c: &mut Criterion) {
             "1,000 host bodies, no module"
         };
         group.bench_function(name, |b| {
-            b.iter(|| app.world_mut().run_schedule(FixedUpdate))
+            b.iter(|| app.world_mut().run_schedule(FixedUpdate));
         });
     }
     group.finish();
@@ -205,7 +219,7 @@ fn routing(c: &mut Criterion) {
                 assert!(state.contacts().len() >= BODIES);
             }
             total
-        })
+        });
     });
     group.finish();
 }
@@ -220,6 +234,5 @@ fn mirror_len(app: &mut App) -> u32 {
     memory
         .get(at..at + 4)
         .and_then(|b| b.try_into().ok())
-        .map(u32::from_le_bytes)
-        .unwrap_or_default()
+        .map_or_default(u32::from_le_bytes)
 }

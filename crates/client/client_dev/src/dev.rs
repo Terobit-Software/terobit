@@ -6,7 +6,7 @@ use tracing::{info, warn};
 use crate::DeveloperModeStatus;
 
 /// lets the client read dev directories and loads `--pack-file`
-pub(crate) fn enable(app: &mut App) {
+pub fn enable(app: &mut App) {
     info!(
         "\n\n--------------------------------\nClient running in DEVELOPER mode\n--------------------------------\n"
     );
@@ -22,7 +22,7 @@ pub(crate) fn enable(app: &mut App) {
     } else {
         warn!(
             "Developer mode couldn't allow reading dev directories, unsigned packs or dev signed packs, the RuntimePackConfig resource doesn't exist. Is RuntimePackReaderPlugin added before ClientDevPlugin?"
-        )
+        );
     }
 
     if !crate::pack_file::load(app) {

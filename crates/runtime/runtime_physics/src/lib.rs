@@ -10,13 +10,11 @@ use std::time::Duration;
 
 use bevy_app::{App, First, FixedUpdate, Plugin, PostUpdate};
 use bevy_ecs::prelude::{
-    IntoScheduleConfigs, On, Res, ResMut, Resource, SystemSet, resource_changed,
+    resource_changed, IntoScheduleConfigs, On, Res, ResMut, Resource, SystemSet,
 };
 use bevy_time::{Fixed, Time, TimeSystems, Virtual};
 use bevy_transform::TransformSystems;
-use runtime_assets::PackReadEvent;
-use runtime_assets::pack::PhysicsV1;
-use runtime_assets::registry::PackRegistry;
+use runtime_assets::{pack::PhysicsV1, registry::PackRegistry, PackReadEvent};
 use runtime_consts::physics::{MAX_PHYSICS_TICKS_PER_FRAME, MAX_TICK_RATE, MIN_TICK_RATE};
 use tracing::info;
 
@@ -33,10 +31,18 @@ mod world;
 mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
+#[allow(
+    clippy::panic,
+    reason = "test assertion helpers: panicking is how they report a failure"
+)]
 pub mod test_support;
 
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "fuzz harness: a panic is how a found bug is reported"
+)]
 pub mod fuzz;
 
 pub use components::{
@@ -88,13 +94,16 @@ impl PhysicsSettings {
     /// the length of one physics tick. the rate is clamped into the allowed
     /// range first: manifests are checked when read, but the resource can be
     /// changed by anything, and a zero rate must not reach `Time<Fixed>`
+    #[must_use]
     pub fn timestep(&self) -> Duration {
         Duration::from_secs(1) / self.tick_rate.clamp(MIN_TICK_RATE, MAX_TICK_RATE)
     }
 
-    /// the most virtual time one frame may advance: `MAX_PHYSICS_TICKS_PER_FRAME`
-    /// ticks. after a stall the rest is dropped, so at most that many ticks
-    /// run and the game slows down instead of spiralling
+    /// the most virtual time one frame may advance:
+    /// `MAX_PHYSICS_TICKS_PER_FRAME` ticks. after a stall the rest is dropped,
+    /// so at most that many ticks run and the game slows down instead of
+    /// spiralling
+    #[must_use]
     pub fn max_frame_delta(&self) -> Duration {
         self.timestep() * MAX_PHYSICS_TICKS_PER_FRAME
     }
@@ -118,8 +127,7 @@ impl Plugin for PhysicsPlugin {
         let settings = app
             .world()
             .get_resource::<PackRegistry>()
-            .map(|registry| PhysicsSettings::from(registry.physics()))
-            .unwrap_or_default();
+            .map_or_default(|registry| PhysicsSettings::from(registry.physics()));
         app.insert_resource(settings);
         app.insert_resource(Time::<Fixed>::from_duration(settings.timestep()));
         // `TimePlugin` only adds `Time<Virtual>` if it isn't there, so this
@@ -187,9 +195,7 @@ fn on_pack_read(
     registry: Option<Res<PackRegistry>>,
     mut settings: ResMut<PhysicsSettings>,
 ) {
-    let loaded = registry
-        .map(|registry| PhysicsSettings::from(registry.physics()))
-        .unwrap_or_default();
+    let loaded = registry.map_or_default(|registry| PhysicsSettings::from(registry.physics()));
     if *settings != loaded {
         info!(
             "Physics settings from the pack: {} Hz, gravity {:?}",
@@ -202,6 +208,10 @@ fn on_pack_read(
 /// points `Time<Fixed>` at the settings' tick rate, and caps how far
 /// `Time<Virtual>` may advance in one frame to `MAX_PHYSICS_TICKS_PER_FRAME`
 /// of those ticks
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 fn sync_clocks(
     settings: Res<PhysicsSettings>,
     mut fixed: ResMut<Time<Fixed>>,

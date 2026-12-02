@@ -3,6 +3,12 @@
 //! copies the rows into this module's memory before the stage, the module
 //! edits them there, and the host writes the edited rows back after it.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use std::cell::Cell;
 
 use terobit_v1::{
@@ -70,8 +76,8 @@ fn main() {
         EntityBuilder::new()
             .with(Transform::IDENTITY.translation([0.0, -0.5, 0.0]))
             .with(Mesh::plane(
-                GRID as f32 * SPACING + 4.0,
-                GRID as f32 * SPACING + 4.0,
+                (GRID as f32).mul_add(SPACING, 4.0),
+                (GRID as f32).mul_add(SPACING, 4.0),
             ))
             .with(Color::rgb(0.25, 0.25, 0.3)),
         "floor",
@@ -82,9 +88,9 @@ fn main() {
     for row in 0..GRID {
         for column in 0..GRID {
             let position = [
-                column as f32 * SPACING - offset,
+                (column as f32).mul_add(SPACING, -offset),
                 0.5,
-                row as f32 * SPACING - offset,
+                (row as f32).mul_add(SPACING, -offset),
             ];
             // red along X, blue along Z
             let color = Color::rgb(
@@ -112,7 +118,7 @@ fn spin() {
     {
         log(&format!("failed to move the cubes: {e}"));
     }
-    log(&(1.0 / FrameInfo::get().delta_secs()).to_string())
+    log(&(1.0 / FrameInfo::get().delta_secs()).to_string());
 }
 
 /// Every entity of this module with a mesh and a transform: the cubes and the
@@ -132,8 +138,8 @@ fn move_cubes() -> Result<(), QueryError> {
         let [x, _, z] = transform.translation;
         // cubes further along X and Z run a little ahead, so the grid ripples
         let phase = (x + z) * 0.2;
-        transform.translation[1] = 0.5 + BOB_HEIGHT * (elapsed * 2.0 + phase).sin();
-        transform.rotation = axis_angle([0.0, 1.0, 0.0], elapsed * SPIN_SPEED + phase);
+        transform.translation[1] = BOB_HEIGHT.mul_add(elapsed.mul_add(2.0, phase).sin(), 0.5);
+        transform.rotation = axis_angle([0.0, 1.0, 0.0], elapsed.mul_add(SPIN_SPEED, phase));
     }
     Ok(())
 }

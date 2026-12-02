@@ -1,3 +1,5 @@
+//! The terobit client.
+
 use bevy::prelude::*;
 use client_dev::ClientDevPlugin;
 use runtime_core::{

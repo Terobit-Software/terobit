@@ -1,3 +1,7 @@
+//! Runs realm modules as sandboxed wasm: loading them from a pack, calling
+//! their update stages, and giving them host functions for entities,
+//! components, queries and physics.
+
 use bevy::{
     app::{RunFixedMainLoop, RunFixedMainLoopSystems},
     ecs::{resource::Resource, schedule::SystemSet},
@@ -9,8 +13,9 @@ use runtime_consts::sandbox::WASM_EPOCH_TICK;
 /// fixed clock
 pub struct RuntimeSandboxPlugin;
 
-/// the module stages that run once per physics tick, in `FixedUpdate`. the
-/// sandbox orders them against each other; whoever adds physics orders them
+/// the module stages that run once per physics tick, in `FixedUpdate`.
+///
+/// the sandbox orders them against each other; whoever adds physics orders them
 /// around its step (`runtime_core` does, against `PhysicsSystems`)
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SandboxSystems {
@@ -21,7 +26,9 @@ pub enum SandboxSystems {
     PostPhysics,
 }
 
+mod abi;
 #[doc(hidden)]
+#[allow(clippy::panic, reason = "bench setup aborts on a broken fixture")]
 pub mod bench_support;
 pub mod commands;
 pub mod contacts;
@@ -29,8 +36,17 @@ pub mod direct;
 pub mod frame_info;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
+#[allow(
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "fuzz harness: a panic is how a found divergence is reported"
+)]
 pub mod fuzz;
 pub mod handles;
+#[allow(
+    unsafe_code,
+    reason = "wasm host functions read and write guest linear memory"
+)]
 mod host;
 mod loader;
 pub mod mirror;
@@ -88,10 +104,15 @@ impl ModuleInstance {
     }
 }
 
+/// the wasm engine, every loaded module, and the host functions they link
+/// against
 #[derive(Resource)]
 pub struct RuntimeSandboxResource {
+    /// the engine every module is compiled and run with
     pub engine: wasmtime::Engine,
+    /// every loaded module, in load order
     pub instances: Vec<ModuleInstance>,
+    /// the host functions modules import
     pub linker: wasmtime::Linker<HostState>,
 }
 
@@ -102,7 +123,8 @@ impl Plugin for RuntimeSandboxPlugin {
 
         let engine = match wasmtime::Engine::new(&config) {
             Ok(v) => v,
-            Err(e) => panic!("FAILED TO MAKE WASM ENGINE: {}", e),
+            #[allow(clippy::panic, reason = "no sandbox can run without an engine")]
+            Err(e) => panic!("FAILED TO MAKE WASM ENGINE: {e}"),
         };
         tracing::info!("Created wasm engine");
 
@@ -198,18 +220,20 @@ fn spawn_epoch_ticker(engine: &wasmtime::Engine) {
     let weak = engine.weak();
     let spawned = std::thread::Builder::new()
         .name("wasm-epoch-ticker".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(WASM_EPOCH_TICK);
-                match weak.upgrade() {
-                    Some(engine) => engine.increment_epoch(),
-                    None => break,
-                }
+        .spawn(move || loop {
+            std::thread::sleep(WASM_EPOCH_TICK);
+            match weak.upgrade() {
+                Some(engine) => engine.increment_epoch(),
+                None => break,
             }
         });
 
     match spawned {
         Ok(_) => tracing::info!("Started wasm epoch ticker ({:?})", WASM_EPOCH_TICK),
-        Err(e) => panic!("FAILED TO START WASM EPOCH TICKER: {}", e),
+        #[allow(
+            clippy::panic,
+            reason = "without the ticker a looping guest is never interrupted"
+        )]
+        Err(e) => panic!("FAILED TO START WASM EPOCH TICKER: {e}"),
     }
 }

@@ -1,3 +1,10 @@
+//! Spawns a row of entities on start, then logs the frame rate after every
+//! render.
+
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
 use std::cell::RefCell;
 
 use terobit_v1::{

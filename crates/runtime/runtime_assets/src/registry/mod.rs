@@ -10,5 +10,6 @@ pub(crate) use pack_reader::*;
 mod pack_assets;
 pub use pack_assets::*;
 
-#[cfg(all(test, feature = "writer"))]
+#[cfg(test)]
+#[cfg(feature = "writer")]
 mod archive_tests;

@@ -2,6 +2,11 @@
 //! plugins put them: the order inside a tick, a pre-physics command reaching
 //! the same tick's step, and the frame info under physics' tick rate and cap
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use std::time::Duration;
 
 use bevy::{
@@ -15,13 +20,13 @@ use runtime_physics::{
     PhysicsBody, PhysicsCollider, PhysicsSettings, PhysicsSystems, PhysicsWorld,
 };
 use runtime_sandbox::{
-    RuntimeSandboxPlugin, SandboxSystems,
     bench_support::{
         self, load_module, module_memory,
-        probe::{self, POST_RENDER, PRE_PHYSICS, PRE_RENDER, Record},
+        probe::{self, Record, POST_RENDER, PRE_PHYSICS, PRE_RENDER},
         with_module_state, write_module_memory,
     },
     owned::ModuleOwned,
+    RuntimeSandboxPlugin, SandboxSystems,
 };
 use terobit_v1_abi::{
     commands::{INSERT, SPAWN},
@@ -30,7 +35,7 @@ use terobit_v1_abi::{
         collider::{self, COLLIDER_COMPONENT_ID, COLLIDER_SHAPE_SPHERE},
         transform::{self, TRANSFORM_COMPONENT_ID},
     },
-    handles::{HANDLE_LEN, Handle},
+    handles::{Handle, HANDLE_LEN},
 };
 
 use crate::{PhysicsPlugin, RuntimeStageOrderPlugin};
@@ -45,7 +50,7 @@ fn app() -> App {
         PhysicsPlugin::default(),
         RuntimeStageOrderPlugin,
     ));
-    load_module(app.world_mut(), "probe", probe::wat(0).into_bytes());
+    load_module(app.world_mut(), "probe", &probe::wat(0).into_bytes());
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
     app.update();
     app
@@ -159,7 +164,7 @@ fn record<T: bytemuck::Pod>(id: u32, value: T) -> Vec<u8> {
 /// pops a handle off the probe's pool, the way the SDK does
 fn take_handle(app: &mut App) -> Handle {
     let memory = module_memory(app.world_mut(), 0);
-    let at = probe::POOL_AT as usize;
+    let at = probe::POOL_AT;
     let count = u32::from_le_bytes(memory[at..at + 4].try_into().unwrap());
     assert!(count > 0, "the pool is empty");
     let entry = at + 4 + (count as usize - 1) * HANDLE_LEN;

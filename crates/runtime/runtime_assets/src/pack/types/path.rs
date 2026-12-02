@@ -1,55 +1,97 @@
 use runtime_consts::pack::{MAX_PATH_LEN, MAX_PATH_SEGMENTS, MAX_SEGMENT_LEN, RESERVED_NAMES};
-use snafu::{Snafu, ensure};
+use snafu::{ensure, Snafu};
 
 /// why a path inside a pack broke the path rules in the conventions doc
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum PathError {
+    /// pack path `path` is `len` bytes long, but must be 1 to `MAX_PATH_LEN`
+    /// bytes
     #[snafu(display(
         "pack path `{path}` is {len} bytes long, but must be 1 to {MAX_PATH_LEN} bytes"
     ))]
-    Length { path: String, len: usize },
+    Length {
+        /// the path involved
+        path: String,
+        /// length in bytes
+        len: usize,
+    },
 
+    /// pack path `path` has `segments` `/` separated segments, but at most
+    /// `MAX_PATH_SEGMENTS` are allowed
     #[snafu(display(
         "pack path `{path}` has {segments} `/` separated segments, but at most {MAX_PATH_SEGMENTS} are allowed"
     ))]
-    TooManySegments { path: String, segments: usize },
+    TooManySegments {
+        /// the path involved
+        path: String,
+        /// how many segments the path has
+        segments: usize,
+    },
 
+    /// pack path `path` has segment #`index` (`segment`) that is `len` bytes
+    /// long, but each segment must be 1 to `MAX_SEGMENT_LEN` bytes (empty
+    /// segments come from a leading, trailing or doubled `/`)
     #[snafu(display(
         "pack path `{path}` has segment #{index} (`{segment}`) that is {len} bytes long, but each segment must be 1 to {MAX_SEGMENT_LEN} bytes (empty segments come from a leading, trailing or doubled `/`)"
     ))]
     SegmentLength {
+        /// the path involved
         path: String,
+        /// the index involved
         index: usize,
+        /// the path segment involved
         segment: String,
+        /// length in bytes
         len: usize,
     },
 
+    /// pack path `path` segment `segment` contains `bad`, but only lowercase
+    /// `a-z`, `0-9`, `.`, `_` and `-` are allowed
     #[snafu(display(
         "pack path `{path}` segment `{segment}` contains {bad:?}, but only lowercase `a-z`, `0-9`, `.`, `_` and `-` are allowed"
     ))]
     InvalidChar {
+        /// the path involved
         path: String,
+        /// the path segment involved
         segment: String,
+        /// the bad value
         bad: char,
     },
 
+    /// pack path `path` segment `segment` starts or ends with `.`, which would
+    /// make it hidden, relative (`.`/`..`) or ambiguous on windows
     #[snafu(display(
         "pack path `{path}` segment `{segment}` starts or ends with `.`, which would make it hidden, relative (`.`/`..`) or ambiguous on windows"
     ))]
-    DotEdge { path: String, segment: String },
+    DotEdge {
+        /// the path involved
+        path: String,
+        /// the path segment involved
+        segment: String,
+    },
 
+    /// pack path `path` segment `segment` uses the windows reserved name
+    /// `stem`, which can't be extracted on windows
     #[snafu(display(
         "pack path `{path}` segment `{segment}` uses the windows reserved name `{stem}`, which can't be extracted on windows"
     ))]
     ReservedName {
+        /// the path involved
         path: String,
+        /// the path segment involved
         segment: String,
+        /// the file stem
         stem: String,
     },
 }
 
 /// checks a path inside a pack against the path rules in the conventions doc
+///
+/// # Errors
+///
+/// Returns a [`PathError`] saying what failed.
 pub fn validate_path(path: &str) -> Result<(), PathError> {
     ensure!(
         !path.is_empty() && path.len() <= MAX_PATH_LEN,
@@ -207,7 +249,7 @@ mod tests {
     fn every_windows_reserved_name_is_rejected_bare_and_with_extensions() {
         for name in RESERVED_NAMES {
             for path in [
-                name.to_string(),
+                name.to_owned(),
                 format!("{name}.png"),
                 format!("{name}.tar.gz"),
                 format!("dir/{name}"),

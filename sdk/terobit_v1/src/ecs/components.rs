@@ -1,13 +1,16 @@
+/// identifies a component type to the host
 pub type ComponentId = u32;
 
 /// A type that can be stored on an entity and used in queries.
 pub trait Component {
+    /// this component's id
     const ID: ComponentId;
 }
 
 /// One component or a tuple of components, e.g. `Transform` or `(Transform,
 /// Name)`.
 pub trait Components {
+    /// the ids of every component in the set
     const IDS: &'static [ComponentId];
 }
 
@@ -62,6 +65,10 @@ mod velocity;
 pub use velocity::*;
 
 #[cfg(test)]
+#[allow(
+    clippy::many_single_char_names,
+    reason = "short names for coordinates and fixtures"
+)]
 mod tests {
     use super::*;
     use crate::ecs::With;

@@ -3,6 +3,17 @@
 //! rejected, despawn notices, release, the caps, bad requests, and what a
 //! query sees before and after a tick
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "a table-driven test reads best as one function"
+)]
+
 use bevy::transform::components::Transform;
 use runtime_consts::{
     physics::{MAX_PHYSICS_QUERIES_PER_STAGE, MAX_QUERY_HITS},
@@ -19,10 +30,10 @@ use terobit_v1_abi::{
         },
         direct::{ACCESS_READ, ACCESS_WITH},
         physics::{
-            HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_BAD_REQUEST, QUERY_BUFFER_TOO_SMALL,
-            QUERY_FLAG_ALL, QUERY_FLAG_EXCLUDE, QUERY_FLAG_HOLLOW, QUERY_FLAG_SENSORS,
-            QUERY_HIT_LEN, QUERY_LIMIT_REACHED, QUERY_OUT_OF_BOUNDS, QUERY_REQUEST_LEN,
-            QUERY_UNAVAILABLE, QueryHit, QueryRequest,
+            QueryHit, QueryRequest, HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_BAD_REQUEST,
+            QUERY_BUFFER_TOO_SMALL, QUERY_FLAG_ALL, QUERY_FLAG_EXCLUDE, QUERY_FLAG_HOLLOW,
+            QUERY_FLAG_SENSORS, QUERY_HIT_LEN, QUERY_LIMIT_REACHED, QUERY_OUT_OF_BOUNDS,
+            QUERY_REQUEST_LEN, QUERY_UNAVAILABLE,
         },
     },
     handles::{
@@ -38,7 +49,7 @@ use super::{
 use crate::{
     bench_support::spawn_owned,
     handles::HandleTable,
-    owned::{ForeignHeld, ModuleOwned, drain_despawns},
+    owned::{drain_despawns, ForeignHeld, ModuleOwned},
     physics_query::{self, Caller, QueryKind},
 };
 
@@ -356,7 +367,10 @@ fn a_foreign_despawn_is_one_notice_and_the_handle_goes_stale() {
     } = world3();
     let foreign = first(&mut h, down_from(3.0)).unwrap().handle;
     let host_handle = first(&mut h, down_from(6.0)).unwrap().handle;
-    assert!(h.queued_notices().is_empty());
+    assert_eq!(
+        h.queued_notices(),
+        [] as [terobit_v1_abi::handles::Handle; 0]
+    );
 
     // the owning module despawns its entity
     h.world.entity_mut(other).despawn();
@@ -431,7 +445,10 @@ fn two_holders_each_keep_theirs_when_one_releases() {
     drain_despawns(&mut h.world, third.id, &mut third.handles, &mut notices);
     assert_eq!(notices.iter().copied().collect::<Vec<_>>(), [theirs]);
     drain(&mut h);
-    assert!(h.queued_notices().is_empty());
+    assert_eq!(
+        h.queued_notices(),
+        [] as [terobit_v1_abi::handles::Handle; 0]
+    );
     let _ = &mut other_module;
 }
 

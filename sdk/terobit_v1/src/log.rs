@@ -16,6 +16,9 @@ pub fn log(message: &str) {
     // and wasm32 pointers and lengths always fit in an i32.
     #[cfg(target_arch = "wasm32")]
     unsafe {
-        terobit_v1_abi::crosspoints::log::log(message.as_ptr() as i32, message.len() as i32);
+        terobit_v1_abi::crosspoints::log::log(
+            message.as_ptr() as i32,
+            crate::abi::i32_of(message.len()),
+        );
     }
 }

@@ -2,7 +2,7 @@
 
 use bevy::ecs::{bundle::Bundle, entity::Entity, world::World};
 
-use crate::{HostState, owned::ModuleOwned};
+use crate::{owned::ModuleOwned, HostState};
 
 /// A world set up like the plugin's: despawn log, despawn observer and the
 /// structure journal.
@@ -77,7 +77,7 @@ pub fn call(
 
 /// Loads `bytes` (wasm, or WAT text) as a module named `name`, the way a
 /// pack's module is loaded. Needs the plugin and a `Time` resource.
-pub fn load_module(world: &mut World, name: &str, bytes: Vec<u8>) {
+pub fn load_module(world: &mut World, name: &str, bytes: &[u8]) {
     crate::loader::load_module(world, name, bytes);
 }
 
@@ -174,6 +174,7 @@ pub mod probe {
     }
 
     /// the guest. each physics stage also runs a loop of `work` iterations
+    #[must_use]
     pub fn wat(work: u32) -> String {
         let pages = (LOG_AT + LOG_CAPACITY * RECORD_LEN).div_ceil(65536);
         let [pre, post, pre_render, post_render] = CALLS_AT;
@@ -243,16 +244,17 @@ pub mod probe {
         memory
             .get(at..at + 4)
             .and_then(|b| b.try_into().ok())
-            .map(u32::from_le_bytes)
-            .unwrap_or_default()
+            .map_or_default(u32::from_le_bytes)
     }
 
     /// calls so far of pre-physics, post-physics, pre-render, post-render
+    #[must_use]
     pub fn calls(memory: &[u8]) -> [u32; 4] {
         CALLS_AT.map(|at| u32_at(memory, at))
     }
 
     /// every logged call, oldest first
+    #[must_use]
     pub fn records(memory: &[u8]) -> Vec<Record> {
         let n = (u32_at(memory, LOG_LEN_AT) as usize).min(LOG_CAPACITY);
         (0..n)

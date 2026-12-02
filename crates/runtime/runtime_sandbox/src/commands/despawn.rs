@@ -3,7 +3,7 @@
 use snafu::ensure;
 use terobit_v1_abi::handles::HANDLE_LEN;
 
-use crate::commands::plan::{Planner, RecordError, Step, WrongLengthSnafu, split_handle};
+use crate::commands::plan::{split_handle, Planner, RecordError, Step, WrongLengthSnafu};
 
 /// Checks a `DESPAWN` record. The handle must be bound, or spawned earlier in
 /// the buffer.

@@ -1,3 +1,6 @@
+//! The bevy plugins the runtime is built from, and the stages module code
+//! runs in.
+
 use bevy::{
     app::{
         App, FixedUpdate, PanicHandlerPlugin, Plugin, PluginGroup, PluginGroupBuilder,
@@ -40,12 +43,15 @@ pub use scene::RuntimeScenePlugins;
 pub use ui::RuntimeUiPlugins;
 pub use window::RuntimeWindowPlugins;
 
+/// every plugin group the runtime needs, client or server
 pub struct RuntimeCorePlugins;
 
-/// orders the module physics stages around the physics step, once per tick
-/// in `FixedUpdate`: pre-physics (with its command apply), `SyncIn`, the
-/// step, `SyncOut`, post-physics. it lives here, where both plugins meet, so
-/// `runtime_sandbox` and `runtime_physics` never depend on each other
+/// orders the module physics stages around the physics step, once per tick in
+/// `FixedUpdate`: pre-physics (with its command apply), `SyncIn`, the step,
+/// `SyncOut`, post-physics.
+///
+/// it lives here, where both plugins meet, so `runtime_sandbox` and
+/// `runtime_physics` never depend on each other
 pub struct RuntimeStageOrderPlugin;
 
 impl Plugin for RuntimeStageOrderPlugin {
@@ -96,36 +102,31 @@ mod plugin_tests {
         let mut app = App::new();
         app.add_plugins(RuntimeCorePlugins);
 
-        assert!(
-            app.world()
-                .get_resource::<runtime_run_flags::RuntimeFlags>()
-                .is_some()
-        );
-        assert!(
-            app.world()
-                .get_resource::<runtime_assets::RuntimePackConfig>()
-                .is_some()
-        );
-        assert!(
-            app.world()
-                .get_resource::<runtime_physics::PhysicsSettings>()
-                .is_some()
-        );
-        assert!(
-            app.world()
-                .get_resource::<runtime_physics::PhysicsWorld>()
-                .is_some()
-        );
+        assert!(app
+            .world()
+            .get_resource::<runtime_run_flags::RuntimeFlags>()
+            .is_some());
+        assert!(app
+            .world()
+            .get_resource::<runtime_assets::RuntimePackConfig>()
+            .is_some());
+        assert!(app
+            .world()
+            .get_resource::<runtime_physics::PhysicsSettings>()
+            .is_some());
+        assert!(app
+            .world()
+            .get_resource::<runtime_physics::PhysicsWorld>()
+            .is_some());
     }
 
     #[test]
     fn the_client_can_turn_on_interpolation() {
         let mut app = App::new();
         app.add_plugins(RuntimeCorePlugins.set(PhysicsPlugin { interpolate: true }));
-        assert!(
-            app.world()
-                .get_resource::<runtime_physics::PhysicsWorld>()
-                .is_some()
-        );
+        assert!(app
+            .world()
+            .get_resource::<runtime_physics::PhysicsWorld>()
+            .is_some());
     }
 }

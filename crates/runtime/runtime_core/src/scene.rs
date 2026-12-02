@@ -4,6 +4,7 @@ use bevy::{
     world_serialization::WorldSerializationPlugin,
 };
 
+/// bevy's scene plugins, as the runtime uses them
 pub struct RuntimeScenePlugins;
 
 impl PluginGroup for RuntimeScenePlugins {

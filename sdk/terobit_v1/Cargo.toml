@@ -8,3 +8,6 @@ publish.workspace = true
 terobit_v1_macros.workspace = true
 terobit_v1_abi.workspace = true
 bytemuck.workspace = true
+
+[lints]
+workspace = true

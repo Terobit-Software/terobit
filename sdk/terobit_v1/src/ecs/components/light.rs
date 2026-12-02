@@ -30,7 +30,8 @@ impl DirectionalLight {
     };
 
     /// White light at `illuminance` lux, without shadows.
-    pub fn new(illuminance: f32) -> Self {
+    #[must_use]
+    pub const fn new(illuminance: f32) -> Self {
         Self {
             illuminance,
             ..Self::DEFAULT
@@ -38,14 +39,16 @@ impl DirectionalLight {
     }
 
     /// Sets the light's color.
-    pub fn color(mut self, color: [f32; 3]) -> Self {
+    #[must_use]
+    pub const fn color(mut self, color: [f32; 3]) -> Self {
         self.color = color;
         self
     }
 
     /// Turns shadows on or off.
+    #[must_use]
     pub fn shadows(mut self, on: bool) -> Self {
-        self.shadows = on as u32;
+        self.shadows = u32::from(on);
         self
     }
 }

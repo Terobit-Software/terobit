@@ -1,6 +1,21 @@
 //! The two sides and the stage loop. See the parent module for what is
 //! checked.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::many_single_char_names,
+    reason = "short names for coordinates and fixtures"
+)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "a table-driven test reads best as one function"
+)]
+
 use std::{
     collections::{HashMap, HashSet},
     sync::OnceLock,
@@ -11,33 +26,34 @@ use terobit_v1_abi::{
     commands::{CommandStatus, DESPAWN, INSERT, REMOVE, SPAWN},
     ecs::{
         direct::{
-            ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_OK,
-            MAX_RANGE_ROWS, QueryTerm,
+            QueryTerm, ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_OK,
+            MAX_RANGE_ROWS,
         },
-        physics::{HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_HIT_LEN, QueryHit, QueryRequest},
+        physics::{QueryHit, QueryRequest, HIT_FOREIGN, HIT_HANDLE_REFUSED, QUERY_HIT_LEN},
     },
-    handles::{HANDLE_POOL_LEN, Handle, NULL_HANDLE},
+    handles::{Handle, HANDLE_POOL_LEN, NULL_HANDLE},
     notices::{
-        CONTACT_FLAG_ALL, CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN, CONTACT_STOPPED,
-        ContactNotices,
+        ContactNotices, CONTACT_FLAG_ALL, CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN,
+        CONTACT_STOPPED,
     },
 };
 
 use super::{
-    Comp, F, FuzzInput, HostOp, KNOWN_IDS, MAX_BYTES, MAX_COMPS, MAX_HOST_OPS, MAX_OPS, MAX_SEEDS,
-    MAX_STAGES, MAX_TERMS, Op, Stage, kind_of,
-    model::{Cells, Model, Rec, abi_bytes, cells_of, index, snapshot},
+    kind_of,
+    model::{abi_bytes, cells_of, index, snapshot, Cells, Model, Rec},
+    Comp, FuzzInput, HostOp, Op, Stage, F, KNOWN_IDS, MAX_BYTES, MAX_COMPS, MAX_HOST_OPS, MAX_OPS,
+    MAX_SEEDS, MAX_STAGES, MAX_TERMS,
 };
 use crate::{
-    HostState,
     commands::{apply_buffer, parse_prefix, util::decode_components::ComponentKind, write_status},
     contacts::{route_tick, write_contacts},
     direct::{self, Access},
     handles::SlotState,
     host::state::with_world,
-    mirror::{ModuleView, sync_mirror, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
-    owned::{ModuleId, ModuleOwned, drain_despawns, write_notices},
+    mirror::{sync_mirror, sync_mirrors, vec_guest::VecGuest, writeback_mirrors, ModuleView},
+    owned::{drain_despawns, write_notices, ModuleId, ModuleOwned},
     physics_query::{self, QueryKind},
+    HostState,
 };
 
 /// Bytes of the guest buffer that holds the handle pool (at 0) and takes
@@ -363,10 +379,9 @@ fn comp_records(comps: &[Comp]) -> (Vec<u8>, Vec<(u32, Vec<u8>)>) {
 }
 
 fn known_id(raw: u8) -> u32 {
-    match KNOWN_IDS.get(raw as usize) {
-        Some(id) => *id,
-        None => 11 + u32::from(raw),
-    }
+    KNOWN_IDS
+        .get(raw as usize)
+        .map_or_else(|| 11 + u32::from(raw), |id| *id)
 }
 
 /// `(handle, cells)` of one side's world, for comparing.
@@ -429,8 +444,7 @@ impl Pair {
                         .d
                         .world
                         .get_entity(entities[0])
-                        .map(cells_of)
-                        .unwrap_or_default();
+                        .map_or_default(cells_of);
                     pair.sh.foreign.push((entities[0], cells));
                 }
                 _ => {}
@@ -445,7 +459,7 @@ impl Pair {
             .map(|s| Op::Spawn(s.comps.clone()))
             .collect();
         {
-            let Pair { d, m, sh } = &mut pair;
+            let Self { d, m, sh } = &mut pair;
             let (mut dc, mut mc) = (d.ctx(), m.ctx());
             for op in &spawns {
                 sh.op(&mut dc, &mut mc, op);
@@ -487,8 +501,7 @@ impl Pair {
                 .data()
                 .queries
                 .terms(q)
-                .map(<[_]>::to_vec)
-                .unwrap_or_default();
+                .map_or_default(<[_]>::to_vec);
             let c = pair.m.ctx();
             let header = c.mem.guest.add_mirror(q, &pair.sh.terms);
             c.state.mirrors.register(q, header);
@@ -523,7 +536,7 @@ impl Pair {
     }
 
     fn stage(&mut self, n: usize, stage: &Stage) {
-        let Pair { d, m, sh } = self;
+        let Self { d, m, sh } = self;
         sh.notices_ptr = u32::from(stage.notices_ptr) % 20_000;
         sh.status_ptr = u32::from(stage.status_ptr) % 20_000;
 
@@ -532,7 +545,7 @@ impl Pair {
         }
         // physics ticks, so queries in this stage see what the last one
         // left; nothing is written back. each routes its contact events
-        for _ in 0..1 + stage.ticks % 3 {
+        for _ in 0..=(stage.ticks % 3) {
             for side in [&mut *d, &mut *m] {
                 runtime_physics::test_support::step(&mut side.world);
                 route_tick(&mut side.world, &mut [side.store.data_mut()]);
@@ -543,11 +556,11 @@ impl Pair {
             .into_iter()
             .map(|side| side.ctx().begin_stage(sh.notices_ptr, contacts_ptr))
             .collect();
-        sh.check_contacts(&batches[0], &batches[1]);
+        sh.check_contacts(batches[0].as_ref(), batches[1].as_ref());
         sh.refresh_members();
         self.check(&format!("stage {n} start"), true);
 
-        let Pair { d, m, sh } = self;
+        let Self { d, m, sh } = self;
         let Side {
             store: ds,
             world: dw,
@@ -569,6 +582,7 @@ impl Pair {
                 // SAFETY: `with_world` set these to the sides' worlds for
                 // the length of this call, as it does for a guest call, and
                 // nothing else touches them meanwhile
+                #[allow(unsafe_code, reason = "see SAFETY above")]
                 let (dworld, mworld) = unsafe { (dworld.as_mut(), mworld.as_mut()) };
                 let mut dc = Ctx {
                     mode: *dmode,
@@ -585,7 +599,7 @@ impl Pair {
                 for op in stage.ops.iter().take(MAX_OPS) {
                     sh.op(&mut dc, &mut mc, op);
                 }
-            })
+            });
         });
 
         let (mut dc, mut mc) = (d.ctx(), m.ctx());
@@ -599,7 +613,7 @@ impl Pair {
     /// Everything both sides and the models must agree on. The mirror's
     /// columns are only checked right after a sync (`synced`).
     fn check(&mut self, when: &str, synced: bool) {
-        let Pair { d, m, sh } = self;
+        let Self { d, m, sh } = self;
         let (dc, mc) = (d.ctx(), m.ctx());
         let (ds, ms) = (side_snapshot(&dc), side_snapshot(&mc));
         assert_eq!(
@@ -1152,7 +1166,7 @@ impl Shared {
     /// event is one the module can make sense of: a known kind and flags,
     /// `this` a handle it named, `other` its own, a read-only handle, or
     /// null. Read-only handles join `held` for later ops.
-    fn check_contacts(&mut self, d: &Option<ContactNotices>, m: &Option<ContactNotices>) {
+    fn check_contacts(&mut self, d: Option<&ContactNotices>, m: Option<&ContactNotices>) {
         assert_eq!(d, m, "contact notices differ between sides");
         let Some(batch) = d else {
             return;
@@ -1198,7 +1212,7 @@ impl Shared {
         };
         let id = comp.id();
         let kind = kind_of(comp.kind);
-        let data = comp.data_as(kind).iter().copied().collect::<Vec<u8>>();
+        let data = comp.data_as(kind);
         let data = if comp.torn > 250 {
             comp_untorn(comp, kind)
         } else {
@@ -1349,7 +1363,7 @@ impl Shared {
 
     /// Reads every readable column through DIRECT and checks it against the
     /// model.
-    fn read(&mut self, d: &mut Ctx) {
+    fn read(&self, d: &mut Ctx) {
         let Some(q) = self.query else { return };
         let rows = d.direct_rows(q);
         for (_, kind) in self.terms.iter().filter(|(a, _)| *a != Access::With) {

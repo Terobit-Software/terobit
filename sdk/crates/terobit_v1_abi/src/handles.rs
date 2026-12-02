@@ -26,7 +26,9 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Handle {
+    /// which slot in the module's handle table
     pub slot: u32,
+    /// bumped each time the slot is freed
     pub generation: u32,
 }
 
@@ -37,6 +39,7 @@ const _: () = assert!(HANDLE_LEN == 8);
 
 impl Handle {
     /// Encodes the handle as it appears in command payloads.
+    #[must_use]
     pub const fn to_le_bytes(self) -> [u8; HANDLE_LEN] {
         let s = self.slot.to_le_bytes();
         let g = self.generation.to_le_bytes();
@@ -44,6 +47,7 @@ impl Handle {
     }
 
     /// Decodes a handle written by [`to_le_bytes`](Self::to_le_bytes).
+    #[must_use]
     pub const fn from_le_bytes(b: [u8; HANDLE_LEN]) -> Self {
         Self {
             slot: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
@@ -61,6 +65,7 @@ pub const NULL_HANDLE: Handle = Handle {
 
 impl Handle {
     /// Whether this is [`NULL_HANDLE`].
+    #[must_use]
     pub const fn is_null(self) -> bool {
         self.slot == NULL_HANDLE.slot && self.generation == NULL_HANDLE.generation
     }
@@ -94,7 +99,9 @@ pub const HANDLE_POOL_CAPACITY: usize = 256;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct HandlePool {
+    /// how many handles are valid, at most [`HANDLE_POOL_CAPACITY`]
     pub count: u32,
+    /// the handles; only `..count` are valid
     pub handles: [Handle; HANDLE_POOL_CAPACITY],
 }
 

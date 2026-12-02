@@ -1,8 +1,11 @@
-use bevy::ecs::resource::Resource;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use crate::pack::AssetHandle;
-use crate::registry::{PackFileError, TbpkSource};
+use bevy::ecs::resource::Resource;
+
+use crate::{
+    pack::AssetHandle,
+    registry::{PackFileError, TbpkSource},
+};
 
 /// the loaded pack, shared by `PackAssets`, the `pack://` asset source and the
 /// module loader. cheap to clone, every clone sees the same pack
@@ -26,6 +29,7 @@ impl PackRegistry {
 
     /// the loaded realm's physics settings, the defaults when nothing is
     /// loaded
+    #[must_use]
     pub fn physics(&self) -> crate::pack::PhysicsV1 {
         self.source().physics()
     }
@@ -36,6 +40,7 @@ impl PackRegistry {
     }
 
     /// every module the loaded pack runs, sorted
+    #[must_use]
     pub fn module_handles(&self) -> Vec<AssetHandle> {
         self.source().module_handles()
     }
@@ -47,11 +52,19 @@ impl PackRegistry {
 
     /// the whole file at pack path `path`. blocks: from async code, call it
     /// on a blocking thread
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackFileError`] saying what failed.
     pub fn read(&self, path: &str) -> Result<Vec<u8>, PackFileError> {
         self.source().read(path)
     }
 
     /// the bytes of module `handle`. blocks like `read`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PackFileError`] saying what failed.
     pub fn read_module(&self, handle: &AssetHandle) -> Result<Vec<u8>, PackFileError> {
         self.source().read_module(handle)
     }

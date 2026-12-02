@@ -11,8 +11,7 @@ use bevy::{
     mesh::MeshPlugin,
     pbr::PbrPlugin,
     post_process::PostProcessPlugin,
-    render::RenderPlugin,
-    render::pipelined_rendering::PipelinedRenderingPlugin,
+    render::{pipelined_rendering::PipelinedRenderingPlugin, RenderPlugin},
     sprite::SpritePlugin,
     sprite_render::SpriteRenderPlugin,
 };

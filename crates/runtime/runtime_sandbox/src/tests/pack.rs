@@ -4,11 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use bevy::app::App;
-use bevy::time::Time;
-use runtime_assets::pack::Target;
-use runtime_assets::pack::writers::PackWriter;
-use runtime_assets::{LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
+use bevy::{app::App, time::Time};
+use runtime_assets::{
+    pack::{writers::PackWriter, Target},
+    LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin,
+};
 
 use crate::{RuntimeSandboxPlugin, RuntimeSandboxResource};
 
@@ -57,7 +57,7 @@ fn module_pack(dir: &Temp, out: &Path) {
     )
     .unwrap();
     let mut writer = PackWriter::new();
-    writer.load_manifest(dir.0.join("manifest.toml")).unwrap();
+    writer.load_manifest(&dir.0.join("manifest.toml")).unwrap();
     writer.build_tbpk(Target::Client).unwrap();
     writer.write_tbpk_out(out).unwrap();
 }
@@ -120,10 +120,9 @@ fn nothing_loads_from_an_archive_the_config_refuses() {
         .set_allow_unsigned(false);
     load_pack(&mut app, &pack.0);
 
-    assert!(
-        app.world()
-            .resource::<RuntimeSandboxResource>()
-            .instances
-            .is_empty()
-    );
+    assert!(app
+        .world()
+        .resource::<RuntimeSandboxResource>()
+        .instances
+        .is_empty());
 }

@@ -40,18 +40,17 @@
 //! resets.
 //!
 //! - `this` is the module's own entity. A contact between two of its own
-//!   entities is one event, not two: `this` is the one whose collider
-//!   reports events (the one spawned first if both do)
-//! - `other` is the module's own handle for its own entity, a read-only
-//!   handle (flag [`CONTACT_OTHER_FOREIGN`]) for another module's entity,
-//!   the same one a physics query returns, or
-//!   [`NULL_HANDLE`](crate::handles::NULL_HANDLE) for an entity no module
-//!   owns. Read-only handles follow the query rules: past the module's cap
-//!   `other` is null with [`CONTACT_OTHER_REFUSED`]
-//! - an event about an entity that was despawned (in the same tick, or
-//!   before the event was read) still arrives: its handle is already stale,
-//!   or null for another module's entity the module held no handle to. A
-//!   collider removed mid-contact gives a stop with [`CONTACT_REMOVED`]
+//!   entities is one event, not two: `this` is the one whose collider reports
+//!   events (the one spawned first if both do)
+//! - `other` is the module's own handle for its own entity, a read-only handle
+//!   (flag [`CONTACT_OTHER_FOREIGN`]) for another module's entity, the same one
+//!   a physics query returns, or [`NULL_HANDLE`](crate::handles::NULL_HANDLE)
+//!   for an entity no module owns. Read-only handles follow the query rules:
+//!   past the module's cap `other` is null with [`CONTACT_OTHER_REFUSED`]
+//! - an event about an entity that was despawned (in the same tick, or before
+//!   the event was read) still arrives: its handle is already stale, or null
+//!   for another module's entity the module held no handle to. A collider
+//!   removed mid-contact gives a stop with [`CONTACT_REMOVED`]
 //!
 //! The HOST never reads this buffer back.
 
@@ -72,8 +71,11 @@ pub const DESPAWN_NOTICE_CAPACITY: usize = 64;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct DespawnNotices {
+    /// how many handles are valid, at most [`DESPAWN_NOTICE_CAPACITY`]
     pub count: u32,
+    /// 1 if more are queued, else 0
     pub overflow: u32,
+    /// the despawned handles; only `..count` are valid
     pub handles: [Handle; DESPAWN_NOTICE_CAPACITY],
 }
 
@@ -149,11 +151,17 @@ pub const CONTACT_FLAG_ALL: u32 = CONTACT_SENSOR
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ContactEvent {
+    /// [`CONTACT_STARTED`] or [`CONTACT_STOPPED`]
     pub kind: u32,
+    /// `CONTACT_*` bits
     pub flags: u32,
+    /// the module's own entity
     pub this: Handle,
+    /// the entity it touched
     pub other: Handle,
+    /// the contact point in world space, with [`CONTACT_HAS_POINT`]
     pub point: [f32; 3],
+    /// the unit normal from `other` toward `this`, with [`CONTACT_HAS_POINT`]
     pub normal: [f32; 3],
 }
 
@@ -179,9 +187,13 @@ const _: () = assert!(core::mem::offset_of!(ContactEvent, normal) == 36);
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ContactNotices {
+    /// how many events are valid, at most [`CONTACT_NOTICE_CAPACITY`]
     pub count: u32,
+    /// 1 if more are queued, else 0
     pub overflow: u32,
+    /// events lost to the queue cap since the last write
     pub dropped: u32,
+    /// the events; only `..count` are valid
     pub events: [ContactEvent; CONTACT_NOTICE_CAPACITY],
 }
 

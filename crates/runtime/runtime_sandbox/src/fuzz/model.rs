@@ -21,9 +21,9 @@ use terobit_v1_abi::handles::Handle;
 
 use crate::{
     commands::util::decode_components::{
-        ComponentKind, Decoded, decode_component, encode_body, encode_camera, encode_collider,
-        encode_color, encode_force, encode_impulse, encode_light, encode_mesh, encode_transform,
-        encode_velocity,
+        decode_component, encode_body, encode_camera, encode_collider, encode_color, encode_force,
+        encode_impulse, encode_light, encode_mesh, encode_transform, encode_velocity,
+        ComponentKind, Decoded,
     },
     handles::HandleTable,
     render::{ModuleColor, ModuleMesh},
@@ -33,7 +33,7 @@ use crate::{
 pub type Cells = [Option<Decoded>; 10];
 
 /// Position of `kind` in [`Cells`].
-pub fn index(kind: ComponentKind) -> usize {
+pub const fn index(kind: ComponentKind) -> usize {
     match kind {
         ComponentKind::Transform => 0,
         ComponentKind::Mesh => 1,
@@ -211,9 +211,7 @@ pub fn abi_bytes(value: &Decoded) -> Vec<u8> {
                 far,
                 ..Default::default()
             });
-            encode_camera(&projection)
-                .map(|c| bytemuck::bytes_of(&c).to_vec())
-                .unwrap_or_default()
+            encode_camera(&projection).map_or_default(|c| bytemuck::bytes_of(&c).to_vec())
         }
         Decoded::DirectionalLight {
             color: [r, g, b],

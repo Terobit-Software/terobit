@@ -23,3 +23,6 @@ ed25519-dalek.workspace = true
 # --dev: read dev directories and unsigned packs, and trust the insecure dev
 # root; --physics-debug: collider wireframes. never on in release builds
 dev = ["runtime_assets/dev", "dep:runtime_physics", "bevy/bevy_gizmos", "bevy/keyboard"]
+
+[lints]
+workspace = true

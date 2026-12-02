@@ -29,11 +29,15 @@
 //! after `SyncIn`, so a pile spawned, teleported or flown together in the
 //! last step is found before rapier pairs it
 
-use rapier3d::parry::bounding_volume::{Aabb, BoundingVolume};
-use rapier3d::parry::partitioning::{Bvh, BvhBuildStrategy, BvhWorkspace};
-use rapier3d::prelude::{
-    ActiveCollisionTypes, ColliderHandle, ColliderSet, InteractionGroups, RigidBodySet,
-    RigidBodyType,
+use rapier3d::{
+    parry::{
+        bounding_volume::{Aabb, BoundingVolume},
+        partitioning::{Bvh, BvhBuildStrategy, BvhWorkspace},
+    },
+    prelude::{
+        ActiveCollisionTypes, ColliderHandle, ColliderSet, InteractionGroups, RigidBodySet,
+        RigidBodyType,
+    },
 };
 use runtime_consts::physics::MAX_COLLIDER_PAIRS;
 
@@ -103,7 +107,7 @@ impl Levels {
 /// up to date in place, the way rapier keeps its broad phase, since
 /// rebuilding them every tick cost more than the step
 #[derive(Default)]
-pub(crate) struct CrowdIndex {
+pub struct CrowdIndex {
     fixed: Levels,
     /// a fixed collider (one with no body or a fixed body) was added,
     /// changed, moved or removed since the fixed trees were built
@@ -238,6 +242,10 @@ impl PhysicsWorld {
     /// colliders on awake bodies that overlap more than
     /// `MAX_COLLIDER_PAIRS` colliders at least their size, with how many
     /// they counted, in collider set order
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one sweep over the BVH levels with shared scratch state"
+    )]
     pub(crate) fn crowds(&mut self) -> Vec<(ColliderHandle, u32)> {
         let margin = self.rapier.integration_parameters.prediction_distance();
         let bodies = &self.rapier.bodies;
@@ -287,29 +295,30 @@ impl PhysicsWorld {
                 if index.slots.len() <= slot {
                     index.slots.resize(slot + 1, None);
                 }
-                let known = index.slots[slot].filter(|s| s.leaf.handle == handle);
+                let current = index.slots.get(slot).copied().flatten();
+                let known = current.filter(|s| s.leaf.handle == handle);
                 if rb.is_sleeping()
                     && let Some(known) = known
                 {
                     // it hasn't moved; a sleeping body that was changed or
                     // teleported is woken first
-                    index.slots[slot] = Some(Slot { seen: now, ..known });
+                    set_slot(&mut index.slots, slot, Some(Slot { seen: now, ..known }));
                     continue;
                 }
                 let Some(e) = entry(bodies, colliders, handle, margin) else {
                     continue;
                 };
                 let lvl = level(e.leaf.radius);
-                if let Some(old) = index.slots[slot]
+                if let Some(old) = current
                     && (old.level != lvl || known.is_none())
                     && let Some(tree) = index.moving.get_mut(old.level)
                 {
-                    tree.remove(slot as u32);
-                    changed[old.level] = true;
+                    tree.remove(bvh_id(slot));
+                    mark(&mut changed, old.level);
                 }
                 if let Some(tree) = index.moving.get_mut(lvl) {
-                    tree.insert_or_update_partially(e.aabb, slot as u32, 0.0);
-                    changed[lvl] = true;
+                    tree.insert_or_update_partially(e.aabb, bvh_id(slot), 0.0);
+                    mark(&mut changed, lvl);
                 }
                 let center = e.aabb.center().to_array();
                 let tolerance = drift(e.leaf.radius);
@@ -324,12 +333,16 @@ impl PhysicsWorld {
                     Some(k) if !recount => k.counted_at,
                     _ => center,
                 };
-                index.slots[slot] = Some(Slot {
-                    level: lvl,
-                    leaf: e.leaf,
-                    seen: now,
-                    counted_at,
-                });
+                set_slot(
+                    &mut index.slots,
+                    slot,
+                    Some(Slot {
+                        level: lvl,
+                        leaf: e.leaf,
+                        seen: now,
+                        counted_at,
+                    }),
+                );
                 if recount && !rb.is_sleeping() {
                     awake.push(Entry {
                         aabb: e.aabb.loosened(tolerance * 2.0),
@@ -339,19 +352,19 @@ impl PhysicsWorld {
             }
         }
         // colliders that went: despawned, or their body fixed now
-        for slot in 0..index.slots.len() {
-            if let Some(gone) = index.slots[slot]
+        for (slot, cell) in index.slots.iter_mut().enumerate() {
+            if let Some(gone) = *cell
                 && gone.seen != now
             {
                 if let Some(tree) = index.moving.get_mut(gone.level) {
-                    tree.remove(slot as u32);
-                    changed[gone.level] = true;
+                    tree.remove(bvh_id(slot));
+                    mark(&mut changed, gone.level);
                 }
-                index.slots[slot] = None;
+                *cell = None;
             }
         }
-        for (lvl, tree) in index.moving.iter_mut().enumerate() {
-            if changed[lvl] && !tree.is_empty() {
+        for (tree, &changed) in index.moving.iter_mut().zip(&changed) {
+            if changed && !tree.is_empty() {
                 tree.refit(&mut index.workspace);
             }
         }
@@ -365,6 +378,25 @@ impl PhysicsWorld {
         }
         crowded
     }
+}
+
+/// marks BVH level `level` as changed
+fn mark(changed: &mut [bool; LEVELS], level: usize) {
+    if let Some(flag) = changed.get_mut(level) {
+        *flag = true;
+    }
+}
+
+/// sets `slots[slot]`, which the caller has already grown to fit
+fn set_slot(slots: &mut [Option<Slot>], slot: usize, value: Option<Slot>) {
+    if let Some(cell) = slots.get_mut(slot) {
+        *cell = value;
+    }
+}
+
+/// a body slot as the BVH leaf id; slots are bounded by `MAX_MODULE_BODIES`
+fn bvh_id(slot: usize) -> u32 {
+    u32::try_from(slot).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

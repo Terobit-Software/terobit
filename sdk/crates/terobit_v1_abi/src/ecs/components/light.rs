@@ -16,8 +16,12 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct DirectionalLight {
+    /// red, green and blue, each from 0 to 1
     pub color: [f32; 3],
+    /// brightness, in lux
     pub illuminance: f32,
+    /// 1 to cast shadows, else 0
     pub shadows: u32,
 }
+/// the component id of [`DirectionalLight`]
 pub const DIRECTIONAL_LIGHT_COMPONENT_ID: u32 = 5;

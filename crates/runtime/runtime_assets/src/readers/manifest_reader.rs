@@ -1,19 +1,24 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
 use runtime_consts::pack::MODULE_EXTENSION;
 use serde::Deserialize;
 #[cfg(feature = "writer")]
 use snafu::OptionExt;
-use snafu::{ResultExt, Snafu, ensure};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use snafu::{ensure, ResultExt, Snafu};
 use tracing::{debug, warn};
 
 use crate::pack::{
-    Access, AssetHandle, HandleError, PathError, PhysicsSettingsError, PhysicsV1, Target,
-    validate_path,
+    validate_path, Access, AssetHandle, HandleError, PathError, PhysicsSettingsError, PhysicsV1,
+    Target,
 };
 #[cfg(feature = "writer")]
 use crate::pack::{AssetEntry, FileEntry, IndexRef, ManifestV1, ModuleEntry};
 
+/// a realm's source `manifest.toml`, as a pack is built or a dev directory is
+/// read from it
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestSource {
@@ -83,9 +88,10 @@ fn three_numbers<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<[f
     })
 }
 
+/// one side's assets and modules in the source manifest
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SideAssets {
+pub struct SideAssets {
     #[serde(default)]
     // btree instead of hashmap for determinism in builds
     assets: BTreeMap<String, String>,
@@ -97,30 +103,45 @@ pub(crate) struct SideAssets {
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum ManifestLoadError {
+    /// failed to read manifest file `path`
     #[snafu(display("failed to read manifest file `{}`", path.display()))]
     ReadFile {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: std::io::Error,
     },
 
+    /// manifest `path` isn't a regular file (a pipe, socket or device would
+    /// block or never end)
     #[snafu(display(
         "manifest `{}` isn't a regular file (a pipe, socket or device would block or never end)",
         path.display()
     ))]
-    NotAFile { path: PathBuf },
+    NotAFile {
+        /// the path involved
+        path: PathBuf,
+    },
 
+    /// manifest `path` is not a valid manifest, check its toml syntax, field
+    /// names and value types
     #[snafu(display(
         "manifest `{}` is not a valid manifest, check its toml syntax, field names and value types",
         path.display()
     ))]
     Parse {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         source: toml::de::Error,
     },
 
+    /// manifest `path` was parsed but failed validation
     #[snafu(display("manifest `{}` was parsed but failed validation", path.display()))]
     Invalid {
+        /// the path involved
         path: PathBuf,
+        /// the error underneath
         #[snafu(source(from(ManifestValidateError, Box::new)))]
         source: Box<ManifestValidateError>,
     },
@@ -130,45 +151,72 @@ pub enum ManifestLoadError {
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum ManifestValidateError {
+    /// `realm_id` is 0, but realm ids start at 1
     #[snafu(display("`realm_id` is 0, but realm ids start at 1"))]
     ZeroRealmId,
 
+    /// `owner_id` is 0, but owner ids start at 1
     #[snafu(display("`owner_id` is 0, but owner ids start at 1"))]
     ZeroOwnerId,
 
+    /// the \[physics\] table is out of range
     #[snafu(display("the [physics] table is out of range"))]
-    Physics { source: PhysicsSettingsError },
+    Physics {
+        /// the error underneath
+        source: PhysicsSettingsError,
+    },
 
+    /// asset id `id` in \[`table`] is not a valid handle
     #[snafu(display("asset id `{id}` in [{table}] is not a valid handle"))]
     InvalidHandle {
+        /// the table involved
         table: &'static str,
+        /// the id involved
         id: String,
+        /// the error underneath
         #[snafu(source(from(HandleError, Box::new)))]
         source: Box<HandleError>,
     },
 
+    /// `id` in \[`table`] points to `path`, which is not a valid pack path
     #[snafu(display("`{id}` in [{table}] points to `{path}`, which is not a valid pack path"))]
     InvalidPath {
+        /// the table involved
         table: &'static str,
+        /// the id involved
         id: String,
+        /// the path involved
         path: String,
+        /// the error underneath
         #[snafu(source(from(PathError, Box::new)))]
         source: Box<PathError>,
     },
 
+    /// `id` is declared in both the shared \[assets\] table and the side's own
+    /// assets table; a handle can only be declared once per side
     #[snafu(display(
         "`{id}` is declared in both [assets] and [{}.assets], a handle can only be declared once per side",
         side_table(*target)
     ))]
-    SharedAndSide { id: String, target: Target },
+    SharedAndSide {
+        /// the id involved
+        id: String,
+        /// the side, client or server, being read or built
+        target: Target,
+    },
 
+    /// `target` module `id` points to `path`, but modules must be
+    /// `MODULE_EXTENSION` files
     #[snafu(display(
         "{target:?} module `{id}` points to `{path}`, but modules must be `{}` files",
         MODULE_EXTENSION
     ))]
     ModuleNotWasm {
+        /// the id involved
         id: String,
+        /// the path involved
         path: String,
+        /// the side, client or server, being read or built
         target: Target,
     },
 }
@@ -177,31 +225,52 @@ pub enum ManifestValidateError {
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum ManifestSideError {
+    /// failed to read the size of `target` file `pack_path` at `full_path`,
+    /// check that it exists and is readable
     #[snafu(display(
         "failed to read the size of {target:?} file `{pack_path}` at `{}`, check that it exists and is readable",
         full_path.display()
     ))]
     FileMetadata {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the file's path inside the pack
         pack_path: String,
+        /// the file's full path on disk
         full_path: PathBuf,
-        source: crate::DevFileError,
+        /// the error underneath
+        #[snafu(source(from(crate::DevFileError, Box::new)))]
+        source: Box<crate::DevFileError>,
     },
 
+    /// `target` file `path` is referenced by an asset or module but missing
+    /// from the sorted file list, this is a bug in the pack writer
     #[snafu(display(
         "{target:?} file `{path}` is referenced by an asset or module but missing from the sorted file list, this is a bug in the pack writer"
     ))]
-    MissingFromFileList { target: Target, path: String },
+    MissingFromFileList {
+        /// the side, client or server, being read or built
+        target: Target,
+        /// the path involved
+        path: String,
+    },
 
+    /// `target` side has `count` files, but a pack can index at most `u32::MAX`
+    /// files
     #[snafu(display(
         "{target:?} side has {count} files, but a pack can index at most {} files",
         u32::MAX
     ))]
-    TooManyFiles { target: Target, count: usize },
+    TooManyFiles {
+        /// the side, client or server, being read or built
+        target: Target,
+        /// the count given
+        count: usize,
+    },
 }
 
 /// the manifest table a side's assets and modules live under
-fn side_table(target: Target) -> &'static str {
+const fn side_table(target: Target) -> &'static str {
     match target {
         Target::Client => "client",
         Target::Server => "server",
@@ -209,6 +278,12 @@ fn side_table(target: Target) -> &'static str {
 }
 
 impl ManifestSource {
+    /// reads and checks the manifest at `path`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ManifestLoadError`] if it can't be read or breaks a manifest
+    /// rule.
     #[tracing::instrument(skip_all, fields(manifest = %path.display()))]
     pub fn from_path(path: &std::path::Path) -> Result<Self, ManifestLoadError> {
         // checked before reading: reading a fifo blocks until something
@@ -229,7 +304,7 @@ impl ManifestSource {
 
         debug!("Converted str source to manifest successfully");
 
-        manifest.root = path.parent().map(Into::into).unwrap_or_default();
+        manifest.root = path.parent().map_or_default(Into::into);
         manifest.validate().context(InvalidSnafu { path })?;
 
         debug!(
@@ -293,33 +368,43 @@ impl ManifestSource {
         Ok(())
     }
 
-    pub fn get_realm_id(&self) -> &u64 {
+    /// the realm's id
+    #[must_use]
+    pub const fn get_realm_id(&self) -> &u64 {
         &self.realm_id
     }
 
-    pub fn get_owner_id(&self) -> &u64 {
+    /// the id of the user who owns the realm
+    #[must_use]
+    pub const fn get_owner_id(&self) -> &u64 {
         &self.owner_id
     }
 
-    pub fn get_pack_version(&self) -> &u32 {
+    /// the version of this content, bumped on every publish
+    #[must_use]
+    pub const fn get_pack_version(&self) -> &u32 {
         &self.pack_version
     }
 
     /// the realm's physics settings, already validated
+    #[must_use]
     pub fn get_physics(&self) -> PhysicsV1 {
         self.physics.into()
     }
 
-    pub fn get_assets(&self) -> &BTreeMap<String, String> {
+    /// assets both sides load, by id
+    #[must_use]
+    pub const fn get_assets(&self) -> &BTreeMap<String, String> {
         &self.assets
     }
 
     /// directory the manifest was read from, pack paths are relative to it
+    #[must_use]
     pub fn get_root(&self) -> &Path {
         &self.root
     }
 
-    fn side(&self, target: Target) -> &SideAssets {
+    const fn side(&self, target: Target) -> &SideAssets {
         match target {
             Target::Client => &self.client,
             Target::Server => &self.server,
@@ -401,7 +486,7 @@ impl ManifestSource {
                 .ok()
                 .context(MissingFromFileListSnafu { target, path })?;
             // fits, the file count was checked above
-            Ok(i as u32)
+            Ok(crate::convert::u32_of(i))
         };
 
         let mut assets = self
@@ -444,8 +529,12 @@ impl ManifestSource {
 
 #[cfg(test)]
 mod struct_tests {
+    use std::{
+        fmt::Write as _,
+        path::{Path, PathBuf},
+    };
+
     use super::*;
-    use std::path::{Path, PathBuf};
 
     fn example_manifest() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -541,13 +630,11 @@ mod struct_tests {
 
     #[test]
     fn rejects_unknown_top_level_field() {
-        assert!(
-            parse(
-                "unknown_field",
-                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\nextra = 1\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "unknown_field",
+            "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"free\"\nextra = 1\n",
+        )
+        .is_err());
     }
 
     #[test]
@@ -563,46 +650,38 @@ mod struct_tests {
 
     #[test]
     fn rejects_unknown_access_level() {
-        assert!(
-            parse(
-                "bad_access",
-                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"paid\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "bad_access",
+            "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"paid\"\n",
+        )
+        .is_err());
     }
 
     #[test]
     fn access_level_is_lowercase_only() {
-        assert!(
-            parse(
-                "uppercase_access",
-                "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"Free\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "uppercase_access",
+            "realm_id = 1\nowner_id = 1\npack_version = 1\naccess = \"Free\"\n",
+        )
+        .is_err());
     }
 
     #[test]
     fn rejects_missing_required_field() {
-        assert!(
-            parse(
-                "missing_field",
-                "realm_id = 1\nowner_id = 1\naccess = \"free\"\n"
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "missing_field",
+            "realm_id = 1\nowner_id = 1\naccess = \"free\"\n"
+        )
+        .is_err());
     }
 
     #[test]
     fn rejects_negative_id() {
-        assert!(
-            parse(
-                "negative_id",
-                "realm_id = -1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "negative_id",
+            "realm_id = -1\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
+        )
+        .is_err());
     }
 
     #[test]
@@ -627,31 +706,25 @@ mod struct_tests {
 
     #[test]
     fn rejects_zero_id() {
-        assert!(
-            parse(
-                "zero_realm_id",
-                "realm_id = 0\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
-            )
-            .is_err()
-        );
-        assert!(
-            parse(
-                "zero_owner_id",
-                "realm_id = 1\nowner_id = 0\npack_version = 1\naccess = \"free\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "zero_realm_id",
+            "realm_id = 0\nowner_id = 1\npack_version = 1\naccess = \"free\"\n",
+        )
+        .is_err());
+        assert!(parse(
+            "zero_owner_id",
+            "realm_id = 1\nowner_id = 0\npack_version = 1\naccess = \"free\"\n",
+        )
+        .is_err());
     }
 
     #[test]
     fn rejects_pack_version_over_u32() {
-        assert!(
-            parse(
-                "big_pack_version",
-                "realm_id = 1\nowner_id = 1\npack_version = 4294967296\naccess = \"free\"\n",
-            )
-            .is_err()
-        );
+        assert!(parse(
+            "big_pack_version",
+            "realm_id = 1\nowner_id = 1\npack_version = 4294967296\naccess = \"free\"\n",
+        )
+        .is_err());
     }
 
     #[test]
@@ -936,7 +1009,9 @@ mod struct_tests {
             match c {
                 '"' => out.push_str("\\\""),
                 '\\' => out.push_str("\\\\"),
-                c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c if c.is_control() => {
+                    let _ = write!(out, "\\u{:04x}", c as u32);
+                }
                 c => out.push(c),
             }
         }
@@ -987,7 +1062,7 @@ mod struct_tests {
         let mut text = format!("{HEADER}[assets]\n");
         for i in 0..5_000 {
             // every other asset shares a file
-            text.push_str(&format!("\"self:a{i}\" = \"files/f{}.bin\"\n", i / 2));
+            let _ = writeln!(text, "\"self:a{i}\" = \"files/f{}.bin\"", i / 2);
         }
         let manifest = parse("many", &text).unwrap();
         assert_eq!(manifest.assets_for(Target::Client).count(), 5_000);

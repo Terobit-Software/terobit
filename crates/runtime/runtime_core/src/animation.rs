@@ -3,6 +3,7 @@ use bevy::{
     app::{PluginGroup, PluginGroupBuilder},
 };
 
+/// bevy's animation plugins, as the runtime uses them
 pub struct RuntimeAnimationPlugins;
 
 impl PluginGroup for RuntimeAnimationPlugins {

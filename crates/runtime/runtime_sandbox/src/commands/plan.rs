@@ -26,7 +26,7 @@ use terobit_v1_abi::{
         STATUS_UNKNOWN_COMPONENT, STATUS_UNKNOWN_HANDLE, STATUS_UNKNOWN_OPCODE,
         STATUS_WRONG_HANDLE_STATE,
     },
-    handles::{HANDLE_LEN, Handle},
+    handles::{Handle, HANDLE_LEN},
 };
 
 use crate::{
@@ -59,81 +59,130 @@ pub enum Step {
 #[derive(Debug, Snafu)]
 #[snafu(visibility(pub(crate)))]
 pub enum RecordError {
+    /// unknown opcode `opcode`
     #[snafu(display("unknown opcode {opcode}"))]
-    UnknownOpcode { opcode: Opcode },
+    UnknownOpcode {
+        /// the command's opcode
+        opcode: Opcode,
+    },
 
+    /// payload is `len` bytes, too short to hold a `HANDLE_LEN` byte handle
     #[snafu(display("payload is {len} bytes, too short to hold a {HANDLE_LEN} byte handle"))]
-    MissingHandle { len: usize },
+    MissingHandle {
+        /// length in bytes
+        len: usize,
+    },
 
+    /// despawn payload is `len` bytes, expected exactly a `HANDLE_LEN` byte
+    /// handle
     #[snafu(display(
         "despawn payload is {len} bytes, expected exactly a {HANDLE_LEN} byte handle"
     ))]
-    WrongLength { len: usize },
+    WrongLength {
+        /// length in bytes
+        len: usize,
+    },
 
+    /// names handle {{ slot: `slot`, generation: `generation` }}
     #[snafu(display("names handle {{ slot: {slot}, generation: {generation} }}"))]
     BadHandle {
+        /// the slot involved
         slot: u32,
+        /// the handle's generation
         generation: u32,
+        /// the error underneath
         source: HandleError,
     },
 
+    /// handle {{ slot: `slot`, generation: `generation` }} is `state` at this
+    /// point in the buffer, expected it to be `expected`
     #[snafu(display(
         "handle {{ slot: {slot}, generation: {generation} }} is {state} at this point in the buffer, expected it to be {expected}"
     ))]
     WrongState {
+        /// the slot involved
         slot: u32,
+        /// the handle's generation
         generation: u32,
+        /// the state found
         state: &'static str,
+        /// what was expected
         expected: &'static str,
     },
 
+    /// handle {{ slot: `slot`, generation: `generation` }} is bound to
+    /// `entity`, which no longer exists
     #[snafu(display(
         "handle {{ slot: {slot}, generation: {generation} }} is bound to {entity}, which no longer exists"
     ))]
     EntityGone {
+        /// the slot involved
         slot: u32,
+        /// the handle's generation
         generation: u32,
+        /// the entity involved
         entity: Entity,
     },
 
+    /// bad component list
     #[snafu(display("bad component list"))]
-    BadComponents { source: DecodeComponentsError },
+    BadComponents {
+        /// the error underneath
+        source: DecodeComponentsError,
+    },
 
+    /// handle {{ slot: `slot`, generation: `generation` }} is a read-only
+    /// handle to an entity the module doesn't own
     #[snafu(display(
         "handle {{ slot: {slot}, generation: {generation} }} is a read-only handle to an entity the module doesn't own"
     ))]
-    ReadOnly { slot: u32, generation: u32 },
+    ReadOnly {
+        /// the slot involved
+        slot: u32,
+        /// the handle's generation
+        generation: u32,
+    },
 
+    /// the module would own more than `cap` `what`: `had` before this buffer,
+    /// `more` more by this record
     #[snafu(display(
         "the module would own more than {cap} {what}: {had} before this buffer, {more} more by this record"
     ))]
     LimitReached {
+        /// what was being read or allocated
         what: &'static str,
+        /// the most allowed
         cap: u32,
+        /// how many were held before
         had: u32,
+        /// how many more the batch asked for
         more: i64,
     },
 
+    /// all modules together would own more than `cap` `what`: `had` before this
+    /// buffer, `more` more by this record
     #[snafu(display(
         "all modules together would own more than {cap} {what}: {had} before this buffer, {more} more by this record"
     ))]
     WorldLimitReached {
+        /// what was being read or allocated
         what: &'static str,
+        /// the most allowed
         cap: u32,
+        /// how many were held before
         had: u32,
+        /// how many more the batch asked for
         more: i64,
     },
 }
 
 impl RecordError {
     /// The `STATUS_*` code the guest sees.
-    pub fn code(&self) -> u32 {
+    pub const fn code(&self) -> u32 {
         match self {
-            RecordError::UnknownOpcode { .. } => STATUS_UNKNOWN_OPCODE,
-            RecordError::MissingHandle { .. } | RecordError::WrongLength { .. } => {
-                STATUS_BAD_PAYLOAD
-            }
-            RecordError::BadHandle { source, .. } => match source {
+            Self::UnknownOpcode { .. } => STATUS_UNKNOWN_OPCODE,
+            Self::MissingHandle { .. } | Self::WrongLength { .. } => STATUS_BAD_PAYLOAD,
+            Self::BadHandle { source, .. } => match source {
                 HandleError::UnknownSlot { .. } => STATUS_UNKNOWN_HANDLE,
                 HandleError::StaleGeneration { .. } => STATUS_STALE_HANDLE,
                 HandleError::WrongState { .. }
@@ -141,13 +190,11 @@ impl RecordError {
                 | HandleError::SlotSpaceExhausted
                 | HandleError::ForeignCapReached { .. } => STATUS_WRONG_HANDLE_STATE,
             },
-            RecordError::WrongState { .. } => STATUS_WRONG_HANDLE_STATE,
-            RecordError::ReadOnly { .. } => STATUS_READ_ONLY_HANDLE,
-            RecordError::EntityGone { .. } => STATUS_ENTITY_GONE,
-            RecordError::LimitReached { .. } | RecordError::WorldLimitReached { .. } => {
-                STATUS_LIMIT_REACHED
-            }
-            RecordError::BadComponents { source } => match source {
+            Self::WrongState { .. } => STATUS_WRONG_HANDLE_STATE,
+            Self::ReadOnly { .. } => STATUS_READ_ONLY_HANDLE,
+            Self::EntityGone { .. } => STATUS_ENTITY_GONE,
+            Self::LimitReached { .. } | Self::WorldLimitReached { .. } => STATUS_LIMIT_REACHED,
+            Self::BadComponents { source } => match source {
                 DecodeComponentsError::UnknownComponent { .. } => STATUS_UNKNOWN_COMPONENT,
                 DecodeComponentsError::MalformedIds { .. } => STATUS_BAD_PAYLOAD,
                 _ => STATUS_BAD_COMPONENT,
@@ -176,11 +223,11 @@ enum View {
 }
 
 impl View {
-    fn name(self) -> &'static str {
+    const fn name(self) -> &'static str {
         match self {
-            View::Table(state) => state.name(),
-            View::Spawned => "spawned earlier in the buffer",
-            View::Freed => "despawned earlier in the buffer",
+            Self::Table(state) => state.name(),
+            Self::Spawned => "spawned earlier in the buffer",
+            Self::Freed => "despawned earlier in the buffer",
         }
     }
 }
@@ -216,7 +263,7 @@ impl Count {
         &mut self,
         world: &World,
         module: ModuleId,
-        cap: Cap,
+        cap: &Cap,
     ) -> Result<(), RecordError> {
         let (had, all) = *self
             .had
@@ -297,13 +344,13 @@ impl<'a> Planner<'a> {
             return *physics;
         }
         match self.table.check(handle) {
-            Ok(SlotState::Bound(entity)) => match self.world.get_entity(entity) {
-                Ok(entity) => Physics {
+            Ok(SlotState::Bound(entity)) => self.world.get_entity(entity).map_or_else(
+                |_| Physics::default(),
+                |entity| Physics {
                     body: entity.contains::<PhysicsBody>(),
                     collider: entity.contains::<PhysicsCollider>(),
                 },
-                Err(_) => Physics::default(),
-            },
+            ),
             _ => Physics::default(),
         }
     }
@@ -323,7 +370,7 @@ impl<'a> Planner<'a> {
                     self.bodies.add::<PhysicsBody>(
                         self.world,
                         self.module,
-                        Cap {
+                        &Cap {
                             what: "rigid bodies",
                             module: MAX_MODULE_BODIES,
                             world: MAX_WORLD_MODULE_BODIES,
@@ -335,7 +382,7 @@ impl<'a> Planner<'a> {
                     self.colliders.add::<PhysicsCollider>(
                         self.world,
                         self.module,
-                        Cap {
+                        &Cap {
                             what: "colliders",
                             module: MAX_MODULE_COLLIDERS,
                             world: MAX_WORLD_MODULE_COLLIDERS,
@@ -402,7 +449,7 @@ impl<'a> Planner<'a> {
 
     /// The error for a record that found `handle` in `view`. A foreign
     /// handle is never in the state a command needs, and gets its own error.
-    fn wrong(handle: Handle, view: View, expected: &'static str) -> RecordError {
+    const fn wrong(handle: Handle, view: View, expected: &'static str) -> RecordError {
         if let View::Table(SlotState::Foreign(_)) = view {
             return RecordError::ReadOnly {
                 slot: handle.slot,
@@ -443,10 +490,10 @@ impl<'a> Planner<'a> {
             view => return Err(Self::wrong(handle, view, "bound")),
         }
         self.count_despawn(handle);
-        let freed = match handle.generation.checked_add(1) {
-            Some(generation) => (generation, View::Freed),
-            None => (handle.generation, View::Table(SlotState::Retired)),
-        };
+        let freed = handle.generation.checked_add(1).map_or(
+            (handle.generation, View::Table(SlotState::Retired)),
+            |generation| (generation, View::Freed),
+        );
         self.overlay.insert(handle.slot, freed);
         Ok(())
     }
@@ -474,7 +521,7 @@ impl<'a> Planner<'a> {
 }
 
 /// Splits a payload into its leading handle and the rest.
-pub fn split_handle(payload: &[u8]) -> Result<(Handle, &[u8]), RecordError> {
+pub const fn split_handle(payload: &[u8]) -> Result<(Handle, &[u8]), RecordError> {
     match payload.split_first_chunk::<HANDLE_LEN>() {
         Some((handle, rest)) => Ok((Handle::from_le_bytes(*handle), rest)),
         None => Err(RecordError::MissingHandle { len: payload.len() }),

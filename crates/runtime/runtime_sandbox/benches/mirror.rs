@@ -13,20 +13,39 @@
 //!
 //! `cargo bench -p runtime_sandbox --bench mirror`
 
+#![allow(
+    missing_docs,
+    reason = "criterion_main! generates an undocumented main"
+)]
+#![allow(clippy::print_stderr, reason = "a bench reports progress on stderr")]
+#![allow(clippy::panic, reason = "a bench aborts on a broken fixture")]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::too_many_lines,
+    reason = "a table-driven test reads best as one function"
+)]
+
 use std::time::{Duration, Instant};
 
 use bevy::{
     ecs::{entity::Entity, world::World},
     transform::components::Transform,
 };
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use runtime_sandbox::{
-    HostState, bench_support, direct,
-    mirror::{ModuleView, sync_mirrors, vec_guest::VecGuest, writeback_mirrors},
+    bench_support, direct,
+    mirror::{sync_mirrors, vec_guest::VecGuest, writeback_mirrors, ModuleView},
+    HostState,
 };
 use terobit_v1_abi::ecs::{
     components::transform::{self, TRANSFORM_COMPONENT_ID},
-    direct::{ACCESS_WRITE, QueryTerm},
+    direct::{QueryTerm, ACCESS_WRITE},
     mirror::dirty_words,
 };
 
@@ -41,20 +60,20 @@ enum Scenario {
 }
 
 impl Scenario {
-    fn name(self) -> &'static str {
+    const fn name(self) -> &'static str {
         match self {
-            Scenario::Read => "read",
-            Scenario::All => "all",
-            Scenario::OnePercent => "1%",
+            Self::Read => "read",
+            Self::All => "all",
+            Self::OnePercent => "1%",
         }
     }
 
     /// Whether row or entity `i` takes part.
-    fn picks(self, i: usize) -> bool {
+    const fn picks(self, i: usize) -> bool {
         match self {
-            Scenario::Read => false,
-            Scenario::All => true,
-            Scenario::OnePercent => i % 100 == 0,
+            Self::Read => false,
+            Self::All => true,
+            Self::OnePercent => i.is_multiple_of(100),
         }
     }
 }
@@ -147,10 +166,7 @@ fn mirror(c: &mut Criterion) {
         let mut guest = VecGuest::new(64);
         let header = {
             let (_, _, queries, _) = s.state.parts_mut();
-            let terms = queries
-                .terms(s.query)
-                .map(<[_]>::to_vec)
-                .unwrap_or_default();
+            let terms = queries.terms(s.query).map_or_default(<[_]>::to_vec);
             guest.add_mirror(s.query, &terms)
         };
         {
@@ -177,7 +193,7 @@ fn mirror(c: &mut Criterion) {
                             total += start.elapsed();
                         }
                         total
-                    })
+                    });
                 },
             );
             group.bench_function(
@@ -192,7 +208,7 @@ fn mirror(c: &mut Criterion) {
                             total += start.elapsed();
                         }
                         total
-                    })
+                    });
                 },
             );
         }
@@ -249,7 +265,7 @@ fn direct(c: &mut Criterion) {
                                         at,
                                         len,
                                     ));
-                                    if let Scenario::All = scenario {
+                                    if matches!(scenario, Scenario::All) {
                                         ok(direct::set_range(
                                             queries,
                                             &mut s.world,
@@ -298,7 +314,7 @@ fn direct(c: &mut Criterion) {
                         total += start.elapsed();
                     }
                     total
-                })
+                });
             });
         }
     }
@@ -413,7 +429,7 @@ fn direct_wasm(c: &mut Criterion) {
                         assert_eq!(code, 0, "{export} failed");
                     }
                     total
-                })
+                });
             });
         }
     }

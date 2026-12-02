@@ -6,7 +6,7 @@ pub use archive::*;
 
 mod pread;
 
-pub(crate) mod dev_files;
+pub mod dev_files;
 pub use dev_files::DevFileError;
 
 mod signature;
@@ -27,7 +27,13 @@ pub use manifest_reader::*;
 mod golden_tests;
 
 #[cfg(feature = "fuzzing")]
+#[allow(
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "fuzz harness: a panic is how a found bug is reported"
+)]
 pub mod fuzz;
 
-#[cfg(all(test, feature = "writer"))]
+#[cfg(test)]
+#[cfg(feature = "writer")]
 mod example_tests;

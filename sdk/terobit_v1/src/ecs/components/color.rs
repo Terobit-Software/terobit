@@ -9,6 +9,7 @@ use crate::ecs::components::{Component, ComponentId};
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Color {
+    /// red, green, blue and alpha, each from 0 to 1
     pub rgba: [f32; 4],
 }
 
@@ -17,15 +18,19 @@ impl Component for Color {
 }
 
 impl Color {
+    /// opaque white
     pub const WHITE: Self = Self::rgb(1.0, 1.0, 1.0);
+    /// opaque black
     pub const BLACK: Self = Self::rgb(0.0, 0.0, 0.0);
 
     /// An opaque color.
+    #[must_use]
     pub const fn rgb(red: f32, green: f32, blue: f32) -> Self {
         Self::rgba(red, green, blue, 1.0)
     }
 
     /// A color with `alpha` opacity.
+    #[must_use]
     pub const fn rgba(red: f32, green: f32, blue: f32, alpha: f32) -> Self {
         Self {
             rgba: [red, green, blue, alpha],

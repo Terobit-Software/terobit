@@ -45,15 +45,25 @@ use crate::handles::Handle;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct QueryRequest {
+    /// where the ray starts or the shape is, in world space
     pub position: [f32; 3],
+    /// the shape's rotation as a quaternion, x, y, z, w
     pub rotation: [f32; 4],
+    /// the direction of a ray or cast
     pub direction: [f32; 3],
+    /// how far a ray or cast goes, in meters
     pub max_distance: f32,
+    /// the shape of a cast or overlap, as in a collider
     pub shape: u32,
+    /// the shape's sizes, as in a collider; unused parts 0
     pub size: [f32; 3],
+    /// the query's collision groups
     pub memberships: u32,
+    /// the collision groups it hits
     pub filter: u32,
+    /// `QUERY_FLAG_*` bits
     pub flags: u32,
+    /// with [`QUERY_FLAG_EXCLUDE`], an entity never hit
     pub exclude: Handle,
 }
 
@@ -86,10 +96,16 @@ pub const QUERY_FLAG_ALL: u32 = (1 << 3) - 1;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct QueryHit {
+    /// the entity hit
     pub handle: Handle,
+    /// `HIT_*` bits
     pub flags: u32,
+    /// where it was hit, in world space; an overlap gives the collider's center
     pub point: [f32; 3],
+    /// the outward surface normal, in world space; zero for overlaps and hits
+    /// at distance 0
     pub normal: [f32; 3],
+    /// meters along the ray or cast; 0 for overlaps
     pub distance: f32,
 }
 
@@ -115,17 +131,20 @@ pub const MAX_RAY_LENGTH: f32 = 10_000.0;
 /// The request or the output buffer is outside guest memory, or a length is
 /// negative.
 pub const QUERY_OUT_OF_BOUNDS: i32 = -1;
-/// The request has a value the HOST refuses: not finite, a zero direction or
-/// rotation, a distance out of range, an unknown shape, a bad shape size, a
-/// non-zero unused size, an unknown flag, or an exclude handle that names no
-/// entity.
+/// The request has a value the HOST refuses
+///
+/// not finite, a zero direction or rotation, a distance out of range, an
+/// unknown shape, a bad shape size, a non-zero unused size, an unknown flag, or
+/// an exclude handle that names no entity.
 pub const QUERY_BAD_REQUEST: i32 = -2;
 /// The output buffer can't hold even one [`QueryHit`].
 pub const QUERY_BUFFER_TOO_SMALL: i32 = -3;
-/// The module already made [`MAX_PHYSICS_QUERIES_PER_STAGE`] queries this
-/// stage, or its queries this stage reached more than 16,384 colliders
-/// (every collider whose bounding box a ray or shape crosses counts, hit or
-/// not). Calls fail until the next stage.
+/// The module already made [`MAX_PHYSICS_QUERIES_PER_STAGE`] queries this stage
+///
+/// or its queries this stage reached more than 16,384 colliders (every collider
+/// whose bounding box a ray or shape crosses counts, hit or not).
+///
+/// Calls fail until the next stage.
 pub const QUERY_LIMIT_REACHED: i32 = -4;
 /// There is no physics in this runtime, or the call came from outside a
 /// stage.

@@ -2,7 +2,7 @@ use terobit_v1_abi::ecs::components::velocity::{
     MAX_ANGULAR_SPEED, MAX_LINEAR_SPEED, VELOCITY_COMPONENT_ID,
 };
 
-use crate::ecs::components::{Component, ComponentId, physics_math::clamp_length};
+use crate::ecs::components::{physics_math::clamp_length, Component, ComponentId};
 
 /// A body's velocity: linear in m/s, angular in rad/s around each world axis.
 ///
@@ -26,11 +26,15 @@ impl Component for Velocity {
 }
 
 impl Velocity {
+    /// not moving or turning
     pub const ZERO: Self = Self {
         linear: [0.0; 3],
         angular: [0.0; 3],
     };
 
+    /// moving at `linear` m/s and turning at `angular` rad/s, each clamped to
+    /// its max speed
+    #[must_use]
     pub fn new(linear: [f32; 3], angular: [f32; 3]) -> Self {
         Self {
             linear: clamp_length(linear, MAX_LINEAR_SPEED),
@@ -39,22 +43,29 @@ impl Velocity {
     }
 
     /// Moving at `linear`, not spinning.
+    #[must_use]
     pub fn linear(linear: [f32; 3]) -> Self {
         Self::new(linear, [0.0; 3])
     }
 
-    pub fn linear_velocity(&self) -> [f32; 3] {
+    /// movement, in m/s
+    #[must_use]
+    pub const fn linear_velocity(&self) -> [f32; 3] {
         self.linear
     }
 
-    pub fn angular_velocity(&self) -> [f32; 3] {
+    /// turning, in rad/s about each axis
+    #[must_use]
+    pub const fn angular_velocity(&self) -> [f32; 3] {
         self.angular
     }
 
+    /// sets the movement, clamped to `MAX_LINEAR_SPEED`
     pub fn set_linear(&mut self, linear: [f32; 3]) {
         self.linear = clamp_length(linear, MAX_LINEAR_SPEED);
     }
 
+    /// sets the turning, clamped to `MAX_ANGULAR_SPEED`
     pub fn set_angular(&mut self, angular: [f32; 3]) {
         self.angular = clamp_length(angular, MAX_ANGULAR_SPEED);
     }

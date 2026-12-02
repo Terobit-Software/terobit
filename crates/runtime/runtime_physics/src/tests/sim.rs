@@ -1,6 +1,15 @@
 //! bodies and colliders through the sync: landing, teleports, removal, leaks,
 //! determinism, the tick cap and interpolation
 
+#![allow(
+    clippy::cast_precision_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+#![allow(
+    clippy::suboptimal_flops,
+    reason = "expected values are written as the formula they check"
+)]
+
 use std::time::Duration;
 
 use bevy_app::{App, FixedUpdate};
@@ -127,15 +136,13 @@ fn a_collider_without_a_body_is_a_fixed_floor() {
     assert!((transform(&app, cube).translation.y - 2.5).abs() < 0.01);
     assert_eq!(transform(&app, floor).translation.y, 1.5);
     let handle = physics(&app).collider_handle(floor).unwrap();
-    assert!(
-        physics(&app)
-            .rapier()
-            .colliders
-            .get(handle)
-            .unwrap()
-            .parent()
-            .is_none()
-    );
+    assert!(physics(&app)
+        .rapier()
+        .colliders
+        .get(handle)
+        .unwrap()
+        .parent()
+        .is_none());
 
     // moving its Transform moves it; the cube falls with it once woken
     set_transform(&mut app, floor, |t| t.translation.y = 0.5);
@@ -504,7 +511,7 @@ fn removing_just_the_collider_keeps_the_body() {
     // removed at once, not on the next tick
     assert_eq!(physics(&app).collider_handle(cube), None);
     assert!(physics(&app).rapier().colliders.get(collider).is_none());
-    assert!(rapier_body(&app, cube).colliders().is_empty());
+    assert_eq!(rapier_body(&app, cube).colliders(), []);
     assert_consistent(&mut app);
     // a body without a collider has no mass, so rapier's gravity, a force
     // proportional to mass, doesn't move it
@@ -745,7 +752,12 @@ fn a_stalled_frame_runs_at_most_four_ticks() {
                 "{rate} Hz"
             );
             // the rest of the second was dropped: the game slowed down
-            let advanced = app.world().resource::<Time<Virtual>>().elapsed() - before;
+            let advanced = app
+                .world()
+                .resource::<Time<Virtual>>()
+                .elapsed()
+                .checked_sub(before)
+                .unwrap();
             let timestep = Duration::from_secs(1) / rate;
             assert_eq!(
                 advanced,
@@ -888,7 +900,7 @@ fn a_write_survives_interpolation_and_teleports() {
     }
     // a module writes it in Update, after this frame's ticks
     set_transform(&mut app, cube, |t| {
-        t.translation = Vec3::new(7.0, 50.0, 0.0)
+        t.translation = Vec3::new(7.0, 50.0, 0.0);
     });
     // the next frame's ticks teleport it before interpolation would run
     app.update();

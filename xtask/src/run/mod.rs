@@ -23,18 +23,22 @@ pub enum RunBuildCommand {
 /// a `run` or `runbuild` task failed
 #[derive(Debug, Snafu)]
 pub enum RunError {
+    /// failed to run the client
     #[snafu(display("failed to run the client"))]
-    Client { source: client::ClientError },
+    Client {
+        /// the error underneath
+        source: client::ClientError,
+    },
 }
 
 pub fn run(command: RunCommand) -> Result<(), RunError> {
     match command {
-        RunCommand::Client(args) => client::run(args).context(ClientSnafu),
+        RunCommand::Client(args) => client::run(&args).context(ClientSnafu),
     }
 }
 
 pub fn run_build(command: RunBuildCommand) -> Result<(), RunError> {
     match command {
-        RunBuildCommand::Client(args) => client::run_build(args).context(ClientSnafu),
+        RunBuildCommand::Client(args) => client::run_build(&args).context(ClientSnafu),
     }
 }

@@ -11,13 +11,17 @@
 //! cargo run --profile release-dev -p runtime_physics --example spike --features rapier3d/enhanced-determinism
 //! ```
 
+#![allow(
+    clippy::print_stdout,
+    reason = "an example reports its results on stdout"
+)]
+
 mod common;
 
 use std::time::Instant;
 
+use common::{Shape, BODIES, GROUND_HALF_EXTENTS, GROUND_Y, STEPS};
 use rapier3d::prelude::*;
-
-use common::{BODIES, GROUND_HALF_EXTENTS, GROUND_Y, STEPS, Shape};
 
 fn build_world() -> PhysicsWorld {
     let mut world = PhysicsWorld::default();

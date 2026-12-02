@@ -1,6 +1,14 @@
 //! DIRECT queries driven through the same functions the crosspoints call:
 //! registration, binding, every access call, and their bounds.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use terobit_v1_abi::{
     ecs::{
         components::{
@@ -10,12 +18,12 @@ use terobit_v1_abi::{
             mesh::{self, MESH_COMPONENT_ID, MESH_SHAPE_CUBOID, MESH_SHAPE_SPHERE},
         },
         direct::{
-            ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT, DIRECT_BAD_LENGTH,
-            DIRECT_BAD_TERM, DIRECT_CONFLICTING_ACCESS, DIRECT_DUPLICATE_COMPONENT,
-            DIRECT_NOT_IN_QUERY, DIRECT_NOT_WRITABLE, DIRECT_OK, DIRECT_OUT_OF_BOUNDS,
-            DIRECT_RANGE_TOO_LARGE, DIRECT_ROW_GONE, DIRECT_ROW_OUT_OF_RANGE, DIRECT_STALE_VIEW,
-            DIRECT_TOO_MANY_QUERIES, DIRECT_UNKNOWN_COMPONENT, DIRECT_UNKNOWN_QUERY,
-            MAX_MODULE_QUERIES, MAX_QUERY_TERMS, MAX_RANGE_ROWS, QueryTerm,
+            QueryTerm, ACCESS_READ, ACCESS_WITH, ACCESS_WRITE, DIRECT_BAD_COMPONENT,
+            DIRECT_BAD_LENGTH, DIRECT_BAD_TERM, DIRECT_CONFLICTING_ACCESS,
+            DIRECT_DUPLICATE_COMPONENT, DIRECT_NOT_IN_QUERY, DIRECT_NOT_WRITABLE, DIRECT_OK,
+            DIRECT_OUT_OF_BOUNDS, DIRECT_RANGE_TOO_LARGE, DIRECT_ROW_GONE, DIRECT_ROW_OUT_OF_RANGE,
+            DIRECT_STALE_VIEW, DIRECT_TOO_MANY_QUERIES, DIRECT_UNKNOWN_COMPONENT,
+            DIRECT_UNKNOWN_QUERY, MAX_MODULE_QUERIES, MAX_QUERY_TERMS, MAX_RANGE_ROWS,
         },
     },
     handles::HANDLE_LEN,
@@ -567,11 +575,12 @@ fn set_validates_like_spawn_and_respects_access() {
         ],
     );
     assert_eq!(bind(&mut h, q), 1);
-    let before = *h
+    let before = h
         .world
         .entity(entity)
         .get::<Transform>()
-        .unwrap_or(&Transform::default());
+        .copied()
+        .unwrap_or_default();
 
     let nan = abi_transform([f32::NAN, 0.0, 0.0]);
     let zero_quat = transform::Transform {

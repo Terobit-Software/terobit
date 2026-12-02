@@ -32,7 +32,7 @@ use runtime_physics::{
     BodyKind, ColliderShape, CollisionGroups, LockedAxes, PhysicsBody, PhysicsCollider,
     PhysicsExternalForce, PhysicsExternalImpulse, PhysicsValueError, PhysicsVelocity,
 };
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::ecs::components::{
     body::{
         self, BODY_KIND_DYNAMIC, BODY_KIND_FIXED, BODY_KIND_KINEMATIC_POSITION,
@@ -87,50 +87,102 @@ mod same_limits {
 
 #[derive(Debug, Snafu)]
 pub enum DecodeComponentsError {
+    /// malformed component record at byte `offset`
     #[snafu(display("malformed component record at byte {offset}"))]
-    Malformed { offset: usize },
+    Malformed {
+        /// offset in bytes
+        offset: usize,
+    },
 
+    /// component `id` expected `expected` bytes, got `got`
     #[snafu(display("component {id} expected {expected} bytes, got {got}"))]
     WrongSize {
+        /// the id involved
         id: u32,
+        /// what was expected
         expected: usize,
+        /// what was given
         got: usize,
     },
 
+    /// component `id` has non-finite or degenerate transform values
     #[snafu(display("component {id} has non-finite or degenerate transform values"))]
-    InvalidTransform { id: u32 },
+    InvalidTransform {
+        /// the id involved
+        id: u32,
+    },
 
+    /// component `id` has unknown mesh shape `shape`
     #[snafu(display("component {id} has unknown mesh shape {shape}"))]
-    UnknownMeshShape { id: u32, shape: u32 },
+    UnknownMeshShape {
+        /// the id involved
+        id: u32,
+        /// the shape involved
+        shape: u32,
+    },
 
+    /// component `id` (`name`) has out of range values
     #[snafu(display("component {id} ({name}) has out of range values"))]
-    OutOfRange { id: u32, name: &'static str },
+    OutOfRange {
+        /// the id involved
+        id: u32,
+        /// the name involved
+        name: &'static str,
+    },
 
+    /// unknown component id `id`
     #[snafu(display("unknown component id {id}"))]
-    UnknownComponent { id: u32 },
+    UnknownComponent {
+        /// the id involved
+        id: u32,
+    },
 
+    /// component id list is `len` bytes, not a whole number of 4 byte ids
     #[snafu(display("component id list is {len} bytes, not a whole number of 4 byte ids"))]
-    MalformedIds { len: usize },
+    MalformedIds {
+        /// length in bytes
+        len: usize,
+    },
 
+    /// component `id` has unknown `field` `value`
     #[snafu(display("component {id} has unknown {field} {value}"))]
     UnknownTag {
+        /// the id involved
         id: u32,
+        /// the field involved
         field: &'static str,
+        /// the rejected value
         value: u32,
     },
 
+    /// component `id` has `field` `value`, which sets bits it may not
     #[snafu(display("component {id} has {field} {value:#x}, which sets bits it may not"))]
     BadBits {
+        /// the id involved
         id: u32,
+        /// the field involved
         field: &'static str,
+        /// the rejected value
         value: u32,
     },
 
+    /// component `id` has size[`index`] set, which its shape doesn't use
     #[snafu(display("component {id} has size[{index}] set, which its shape doesn't use"))]
-    UnusedSize { id: u32, index: usize },
+    UnusedSize {
+        /// the id involved
+        id: u32,
+        /// the index involved
+        index: usize,
+    },
 
+    /// component `id` has a physics value that isn't allowed
     #[snafu(display("component {id} has a physics value that isn't allowed"))]
-    Physics { id: u32, source: PhysicsValueError },
+    Physics {
+        /// the id involved
+        id: u32,
+        /// the error underneath
+        source: PhysicsValueError,
+    },
 }
 
 /// One component decoded and checked, ready to insert. Holds no assets, so
@@ -167,13 +219,10 @@ fn write_physics<
     value: T,
 ) -> bool {
     use bevy::ecs::change_detection::DetectChangesMut;
-    match entity.get_mut::<T>() {
-        Some(mut current) => {
-            current.set_if_neq(value);
-            true
-        }
-        None => false,
-    }
+    entity.get_mut::<T>().is_some_and(|mut current| {
+        current.set_if_neq(value);
+        true
+    })
 }
 
 impl Decoded {
@@ -183,19 +232,19 @@ impl Decoded {
     /// aspect ratio, a light's shadow settings) are kept.
     pub fn write(self, entity: &mut EntityWorldMut) -> bool {
         match self {
-            Decoded::Transform(t) => match entity.get_mut::<Transform>() {
+            Self::Transform(t) => match entity.get_mut::<Transform>() {
                 Some(mut current) => *current = t,
                 None => return false,
             },
-            Decoded::Mesh(shape) => match entity.get_mut::<ModuleMesh>() {
+            Self::Mesh(shape) => match entity.get_mut::<ModuleMesh>() {
                 Some(mut current) => current.0 = shape,
                 None => return false,
             },
-            Decoded::Color(rgba) => match entity.get_mut::<ModuleColor>() {
+            Self::Color(rgba) => match entity.get_mut::<ModuleColor>() {
                 Some(mut current) => current.0 = rgba,
                 None => return false,
             },
-            Decoded::Camera { fov_y, near, far } => {
+            Self::Camera { fov_y, near, far } => {
                 if !entity.contains::<Camera3d>() {
                     return false;
                 }
@@ -209,7 +258,7 @@ impl Decoded {
                 p.near = near;
                 p.far = far;
             }
-            Decoded::DirectionalLight {
+            Self::DirectionalLight {
                 color: [r, g, b],
                 illuminance,
                 shadows,
@@ -221,11 +270,11 @@ impl Decoded {
                 }
                 None => return false,
             },
-            Decoded::RigidBody(body) => return write_physics(entity, body),
-            Decoded::Collider(collider) => return write_physics(entity, collider),
-            Decoded::Velocity(velocity) => return write_physics(entity, velocity),
-            Decoded::ExternalForce(force) => return write_physics(entity, force),
-            Decoded::ExternalImpulse(impulse) => return write_physics(entity, impulse),
+            Self::RigidBody(body) => return write_physics(entity, body),
+            Self::Collider(collider) => return write_physics(entity, collider),
+            Self::Velocity(velocity) => return write_physics(entity, velocity),
+            Self::ExternalForce(force) => return write_physics(entity, force),
+            Self::ExternalImpulse(impulse) => return write_physics(entity, impulse),
         }
         true
     }
@@ -233,16 +282,16 @@ impl Decoded {
     /// Inserts the component, replacing one the entity already has.
     pub fn insert(self, entity: &mut EntityWorldMut) {
         match self {
-            Decoded::Transform(t) => {
+            Self::Transform(t) => {
                 entity.insert(t);
             }
-            Decoded::Mesh(shape) => {
+            Self::Mesh(shape) => {
                 entity.insert(ModuleMesh(shape));
             }
-            Decoded::Color(rgba) => {
+            Self::Color(rgba) => {
                 entity.insert(ModuleColor(rgba));
             }
-            Decoded::Camera { fov_y, near, far } => {
+            Self::Camera { fov_y, near, far } => {
                 entity.insert((
                     Camera3d::default(),
                     Projection::Perspective(PerspectiveProjection {
@@ -253,7 +302,7 @@ impl Decoded {
                     }),
                 ));
             }
-            Decoded::DirectionalLight {
+            Self::DirectionalLight {
                 color: [r, g, b],
                 illuminance,
                 shadows,
@@ -267,19 +316,19 @@ impl Decoded {
             }
             // each requires a `Transform`, so an entity without one gets an
             // identity one
-            Decoded::RigidBody(body) => {
+            Self::RigidBody(body) => {
                 entity.insert(body);
             }
-            Decoded::Collider(collider) => {
+            Self::Collider(collider) => {
                 entity.insert(collider);
             }
-            Decoded::Velocity(velocity) => {
+            Self::Velocity(velocity) => {
                 entity.insert(velocity);
             }
-            Decoded::ExternalForce(force) => {
+            Self::ExternalForce(force) => {
                 entity.insert(force);
             }
-            Decoded::ExternalImpulse(impulse) => {
+            Self::ExternalImpulse(impulse) => {
                 entity.insert(impulse);
             }
         }
@@ -305,16 +354,16 @@ pub enum ComponentKind {
 impl ComponentKind {
     pub fn from_id(id: u32) -> Result<Self, DecodeComponentsError> {
         Ok(match id {
-            TRANSFORM_COMPONENT_ID => ComponentKind::Transform,
-            MESH_COMPONENT_ID => ComponentKind::Mesh,
-            COLOR_COMPONENT_ID => ComponentKind::Color,
-            CAMERA_COMPONENT_ID => ComponentKind::Camera,
-            DIRECTIONAL_LIGHT_COMPONENT_ID => ComponentKind::DirectionalLight,
-            RIGID_BODY_COMPONENT_ID => ComponentKind::RigidBody,
-            COLLIDER_COMPONENT_ID => ComponentKind::Collider,
-            VELOCITY_COMPONENT_ID => ComponentKind::Velocity,
-            EXTERNAL_FORCE_COMPONENT_ID => ComponentKind::ExternalForce,
-            EXTERNAL_IMPULSE_COMPONENT_ID => ComponentKind::ExternalImpulse,
+            TRANSFORM_COMPONENT_ID => Self::Transform,
+            MESH_COMPONENT_ID => Self::Mesh,
+            COLOR_COMPONENT_ID => Self::Color,
+            CAMERA_COMPONENT_ID => Self::Camera,
+            DIRECTIONAL_LIGHT_COMPONENT_ID => Self::DirectionalLight,
+            RIGID_BODY_COMPONENT_ID => Self::RigidBody,
+            COLLIDER_COMPONENT_ID => Self::Collider,
+            VELOCITY_COMPONENT_ID => Self::Velocity,
+            EXTERNAL_FORCE_COMPONENT_ID => Self::ExternalForce,
+            EXTERNAL_IMPULSE_COMPONENT_ID => Self::ExternalImpulse,
             id => return UnknownComponentSnafu { id }.fail(),
         })
     }
@@ -322,68 +371,68 @@ impl ComponentKind {
     /// Removes the component, if the entity has it.
     pub fn remove(self, entity: &mut EntityWorldMut) {
         match self {
-            ComponentKind::Transform => {
+            Self::Transform => {
                 entity.remove::<Transform>();
             }
-            ComponentKind::Mesh => {
+            Self::Mesh => {
                 entity.remove::<(ModuleMesh, Mesh3d, MeshMaterial3d<StandardMaterial>)>();
             }
-            ComponentKind::Color => {
+            Self::Color => {
                 entity.remove::<ModuleColor>();
             }
-            ComponentKind::Camera => {
+            Self::Camera => {
                 entity.remove::<(Camera3d, Camera, Projection)>();
             }
-            ComponentKind::DirectionalLight => {
+            Self::DirectionalLight => {
                 entity.remove::<DirectionalLight>();
             }
-            ComponentKind::RigidBody => {
+            Self::RigidBody => {
                 entity.remove::<PhysicsBody>();
             }
-            ComponentKind::Collider => {
+            Self::Collider => {
                 entity.remove::<PhysicsCollider>();
             }
-            ComponentKind::Velocity => {
+            Self::Velocity => {
                 entity.remove::<PhysicsVelocity>();
             }
-            ComponentKind::ExternalForce => {
+            Self::ExternalForce => {
                 entity.remove::<PhysicsExternalForce>();
             }
-            ComponentKind::ExternalImpulse => {
+            Self::ExternalImpulse => {
                 entity.remove::<PhysicsExternalImpulse>();
             }
         }
     }
 
     /// The ABI id of this component.
-    pub fn id(self) -> u32 {
+    pub const fn id(self) -> u32 {
         match self {
-            ComponentKind::Transform => TRANSFORM_COMPONENT_ID,
-            ComponentKind::Mesh => MESH_COMPONENT_ID,
-            ComponentKind::Color => COLOR_COMPONENT_ID,
-            ComponentKind::Camera => CAMERA_COMPONENT_ID,
-            ComponentKind::DirectionalLight => DIRECTIONAL_LIGHT_COMPONENT_ID,
-            ComponentKind::RigidBody => RIGID_BODY_COMPONENT_ID,
-            ComponentKind::Collider => COLLIDER_COMPONENT_ID,
-            ComponentKind::Velocity => VELOCITY_COMPONENT_ID,
-            ComponentKind::ExternalForce => EXTERNAL_FORCE_COMPONENT_ID,
-            ComponentKind::ExternalImpulse => EXTERNAL_IMPULSE_COMPONENT_ID,
+            Self::Transform => TRANSFORM_COMPONENT_ID,
+            Self::Mesh => MESH_COMPONENT_ID,
+            Self::Color => COLOR_COMPONENT_ID,
+            Self::Camera => CAMERA_COMPONENT_ID,
+            Self::DirectionalLight => DIRECTIONAL_LIGHT_COMPONENT_ID,
+            Self::RigidBody => RIGID_BODY_COMPONENT_ID,
+            Self::Collider => COLLIDER_COMPONENT_ID,
+            Self::Velocity => VELOCITY_COMPONENT_ID,
+            Self::ExternalForce => EXTERNAL_FORCE_COMPONENT_ID,
+            Self::ExternalImpulse => EXTERNAL_IMPULSE_COMPONENT_ID,
         }
     }
 
     /// Byte length of the component's ABI layout.
-    pub fn size(self) -> usize {
+    pub const fn size(self) -> usize {
         match self {
-            ComponentKind::Transform => size_of::<transform::Transform>(),
-            ComponentKind::Mesh => size_of::<mesh::Mesh>(),
-            ComponentKind::Color => size_of::<color::Color>(),
-            ComponentKind::Camera => size_of::<camera::Camera>(),
-            ComponentKind::DirectionalLight => size_of::<light::DirectionalLight>(),
-            ComponentKind::RigidBody => size_of::<body::RigidBody>(),
-            ComponentKind::Collider => size_of::<collider::Collider>(),
-            ComponentKind::Velocity => size_of::<velocity::Velocity>(),
-            ComponentKind::ExternalForce => size_of::<force::ExternalForce>(),
-            ComponentKind::ExternalImpulse => size_of::<force::ExternalImpulse>(),
+            Self::Transform => size_of::<transform::Transform>(),
+            Self::Mesh => size_of::<mesh::Mesh>(),
+            Self::Color => size_of::<color::Color>(),
+            Self::Camera => size_of::<camera::Camera>(),
+            Self::DirectionalLight => size_of::<light::DirectionalLight>(),
+            Self::RigidBody => size_of::<body::RigidBody>(),
+            Self::Collider => size_of::<collider::Collider>(),
+            Self::Velocity => size_of::<velocity::Velocity>(),
+            Self::ExternalForce => size_of::<force::ExternalForce>(),
+            Self::ExternalImpulse => size_of::<force::ExternalImpulse>(),
         }
     }
 
@@ -393,19 +442,19 @@ impl ComponentKind {
     /// checks.
     pub fn bevy_components(self, world: &World) -> Vec<Option<ComponentId>> {
         match self {
-            ComponentKind::Transform => vec![world.component_id::<Transform>()],
-            ComponentKind::Mesh => vec![world.component_id::<ModuleMesh>()],
-            ComponentKind::Color => vec![world.component_id::<ModuleColor>()],
-            ComponentKind::Camera => vec![
+            Self::Transform => vec![world.component_id::<Transform>()],
+            Self::Mesh => vec![world.component_id::<ModuleMesh>()],
+            Self::Color => vec![world.component_id::<ModuleColor>()],
+            Self::Camera => vec![
                 world.component_id::<Camera3d>(),
                 world.component_id::<Projection>(),
             ],
-            ComponentKind::DirectionalLight => vec![world.component_id::<DirectionalLight>()],
-            ComponentKind::RigidBody => vec![world.component_id::<PhysicsBody>()],
-            ComponentKind::Collider => vec![world.component_id::<PhysicsCollider>()],
-            ComponentKind::Velocity => vec![world.component_id::<PhysicsVelocity>()],
-            ComponentKind::ExternalForce => vec![world.component_id::<PhysicsExternalForce>()],
-            ComponentKind::ExternalImpulse => {
+            Self::DirectionalLight => vec![world.component_id::<DirectionalLight>()],
+            Self::RigidBody => vec![world.component_id::<PhysicsBody>()],
+            Self::Collider => vec![world.component_id::<PhysicsCollider>()],
+            Self::Velocity => vec![world.component_id::<PhysicsVelocity>()],
+            Self::ExternalForce => vec![world.component_id::<PhysicsExternalForce>()],
+            Self::ExternalImpulse => {
                 vec![world.component_id::<PhysicsExternalImpulse>()]
             }
         }
@@ -414,19 +463,19 @@ impl ComponentKind {
     /// Whether `entity` has the component, as a query term sees it.
     pub fn is_on(self, entity: EntityRef) -> bool {
         match self {
-            ComponentKind::Transform => entity.contains::<Transform>(),
-            ComponentKind::Mesh => entity.contains::<ModuleMesh>(),
-            ComponentKind::Color => entity.contains::<ModuleColor>(),
-            ComponentKind::Camera => {
+            Self::Transform => entity.contains::<Transform>(),
+            Self::Mesh => entity.contains::<ModuleMesh>(),
+            Self::Color => entity.contains::<ModuleColor>(),
+            Self::Camera => {
                 entity.contains::<Camera3d>()
                     && matches!(entity.get::<Projection>(), Some(Projection::Perspective(_)))
             }
-            ComponentKind::DirectionalLight => entity.contains::<DirectionalLight>(),
-            ComponentKind::RigidBody => entity.contains::<PhysicsBody>(),
-            ComponentKind::Collider => entity.contains::<PhysicsCollider>(),
-            ComponentKind::Velocity => entity.contains::<PhysicsVelocity>(),
-            ComponentKind::ExternalForce => entity.contains::<PhysicsExternalForce>(),
-            ComponentKind::ExternalImpulse => entity.contains::<PhysicsExternalImpulse>(),
+            Self::DirectionalLight => entity.contains::<DirectionalLight>(),
+            Self::RigidBody => entity.contains::<PhysicsBody>(),
+            Self::Collider => entity.contains::<PhysicsCollider>(),
+            Self::Velocity => entity.contains::<PhysicsVelocity>(),
+            Self::ExternalForce => entity.contains::<PhysicsExternalForce>(),
+            Self::ExternalImpulse => entity.contains::<PhysicsExternalImpulse>(),
         }
     }
 
@@ -434,19 +483,19 @@ impl ComponentKind {
     /// entity doesn't have it. Never marks the component changed.
     pub fn encode(self, entity: EntityRef, out: &mut Vec<u8>) -> bool {
         match self {
-            ComponentKind::Transform => match entity.get::<Transform>() {
+            Self::Transform => match entity.get::<Transform>() {
                 Some(t) => push(out, encode_transform(t)),
                 None => return false,
             },
-            ComponentKind::Mesh => match entity.get::<ModuleMesh>() {
+            Self::Mesh => match entity.get::<ModuleMesh>() {
                 Some(m) => push(out, encode_mesh(m)),
                 None => return false,
             },
-            ComponentKind::Color => match entity.get::<ModuleColor>() {
+            Self::Color => match entity.get::<ModuleColor>() {
                 Some(c) => push(out, encode_color(c)),
                 None => return false,
             },
-            ComponentKind::Camera => {
+            Self::Camera => {
                 let camera = entity
                     .contains::<Camera3d>()
                     .then(|| entity.get::<Projection>().and_then(encode_camera))
@@ -456,27 +505,27 @@ impl ComponentKind {
                     None => return false,
                 }
             }
-            ComponentKind::DirectionalLight => match entity.get::<DirectionalLight>() {
+            Self::DirectionalLight => match entity.get::<DirectionalLight>() {
                 Some(l) => push(out, encode_light(l)),
                 None => return false,
             },
-            ComponentKind::RigidBody => match entity.get::<PhysicsBody>() {
+            Self::RigidBody => match entity.get::<PhysicsBody>() {
                 Some(b) => push(out, encode_body(b)),
                 None => return false,
             },
-            ComponentKind::Collider => match entity.get::<PhysicsCollider>() {
+            Self::Collider => match entity.get::<PhysicsCollider>() {
                 Some(c) => push(out, encode_collider(c)),
                 None => return false,
             },
-            ComponentKind::Velocity => match entity.get::<PhysicsVelocity>() {
+            Self::Velocity => match entity.get::<PhysicsVelocity>() {
                 Some(v) => push(out, encode_velocity(v)),
                 None => return false,
             },
-            ComponentKind::ExternalForce => match entity.get::<PhysicsExternalForce>() {
+            Self::ExternalForce => match entity.get::<PhysicsExternalForce>() {
                 Some(f) => push(out, encode_force(f)),
                 None => return false,
             },
-            ComponentKind::ExternalImpulse => match entity.get::<PhysicsExternalImpulse>() {
+            Self::ExternalImpulse => match entity.get::<PhysicsExternalImpulse>() {
                 Some(i) => push(out, encode_impulse(i)),
                 None => return false,
             },
@@ -486,7 +535,7 @@ impl ComponentKind {
 }
 
 /// A `Transform` in the ABI layout.
-pub fn encode_transform(t: &Transform) -> transform::Transform {
+pub const fn encode_transform(t: &Transform) -> transform::Transform {
     transform::Transform {
         translation: t.translation.to_array(),
         rotation: t.rotation.to_array(),
@@ -495,7 +544,7 @@ pub fn encode_transform(t: &Transform) -> transform::Transform {
 }
 
 /// A mesh in the ABI layout; sizes the shape doesn't use are 0.
-pub fn encode_mesh(m: &ModuleMesh) -> mesh::Mesh {
+pub const fn encode_mesh(m: &ModuleMesh) -> mesh::Mesh {
     let (shape, size) = match m.0 {
         MeshShape::Cuboid(size) => (MESH_SHAPE_CUBOID, size.to_array()),
         MeshShape::Sphere { radius } => (MESH_SHAPE_SPHERE, [radius, 0.0, 0.0]),
@@ -505,12 +554,12 @@ pub fn encode_mesh(m: &ModuleMesh) -> mesh::Mesh {
 }
 
 /// A color in the ABI layout.
-pub fn encode_color(c: &ModuleColor) -> color::Color {
+pub const fn encode_color(c: &ModuleColor) -> color::Color {
     color::Color { rgba: c.0 }
 }
 
 /// A camera in the ABI layout, if its projection is a perspective one.
-pub fn encode_camera(p: &Projection) -> Option<camera::Camera> {
+pub const fn encode_camera(p: &Projection) -> Option<camera::Camera> {
     match p {
         Projection::Perspective(p) => Some(camera::Camera {
             fov_y: p.fov,
@@ -553,11 +602,12 @@ pub fn encode_body(b: &PhysicsBody) -> body::RigidBody {
     let locked_axes = LOCK_BITS
         .iter()
         .filter(|(_, translation, axis)| {
-            if *translation {
-                locks.translation[*axis]
+            let axes = if *translation {
+                &locks.translation
             } else {
-                locks.rotation[*axis]
-            }
+                &locks.rotation
+            };
+            axes.get(*axis).copied().unwrap_or(false)
         })
         .fold(0, |bits, (bit, ..)| bits | bit);
     body::RigidBody {
@@ -600,7 +650,7 @@ pub fn encode_collider(c: &PhysicsCollider) -> collider::Collider {
 }
 
 /// A velocity in the ABI layout.
-pub fn encode_velocity(v: &PhysicsVelocity) -> velocity::Velocity {
+pub const fn encode_velocity(v: &PhysicsVelocity) -> velocity::Velocity {
     velocity::Velocity {
         linear: v.linear(),
         angular: v.angular(),
@@ -608,7 +658,7 @@ pub fn encode_velocity(v: &PhysicsVelocity) -> velocity::Velocity {
 }
 
 /// A force in the ABI layout.
-pub fn encode_force(f: &PhysicsExternalForce) -> force::ExternalForce {
+pub const fn encode_force(f: &PhysicsExternalForce) -> force::ExternalForce {
     force::ExternalForce {
         force: f.force(),
         torque: f.torque(),
@@ -616,7 +666,7 @@ pub fn encode_force(f: &PhysicsExternalForce) -> force::ExternalForce {
 }
 
 /// An impulse in the ABI layout.
-pub fn encode_impulse(i: &PhysicsExternalImpulse) -> force::ExternalImpulse {
+pub const fn encode_impulse(i: &PhysicsExternalImpulse) -> force::ExternalImpulse {
     force::ExternalImpulse {
         linear: i.linear(),
         angular: i.angular(),
@@ -784,10 +834,13 @@ fn decode_body(id: u32, b: body::RigidBody) -> Result<PhysicsBody, DecodeCompone
     let mut locks = LockedAxes::default();
     for (bit, translation, axis) in LOCK_BITS {
         let locked = b.locked_axes & bit != 0;
-        if translation {
-            locks.translation[axis] = locked;
+        let axes = if translation {
+            &mut locks.translation
         } else {
-            locks.rotation[axis] = locked;
+            &mut locks.rotation
+        };
+        if let Some(slot) = axes.get_mut(axis) {
+            *slot = locked;
         }
     }
     let ccd = flag(id, "ccd", b.ccd)?;
@@ -853,11 +906,13 @@ fn decode_collider(
 /// list is torn or names an unknown id.
 pub fn decode_ids(payload: &[u8]) -> Result<Vec<ComponentKind>, DecodeComponentsError> {
     ensure!(
-        payload.len() % 4 == 0,
+        payload.len().is_multiple_of(4),
         MalformedIdsSnafu { len: payload.len() }
     );
     payload
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|chunk| {
             ComponentKind::from_id(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
         })

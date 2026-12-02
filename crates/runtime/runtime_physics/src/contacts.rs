@@ -18,8 +18,7 @@
 //!
 //! [`PhysicsCollider::with_report_events`]: crate::PhysicsCollider::with_report_events
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 
 use bevy_ecs::entity::Entity;
 use rapier3d::prelude::{
@@ -33,23 +32,34 @@ use crate::world::PhysicsWorld;
 /// whether two colliders started or stopped touching
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ContactKind {
+    /// they began touching this step
     Started,
+    /// they stopped touching this step
     Stopped,
 }
 
-/// where two solid colliders first touched: the deepest contact point,
-/// halfway between the two surfaces, and the unit contact normal, pointing
-/// from [`ContactEvent::a`] toward [`ContactEvent::b`], both in world space
-/// as the narrow phase found them during the step
+/// where two solid colliders first touched
+///
+/// the deepest contact point, halfway between the two surfaces, and the unit
+/// contact normal, pointing from [`ContactEvent::a`] toward
+/// [`ContactEvent::b`], both in world space as the narrow phase found them
+/// during the step
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactPoint {
+    /// the contact point, in world space
     pub point: [f32; 3],
+    /// the unit normal, from `a` toward `b`
     pub normal: [f32; 3],
 }
 
 /// two colliders that started or stopped touching in the last step
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent per-event flags, mirrored into the guest ABI"
+)]
 pub struct ContactEvent {
+    /// whether they started or stopped touching
     pub kind: ContactKind,
     /// the entity of one collider, the one spawned first
     pub a: Entity,
@@ -73,25 +83,25 @@ impl ContactEvent {
     /// the order a tick's events are kept in: stops, then starts (a removal
     /// is noticed at the start of the step, before any new touch), each by
     /// the pair's spawn order
-    fn sort_key(&self) -> (u8, (u32, u32), (u32, u32)) {
+    const fn sort_key(&self) -> (u8, (u32, u32), (u32, u32)) {
         let kind = match self.kind {
             ContactKind::Stopped => 0,
             ContactKind::Started => 1,
         };
-        (kind, spawn_order(&self.a), spawn_order(&self.b))
+        (kind, spawn_order(self.a), spawn_order(self.b))
     }
 }
 
 /// by index, then generation: the order entities were spawned in. not
 /// `Entity`'s own `Ord`, whose bits run against spawn order
-pub(crate) fn spawn_order(entity: &Entity) -> (u32, u32) {
+pub const fn spawn_order(entity: Entity) -> (u32, u32) {
     (entity.index_u32(), entity.generation().to_bits())
 }
 
 /// a collider removed since the last step: its entity and whether it
 /// reported events, for the stop the next step gives
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RemovedCollider {
+pub struct RemovedCollider {
     pub entity: Entity,
     pub reports: bool,
 }
@@ -102,17 +112,19 @@ fn side(
     removed: &HashMap<ColliderHandle, RemovedCollider>,
     handle: ColliderHandle,
 ) -> Option<(Entity, bool)> {
-    match colliders.get(handle) {
-        Some(collider) => PhysicsWorld::entity_of(collider.user_data).map(|entity| {
-            (
-                entity,
-                collider
-                    .active_events()
-                    .contains(ActiveEvents::COLLISION_EVENTS),
-            )
-        }),
-        None => removed.get(&handle).map(|r| (r.entity, r.reports)),
-    }
+    colliders.get(handle).map_or_else(
+        || removed.get(&handle).map(|r| (r.entity, r.reports)),
+        |collider| {
+            PhysicsWorld::entity_of(collider.user_data).map(|entity| {
+                (
+                    entity,
+                    collider
+                        .active_events()
+                        .contains(ActiveEvents::COLLISION_EVENTS),
+                )
+            })
+        },
+    )
 }
 
 /// the deepest contact of a pair that just started touching, with the normal
@@ -142,13 +154,13 @@ fn contact_point(colliders: &ColliderSet, pair: &ContactPair) -> Option<ContactP
 /// rapier's event handler for one step: buffers every collision event with
 /// its entities. rapier calls it through `&self` and may need it `Sync`, so
 /// the buffer is behind a mutex no one else touches
-pub(crate) struct Collector<'a> {
+pub struct Collector<'a> {
     removed: &'a HashMap<ColliderHandle, RemovedCollider>,
     events: Mutex<Vec<ContactEvent>>,
 }
 
 impl<'a> Collector<'a> {
-    pub fn new(removed: &'a HashMap<ColliderHandle, RemovedCollider>) -> Self {
+    pub const fn new(removed: &'a HashMap<ColliderHandle, RemovedCollider>) -> Self {
         Self {
             removed,
             events: Mutex::new(Vec::new()),
@@ -160,7 +172,7 @@ impl<'a> Collector<'a> {
         let mut events = self
             .events
             .into_inner()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         events.sort_by_key(ContactEvent::sort_key);
         let cap = MAX_CONTACT_EVENTS_PER_TICK as usize;
         let dropped = events.len().saturating_sub(cap);
@@ -172,7 +184,7 @@ impl<'a> Collector<'a> {
         let mut events = self
             .events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         events.push(event);
     }
 }
@@ -202,7 +214,7 @@ impl EventHandler for Collector<'_> {
             _ => None,
         };
         // a is the one spawned first; the normal points from a to b
-        let swap = spawn_order(&e2) < spawn_order(&e1);
+        let swap = spawn_order(e2) < spawn_order(e1);
         let (a, a_reports, b, b_reports) = if swap {
             (e2, r2, e1, r1)
         } else {

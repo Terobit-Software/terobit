@@ -2,7 +2,7 @@
 //! the host accepts.
 
 /// `value` clamped into `min..=max`, or `fallback` if it is NaN.
-pub(crate) fn clamp(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+pub const fn clamp(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if value.is_nan() {
         fallback
     } else {
@@ -12,7 +12,11 @@ pub(crate) fn clamp(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
 
 /// `v` with its length at most `max`, or zero if any part isn't finite.
 /// Scaled a hair under `max`, so rounding never leaves it just over.
-pub(crate) fn clamp_length(v: [f32; 3], max: f32) -> [f32; 3] {
+#[allow(
+    clippy::suboptimal_flops,
+    reason = "plain multiply-add keeps results identical on every target; wasm has no fused mul_add"
+)]
+pub fn clamp_length(v: [f32; 3], max: f32) -> [f32; 3] {
     if v.iter().any(|part| !part.is_finite()) {
         return [0.0; 3];
     }
@@ -35,7 +39,7 @@ fn sqrt(value: f32) -> f32 {
     }
     let mut guess = f32::from_bits((value.to_bits() >> 1) + 0x1fbd_1df5);
     for _ in 0..4 {
-        guess = 0.5 * (guess + value / guess);
+        guess = f32::midpoint(guess, value / guess);
     }
     guess
 }
@@ -68,8 +72,8 @@ mod tests {
                 [-max * 2.0, 0.0, 0.0],
             ] {
                 let [x, y, z] = clamp_length(v, max);
-                let length = (x as f64).hypot(y as f64).hypot(z as f64);
-                assert!(length <= max as f64, "{v:?} at {max}: {length}");
+                let length = f64::from(x).hypot(f64::from(y)).hypot(f64::from(z));
+                assert!(length <= f64::from(max), "{v:?} at {max}: {length}");
             }
         }
         assert_eq!(clamp_length([f32::NAN, 1.0, 1.0], 10.0), [0.0; 3]);

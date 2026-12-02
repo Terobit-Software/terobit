@@ -12,9 +12,22 @@
 //! check makes are logged at warn: `RUST_LOG=off` keeps them out of the
 //! table
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+#![allow(
+    clippy::print_stdout,
+    reason = "an example reports its results on stdout"
+)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 
 use bevy_app::{App, FixedUpdate};
 use bevy_time::TimePlugin;
@@ -31,6 +44,7 @@ static NOW: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 
 // SAFETY: forwards every call to the system allocator unchanged
+#[allow(unsafe_code, reason = "a GlobalAlloc impl is unsafe by definition")]
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: the caller's layout, passed on
@@ -69,21 +83,21 @@ enum Scene {
 }
 
 impl Scene {
-    const ALL: [Scene; 5] = [
-        Scene::Pile,
-        Scene::PileEvents,
-        Scene::Stack,
-        Scene::Ccd,
-        Scene::Grid,
+    const ALL: [Self; 5] = [
+        Self::Pile,
+        Self::PileEvents,
+        Self::Stack,
+        Self::Ccd,
+        Self::Grid,
     ];
 
-    fn name(self) -> &'static str {
+    const fn name(self) -> &'static str {
         match self {
-            Scene::Pile => "pile",
-            Scene::PileEvents => "pile-events",
-            Scene::Stack => "stack",
-            Scene::Ccd => "ccd",
-            Scene::Grid => "grid",
+            Self::Pile => "pile",
+            Self::PileEvents => "pile-events",
+            Self::Stack => "stack",
+            Self::Ccd => "ccd",
+            Self::Grid => "grid",
         }
     }
 
@@ -95,8 +109,8 @@ impl Scene {
             Transform::from_xyz(0.0, -0.5, 0.0),
         ));
         match self {
-            Scene::Pile | Scene::PileEvents => {
-                let events = matches!(self, Scene::PileEvents);
+            Self::Pile | Self::PileEvents => {
+                let events = matches!(self, Self::PileEvents);
                 for _ in 0..bodies {
                     world.spawn((
                         PhysicsBody::dynamic(),
@@ -105,7 +119,7 @@ impl Scene {
                     ));
                 }
             }
-            Scene::Stack => {
+            Self::Stack => {
                 for i in 0..bodies {
                     world.spawn((
                         PhysicsBody::dynamic(),
@@ -114,17 +128,20 @@ impl Scene {
                     ));
                 }
             }
-            Scene::Ccd => {
+            Self::Ccd => {
                 // a wall of thin fixed boxes, and spheres fired at it at the
                 // speed limit
                 for i in 0..64 {
                     world.spawn((
                         PhysicsCollider::cuboid(50.0, 50.0, 0.05)?,
-                        Transform::from_xyz(0.0, 50.0, 10.0 + i as f32 * 0.5),
+                        Transform::from_xyz(0.0, 50.0, (i as f32).mul_add(0.5, 10.0)),
                     ));
                 }
                 for i in 0..bodies {
-                    let (x, y) = ((i % 64) as f32 * 1.2 - 38.0, (i / 64) as f32 * 1.2 + 1.0);
+                    let (x, y) = (
+                        ((i % 64) as f32).mul_add(1.2, -38.0),
+                        ((i / 64) as f32).mul_add(1.2, 1.0),
+                    );
                     world.spawn((
                         PhysicsBody::dynamic().with_ccd(true),
                         PhysicsCollider::sphere(0.1)?,
@@ -133,7 +150,7 @@ impl Scene {
                     ));
                 }
             }
-            Scene::Grid => {
+            Self::Grid => {
                 let side = (bodies as f32).cbrt().ceil() as u32;
                 for i in 0..bodies {
                     let (x, y, z) = (i % side, (i / side) % side, i / (side * side));
@@ -223,7 +240,7 @@ fn queries(bodies: u32) -> Result<(), Box<dyn std::error::Error>> {
     for i in 0..bodies * 2 {
         world.spawn((
             PhysicsCollider::cuboid(0.2, 0.2, 0.2)?,
-            Transform::from_xyz(i as f32 * 0.5 + 0.25, 1.0, 0.0),
+            Transform::from_xyz((i as f32).mul_add(0.5, 0.25), 1.0, 0.0),
         ));
     }
     app.world_mut().run_schedule(FixedUpdate);

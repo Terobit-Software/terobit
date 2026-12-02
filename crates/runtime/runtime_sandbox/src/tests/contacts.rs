@@ -3,6 +3,12 @@
 //! entities, the opt-in flag, the foreign cap, despawns mid-contact, and
 //! the queue's batches and cap
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use bevy::transform::components::Transform;
 use runtime_consts::sandbox::{MAX_MODULE_CONTACT_NOTICES, MAX_MODULE_HANDLES};
 use runtime_physics::{PhysicsBody, PhysicsCollider, PhysicsSettings};
@@ -14,21 +20,21 @@ use terobit_v1_abi::{
             force::{self, EXTERNAL_IMPULSE_COMPONENT_ID},
             velocity::{self, VELOCITY_COMPONENT_ID},
         },
-        physics::{HIT_FOREIGN, QUERY_HIT_LEN, QUERY_REQUEST_LEN, QueryHit, QueryRequest},
+        physics::{QueryHit, QueryRequest, HIT_FOREIGN, QUERY_HIT_LEN, QUERY_REQUEST_LEN},
     },
     handles::NULL_HANDLE,
     notices::{
-        CONTACT_HAS_POINT, CONTACT_NOTICE_CAPACITY, CONTACT_OTHER_FOREIGN, CONTACT_OTHER_REFUSED,
-        CONTACT_REMOVED, CONTACT_SENSOR, CONTACT_STARTED, CONTACT_STOPPED, ContactEvent,
-        ContactNotices,
+        ContactEvent, ContactNotices, CONTACT_HAS_POINT, CONTACT_NOTICE_CAPACITY,
+        CONTACT_OTHER_FOREIGN, CONTACT_OTHER_REFUSED, CONTACT_REMOVED, CONTACT_SENSOR,
+        CONTACT_STARTED, CONTACT_STOPPED,
     },
 };
 
 use super::*;
 use crate::{
     bench_support::spawn_owned,
-    contacts::{ContactQueue, route_tick},
-    owned::{ModuleOwned, drain_despawns},
+    contacts::{route_tick, ContactQueue},
+    owned::{drain_despawns, ModuleOwned},
     physics_query::{self, Caller, QueryKind},
 };
 
@@ -157,7 +163,10 @@ fn a_falling_cube_starts_once_on_host_ground_then_rests_quietly() {
     assert!(close(landed.normal, [0.0, 1.0, 0.0], 0.01), "{landed:?}");
     assert!(landed.point[1].abs() < 0.1, "{landed:?}");
 
-    assert!(run(&mut h, 240).is_empty());
+    assert_eq!(
+        run(&mut h, 240),
+        [] as [terobit_v1_abi::notices::ContactEvent; 0]
+    );
 }
 
 #[test]
@@ -278,7 +287,7 @@ fn another_modules_entity_is_the_read_only_handle_a_query_gives() {
     assert_eq!(ours[0].flags, CONTACT_OTHER_FOREIGN | CONTACT_HAS_POINT);
     assert_eq!(h.state.handles.entity_of(ours[0].other), Some(block));
     // the block doesn't report, so its module hears nothing
-    assert!(theirs.is_empty());
+    assert_eq!(theirs.as_slice(), []);
     assert_eq!(neighbor.handles.foreign_count(), 0);
 
     // a ray from the side hits the block: the same read-only handle

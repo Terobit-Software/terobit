@@ -19,9 +19,12 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Velocity {
+    /// movement, in m/s
     pub linear: [f32; 3],
+    /// turning, in rad/s about each axis
     pub angular: [f32; 3],
 }
+/// the component id of [`Velocity`]
 pub const VELOCITY_COMPONENT_ID: u32 = 8;
 const _: () = assert!(core::mem::size_of::<Velocity>() == 24);
 

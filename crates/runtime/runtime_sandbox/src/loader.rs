@@ -1,24 +1,26 @@
-use bevy::ecs::system::Commands;
-use bevy::ecs::{
-    event::Event,
-    observer::On,
-    system::Res,
-    world::{Mut, World},
+use bevy::{
+    ecs::{
+        event::Event,
+        observer::On,
+        system::{Commands, Res},
+        world::{Mut, World},
+    },
+    time::Time,
 };
-use bevy::time::Time;
-use runtime_assets::module_imports::{ModuleImportError, check_module_imports};
 use runtime_assets::{
-    PackReadEvent,
+    module_imports::{check_module_imports, ModuleImportError},
     pack::AssetHandle,
     registry::{PackFileError, PackRegistry},
+    PackReadEvent,
 };
 use runtime_consts::sandbox::WASM_CYCLE_TICKS;
 
-use crate::HostState;
-use crate::host::state::with_world;
+use crate::{host::state::with_world, HostState};
 
+/// asks the sandbox to load a module from the loaded pack
 #[derive(Event)]
 pub struct LoadModuleEvent {
+    /// the module's handle in the pack
     pub handle: AssetHandle,
 }
 
@@ -27,16 +29,23 @@ use snafu::{ResultExt, Snafu};
 mod prep;
 pub use prep::prep_instance;
 
+/// a module that couldn't be loaded and started
 #[derive(Debug, Snafu)]
 pub enum ModuleLoadError {
+    /// failed to read module `handle` from the loaded pack
     #[snafu(display("failed to read module `{handle}` from the loaded pack"))]
     Read {
+        /// the handle involved
         handle: AssetHandle,
+        /// the error underneath
         source: PackFileError,
     },
+    /// refusing to load module `handle`
     #[snafu(display("refusing to load module `{handle}`"))]
     Imports {
+        /// the handle involved
         handle: AssetHandle,
+        /// the error underneath
         source: ModuleImportError,
     },
 }
@@ -61,6 +70,10 @@ fn get_module_bytes(
 }
 
 /// loads every module of a freshly read pack
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 pub fn observe_pack_read_event(
     event: On<PackReadEvent>,
     registry: Res<PackRegistry>,
@@ -78,6 +91,11 @@ pub fn observe_pack_read_event(
     }
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
+/// loads the module a [`LoadModuleEvent`] names and runs its main entrypoint
 pub fn observe_load_module_event(
     event: On<LoadModuleEvent>,
     registry: Res<PackRegistry>,
@@ -87,14 +105,14 @@ pub fn observe_load_module_event(
     tracing::info!("New load module request from {}", handle);
 
     match get_module_bytes(&handle, &registry) {
-        Ok(bytes) => commands.queue(move |world: &mut World| load_module(world, handle, bytes)),
+        Ok(bytes) => commands.queue(move |world: &mut World| load_module(world, handle, &bytes)),
         Err(e) => tracing::error!("{}", snafu::Report::from_error(&e)),
     }
 }
 
 /// compiles, instantiates and preps `bytes` as a module named `handle`, and
 /// adds it to the sandbox. any failure is logged
-pub(crate) fn load_module(world: &mut World, handle: impl std::fmt::Display, bytes: Vec<u8>) {
+pub fn load_module(world: &mut World, handle: impl std::fmt::Display, bytes: &[u8]) {
     let loaded_at = world.resource::<Time>().elapsed();
 
     world.resource_scope(|world, mut sandbox: Mut<crate::RuntimeSandboxResource>| {
@@ -104,7 +122,7 @@ pub(crate) fn load_module(world: &mut World, handle: impl std::fmt::Display, byt
             linker,
         } = &mut *sandbox;
 
-        let module = match wasmtime::Module::new(engine, &bytes) {
+        let module = match wasmtime::Module::new(engine, bytes) {
             Ok(m) => m,
             Err(e) => {
                 tracing::error!("Failed to compile module `{}`: {:?}", handle, e);
@@ -139,7 +157,7 @@ pub(crate) fn load_module(world: &mut World, handle: impl std::fmt::Display, byt
             loaded_at,
             frame: 0,
             tick: 0,
-            frame_info: Default::default(),
+            frame_info: terobit_v1_abi::frame_info::FrameInfo::default(),
             poisoned: false,
         };
 
@@ -149,7 +167,7 @@ pub(crate) fn load_module(world: &mut World, handle: impl std::fmt::Display, byt
                 handle,
                 snafu::Report::from_error(&e)
             );
-            module.poison(&format!("handle pool export of `{}` trapped", handle));
+            module.poison(&format!("handle pool export of `{handle}` trapped"));
             instances.push(module);
             return;
         }
@@ -161,8 +179,8 @@ pub(crate) fn load_module(world: &mut World, handle: impl std::fmt::Display, byt
                     crate::commands::read_and_apply_commands(&v, &mut module.store, world)
                 {
                     tracing::error!("load module failed: {:?}", e);
-                    module.poison(&format!("error while loading buffer: {:?}", e));
-                };
+                    module.poison(&format!("error while loading buffer: {e:?}"));
+                }
             }
             // main never ran, so the guest is clean; nothing was queued
             Err(e @ prep::InstancePrepError::NoMainEntryPoint { .. }) => {
@@ -179,7 +197,7 @@ pub(crate) fn load_module(world: &mut World, handle: impl std::fmt::Display, byt
                     handle,
                     snafu::Report::from_error(&e)
                 );
-                module.poison(&format!("main of `{}` trapped", handle));
+                module.poison(&format!("main of `{handle}` trapped"));
             }
         }
 

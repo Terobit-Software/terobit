@@ -1,14 +1,12 @@
 //! the realm's settings and the fixed clock: only the time, pack reader and
 //! physics plugins
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::{ResMut, Resource};
 use bevy_time::{Fixed, Time, TimePlugin, TimeUpdateStrategy, Virtual};
-use runtime_assets::pack::Target;
-use runtime_assets::{LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
+use runtime_assets::{pack::Target, LoadPackFileEvent, RuntimePackConfig, RuntimePackReaderPlugin};
 use runtime_consts::physics::{DEFAULT_GRAVITY, DEFAULT_TICK_RATE, MAX_TICK_RATE, MIN_TICK_RATE};
 
 use crate::{PhysicsPlugin, PhysicsSettings};
@@ -215,7 +213,14 @@ fn ticks_in_one_second(tick_rate: u32) -> u32 {
     app.update();
     app.world_mut().resource_mut::<Ticks>().0 = 0;
     let start = app.world().resource::<Time<Virtual>>().elapsed();
-    while app.world().resource::<Time<Virtual>>().elapsed() - start < Duration::from_secs(1) {
+    while app
+        .world()
+        .resource::<Time<Virtual>>()
+        .elapsed()
+        .checked_sub(start)
+        .unwrap()
+        < Duration::from_secs(1)
+    {
         app.update();
     }
     app.world().resource::<Ticks>().0

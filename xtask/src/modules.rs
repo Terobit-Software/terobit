@@ -8,15 +8,15 @@
 //! which is then copied over `main.wasm`. without the folder, the `.wasm`
 //! already there is used as is
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus},
+};
 
-use runtime_assets::ManifestSource;
-use runtime_assets::pack::Target;
+use runtime_assets::{pack::Target, ManifestSource};
 use runtime_consts::pack::MODULE_EXTENSION;
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{ensure, ResultExt, Snafu};
 use tracing::{info, warn};
 
 /// module that builds a module's source folder
@@ -34,53 +34,82 @@ pub const FINAL_FLAG: &str = "--final";
 /// a module couldn't be built or found
 #[derive(Debug, Snafu)]
 pub enum ModuleError {
+    /// failed to remove the old build output `path`
     #[snafu(display("failed to remove the old build output `{}`", path.display()))]
-    RemoveOld { path: PathBuf, source: io::Error },
-
-    #[snafu(display("failed to start `{command}` in `{}`, is `{PYTHON}` on PATH?", dir.display()))]
-    StartBuild {
-        command: String,
-        dir: PathBuf,
+    RemoveOld {
+        /// the path involved
+        path: PathBuf,
+        /// the error underneath
         source: io::Error,
     },
 
+    /// failed to start `command` in `dir`, is `PYTHON` on PATH?
+    #[snafu(display("failed to start `{command}` in `{}`, is `{PYTHON}` on PATH?", dir.display()))]
+    StartBuild {
+        /// the command that was run
+        command: String,
+        /// the directory involved
+        dir: PathBuf,
+        /// the error underneath
+        source: io::Error,
+    },
+
+    /// `command` in `dir` failed with `status`, see its output above
     #[snafu(display(
         "`{command}` in `{}` failed with {status}, see its output above",
         dir.display()
     ))]
     BuildFailed {
+        /// the command that was run
         command: String,
+        /// the directory involved
         dir: PathBuf,
+        /// how it exited
         status: ExitStatus,
     },
 
+    /// `command` in `dir` succeeded but didn't write `output`, `BUILD_SCRIPT`
+    /// must write its output there
     #[snafu(display(
         "`{command}` in `{}` succeeded but didn't write `{}`, {BUILD_SCRIPT} must write its output there",
         dir.display(),
         output.display()
     ))]
     NoOutput {
+        /// the command that was run
         command: String,
+        /// the directory involved
         dir: PathBuf,
+        /// where its output went
         output: PathBuf,
     },
 
+    /// failed to copy the built module from `from` to `to`
     #[snafu(display("failed to copy the built module from `{}` to `{}`", from.display(), to.display()))]
     CopyOutput {
+        /// the source path
         from: PathBuf,
+        /// the destination path
         to: PathBuf,
+        /// the error underneath
         source: io::Error,
     },
 
+    /// `target` module `id` points to `wasm`, which doesn't exist, and there's
+    /// no `dir` folder with a `BUILD_SCRIPT` to build it
     #[snafu(display(
         "{target:?} module `{id}` points to `{}`, which doesn't exist, and there's no `{}` folder with a {BUILD_SCRIPT} to build it",
         wasm.display(),
         dir.display()
     ))]
     Missing {
+        /// the side, client or server, being read or built
         target: Target,
+        /// the id involved
         id: String,
+        /// the wasm file
         wasm: PathBuf,
+        /// the directory involved
         dir: PathBuf,
     },
 }

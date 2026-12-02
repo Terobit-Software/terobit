@@ -31,7 +31,8 @@ impl Camera {
     };
 
     /// A camera with a vertical field of view of `fov_y` radians.
-    pub fn perspective(fov_y: f32) -> Self {
+    #[must_use]
+    pub const fn perspective(fov_y: f32) -> Self {
         Self {
             fov_y,
             ..Self::DEFAULT

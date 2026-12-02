@@ -1,6 +1,7 @@
 mod types;
 pub use types::*;
 
+/// building and signing packs
 #[cfg(feature = "writer")]
 pub mod writers;
 

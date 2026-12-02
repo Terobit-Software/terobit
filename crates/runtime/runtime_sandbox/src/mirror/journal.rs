@@ -84,6 +84,10 @@ fn log(entity: Entity, owned: &Query<&ModuleOwned>, log: Option<ResMut<ModuleStr
     log.touch(owned.module, entity);
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 fn on_added<C: Component>(
     event: On<Add<C>>,
     owned: Query<&ModuleOwned>,
@@ -92,6 +96,10 @@ fn on_added<C: Component>(
     log(event.entity, &owned, journal);
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 fn on_removed<C: Component>(
     event: On<Remove<C>>,
     owned: Query<&ModuleOwned>,

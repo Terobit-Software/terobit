@@ -9,15 +9,17 @@
 //! entity gets at most one slot per module, so the same entity always comes
 //! back with the same handle until it despawns or the module releases it.
 
-use bevy::ecs::entity::{Entity, EntityHashMap};
-use bevy::ecs::world::World;
+use bevy::ecs::{
+    entity::{Entity, EntityHashMap},
+    world::World,
+};
 use runtime_consts::sandbox::{MAX_MODULE_FOREIGN_HANDLES, MAX_MODULE_HANDLES};
-use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use snafu::{ensure, OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{
     endpoints,
     handles::{
-        HANDLE_LEN, HANDLE_POOL_CAPACITY, HANDLE_POOL_COUNT_OFFSET, HANDLE_POOL_HANDLES_OFFSET,
-        HANDLE_POOL_LEN, Handle,
+        Handle, HANDLE_LEN, HANDLE_POOL_CAPACITY, HANDLE_POOL_COUNT_OFFSET,
+        HANDLE_POOL_HANDLES_OFFSET, HANDLE_POOL_LEN,
     },
 };
 
@@ -44,14 +46,14 @@ pub enum SlotState {
 }
 
 impl SlotState {
-    pub(crate) fn name(&self) -> &'static str {
+    pub(crate) const fn name(&self) -> &'static str {
         match self {
-            SlotState::Free => "free",
-            SlotState::Pooled => "pooled",
-            SlotState::Reserved => "reserved",
-            SlotState::Bound(_) => "bound",
-            SlotState::Foreign(_) => "a read-only handle to an entity the module doesn't own",
-            SlotState::Retired => "retired",
+            Self::Free => "free",
+            Self::Pooled => "pooled",
+            Self::Reserved => "reserved",
+            Self::Bound(_) => "bound",
+            Self::Foreign(_) => "a read-only handle to an entity the module doesn't own",
+            Self::Retired => "retired",
         }
     }
 }
@@ -65,57 +67,101 @@ struct Slot {
 /// A handle that can't be used for the requested operation.
 #[derive(Debug, Snafu)]
 pub enum HandleError {
+    /// slot `slot` was never handed out, the table has `len` slots
     #[snafu(display("slot {slot} was never handed out, the table has {len} slots"))]
-    UnknownSlot { slot: u32, len: usize },
+    UnknownSlot {
+        /// the slot involved
+        slot: u32,
+        /// length in bytes
+        len: usize,
+    },
 
+    /// handle for slot `slot` has generation `got`, but the slot is on
+    /// generation `current`
     #[snafu(display(
         "handle for slot {slot} has generation {got}, but the slot is on generation {current}"
     ))]
-    StaleGeneration { slot: u32, got: u32, current: u32 },
+    StaleGeneration {
+        /// the slot involved
+        slot: u32,
+        /// what was given
+        got: u32,
+        /// the slot's current generation
+        current: u32,
+    },
 
+    /// slot `slot` is `state`, expected it to be `expected`
     #[snafu(display("slot {slot} is {state}, expected it to be {expected}"))]
     WrongState {
+        /// the slot involved
         slot: u32,
+        /// the state found
         state: &'static str,
+        /// what was expected
         expected: &'static str,
     },
 
+    /// module already holds the max of `max` live handles
     #[snafu(display("module already holds the max of {max} live handles"))]
-    CapReached { max: u32 },
+    CapReached {
+        /// the largest allowed
+        max: u32,
+    },
 
+    /// module has used every slot index
     #[snafu(display("module has used every slot index"))]
     SlotSpaceExhausted,
 
+    /// module already holds the max of `max` read-only handles
     #[snafu(display("module already holds the max of {max} read-only handles"))]
-    ForeignCapReached { max: u32 },
+    ForeignCapReached {
+        /// the largest allowed
+        max: u32,
+    },
 }
 
 /// The guest's handle pool couldn't be read or written.
 #[derive(Debug, Snafu)]
 pub enum PoolError {
+    /// handle pool `start`..`end` is out of guest memory bounds (`memory_len`
+    /// bytes)
     #[snafu(display(
         "handle pool {start}..{end} is out of guest memory bounds ({memory_len} bytes)"
     ))]
     OutOfBounds {
+        /// start of the range, in bytes
         start: usize,
+        /// end of the range, in bytes
         end: usize,
+        /// the guest memory's length in bytes
         memory_len: usize,
     },
 
+    /// guest handle pool count is `count`, but the host only gave it `held`
+    /// handles
     #[snafu(display(
         "guest handle pool count is {count}, but the host only gave it {held} handles"
     ))]
-    BadCount { count: u32, held: usize },
+    BadCount {
+        /// the count given
+        count: u32,
+        /// how many are held
+        held: usize,
+    },
 }
 
 /// The guest's handle pool couldn't be located at load.
 #[derive(Debug, Snafu)]
 pub enum PoolInitError {
+    /// guest handle pool export `endpoints::HANDLE_POOL_PTR_ENDPOINT` failed
     #[snafu(display(
         "guest handle pool export `{}` failed",
         endpoints::HANDLE_POOL_PTR_ENDPOINT
     ))]
-    PtrExportFailed { source: wasmtime::Error },
+    PtrExportFailed {
+        /// the error underneath
+        source: wasmtime::Error,
+    },
 }
 
 /// One module's slots, free list and host-side copy of its pool.
@@ -165,6 +211,7 @@ impl HandleTable {
     }
 
     /// Number of read-only handles to entities the module doesn't own.
+    #[must_use]
     pub fn foreign_count(&self) -> usize {
         self.foreign.len()
     }
@@ -172,6 +219,10 @@ impl HandleTable {
     /// The read-only handle to `entity`, which the module doesn't own: the
     /// one it already has, or a new one. Fails past the foreign cap or the
     /// live slot cap.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn foreign_handle(&mut self, entity: Entity) -> Result<Handle, HandleError> {
         if let Some(&slot) = self.foreign.get(&entity)
             && let Some(entry) = self.slots.get(slot as usize)
@@ -195,6 +246,7 @@ impl HandleTable {
     }
 
     /// The read-only handle the module already holds to `entity`, if any.
+    #[must_use]
     pub fn held_foreign(&self, entity: Entity) -> Option<Handle> {
         let slot = *self.foreign.get(&entity)?;
         let entry = self.slots.get(slot as usize)?;
@@ -206,6 +258,7 @@ impl HandleTable {
 
     /// The entity a bound or foreign `handle` names. Doesn't check that it
     /// still exists in the world.
+    #[must_use]
     pub fn entity_of(&self, handle: Handle) -> Option<Entity> {
         match self.state(handle)? {
             SlotState::Bound(entity) | SlotState::Foreign(entity) => Some(entity),
@@ -215,6 +268,10 @@ impl HandleTable {
 
     /// Frees a foreign `handle`, returning its entity. Any other state is
     /// rejected and left as is.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn release_foreign(&mut self, handle: Handle) -> Result<Entity, HandleError> {
         let slot = self.slot_mut(handle)?;
         ensure!(
@@ -234,22 +291,26 @@ impl HandleTable {
 
     /// Number of slots ever allocated, live or not; every slot index is
     /// below it.
-    pub fn slot_count(&self) -> usize {
+    #[must_use]
+    pub const fn slot_count(&self) -> usize {
         self.slots.len()
     }
 
     /// Number of live slots (pooled, reserved or bound).
-    pub fn live(&self) -> u32 {
+    #[must_use]
+    pub const fn live(&self) -> u32 {
         self.live
     }
 
     /// Handles the host believes are in the guest's pool, bottom first.
+    #[must_use]
     pub fn pooled(&self) -> &[Handle] {
         &self.pool
     }
 
     /// State of `handle`'s slot, or `None` if the slot is unknown or on
     /// another generation.
+    #[must_use]
     pub fn state(&self, handle: Handle) -> Option<SlotState> {
         self.slots
             .get(handle.slot as usize)
@@ -259,6 +320,7 @@ impl HandleTable {
 
     /// Every slot's generation and state, by slot index, for the fuzzer.
     #[cfg(any(test, feature = "fuzzing"))]
+    #[must_use]
     pub fn slots(&self) -> Vec<(u32, SlotState)> {
         self.slots.iter().map(|s| (s.generation, s.state)).collect()
     }
@@ -271,7 +333,7 @@ impl HandleTable {
             .filter_map(|(slot, s)| match s.state {
                 SlotState::Bound(entity) => Some((
                     Handle {
-                        slot: slot as u32,
+                        slot: crate::abi::u32_of(slot),
                         generation: s.generation,
                     },
                     entity,
@@ -295,18 +357,17 @@ impl HandleTable {
             CapReachedSnafu { max: self.max_live }
         );
 
-        let slot = match self.free.pop() {
-            Some(slot) => slot,
-            None => {
-                let slot = u32::try_from(self.slots.len())
-                    .ok()
-                    .context(SlotSpaceExhaustedSnafu)?;
-                self.slots.push(Slot {
-                    generation: 0,
-                    state: SlotState::Free,
-                });
-                slot
-            }
+        let slot = if let Some(slot) = self.free.pop() {
+            slot
+        } else {
+            let slot = u32::try_from(self.slots.len())
+                .ok()
+                .context(SlotSpaceExhaustedSnafu)?;
+            self.slots.push(Slot {
+                generation: 0,
+                state: SlotState::Free,
+            });
+            slot
         };
 
         let len = self.slots.len();
@@ -359,6 +420,10 @@ impl HandleTable {
 
     /// Binds a reserved `handle` to the entity `spawn` creates. `spawn` only
     /// runs if the handle is valid.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn bind_with(
         &mut self,
         handle: Handle,
@@ -380,6 +445,10 @@ impl HandleTable {
 
     /// Frees a reserved, bound or foreign slot and bumps its generation,
     /// returning the entity it named. Doesn't despawn anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn free(&mut self, handle: Handle) -> Result<Option<Entity>, HandleError> {
         let slot = self.slot_mut(handle)?;
         let entity = match slot.state {
@@ -415,6 +484,10 @@ impl HandleTable {
 
     /// State of `handle`'s slot, failing if the slot is unknown or on another
     /// generation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn check(&self, handle: Handle) -> Result<SlotState, HandleError> {
         let len = self.slots.len();
         let slot = self
@@ -437,6 +510,10 @@ impl HandleTable {
 
     /// The entity a bound `handle` points at. Doesn't check that the entity
     /// still exists in the world.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn bound(&self, handle: Handle) -> Result<Entity, HandleError> {
         let len = self.slots.len();
         let slot = self
@@ -467,6 +544,10 @@ impl HandleTable {
 
     /// Like [`free`](Self::free), but only for a bound slot. Returns the entity
     /// it was bound to; a reserved slot is rejected and left as is.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`HandleError`] saying what failed.
     pub fn free_bound(&mut self, handle: Handle) -> Result<Entity, HandleError> {
         let slot = self.slot_mut(handle)?;
         ensure!(
@@ -485,13 +566,17 @@ impl HandleTable {
     }
 
     /// Sets where the guest's pool lives. `None` disables the pool.
-    pub(crate) fn set_pool_ptr(&mut self, ptr: Option<u32>) {
+    pub(crate) const fn set_pool_ptr(&mut self, ptr: Option<u32>) {
         self.pool_ptr = ptr;
     }
 
     /// Reads the guest's `count` and marks every handle it took as reserved.
     /// A count larger than what the host gave it is rejected and changes
     /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PoolError`] saying what failed.
     pub fn sync_pool(&mut self, memory: &[u8]) -> Result<(), PoolError> {
         let Some(ptr) = self.pool_ptr else {
             return Ok(());
@@ -504,13 +589,12 @@ impl HandleTable {
             })
         })?;
 
-        let count_at = HANDLE_POOL_COUNT_OFFSET;
-        let count = u32::from_le_bytes([
-            bytes[count_at],
-            bytes[count_at + 1],
-            bytes[count_at + 2],
-            bytes[count_at + 3],
-        ]);
+        // `pool_bytes` spans the whole pool, so its count word is in range
+        let count = bytes
+            .get(HANDLE_POOL_COUNT_OFFSET..)
+            .and_then(<[u8]>::first_chunk::<4>)
+            .copied()
+            .map_or(0, u32::from_le_bytes);
         ensure!(
             count as usize <= self.pool.len(),
             BadCountSnafu {
@@ -551,6 +635,10 @@ impl HandleTable {
 
     /// Writes the host's copy of the pool over the guest's, so guest edits to
     /// the entries are discarded.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PoolError`] saying what failed.
     pub fn write_pool(&self, memory: &mut [u8]) -> Result<(), PoolError> {
         let Some(ptr) = self.pool_ptr else {
             return Ok(());
@@ -564,11 +652,19 @@ impl HandleTable {
         })?;
 
         bytes.fill(0);
-        let count = self.pool.len() as u32;
-        bytes[HANDLE_POOL_COUNT_OFFSET..HANDLE_POOL_COUNT_OFFSET + 4]
-            .copy_from_slice(&count.to_le_bytes());
-        for (chunk, handle) in bytes[HANDLE_POOL_HANDLES_OFFSET..]
-            .chunks_exact_mut(HANDLE_LEN)
+        let count = crate::abi::u32_of(self.pool.len());
+        if let Some(word) = bytes
+            .get_mut(HANDLE_POOL_COUNT_OFFSET..)
+            .and_then(<[u8]>::first_chunk_mut::<4>)
+        {
+            *word = count.to_le_bytes();
+        }
+        for (chunk, handle) in bytes
+            .get_mut(HANDLE_POOL_HANDLES_OFFSET..)
+            .unwrap_or_default()
+            .as_chunks_mut::<HANDLE_LEN>()
+            .0
+            .iter_mut()
             .zip(&self.pool)
         {
             chunk.copy_from_slice(&handle.to_le_bytes());
@@ -627,7 +723,10 @@ pub(crate) fn init_pool(
         );
         return Ok(());
     };
-    let ptr = func.call(&mut *store, ()).context(PtrExportFailedSnafu)? as u32;
+    let ptr = func
+        .call(&mut *store, ())
+        .context(PtrExportFailedSnafu)?
+        .cast_unsigned();
     store.data_mut().handles.set_pool_ptr(Some(ptr));
     service_pool(instance, store);
     Ok(())

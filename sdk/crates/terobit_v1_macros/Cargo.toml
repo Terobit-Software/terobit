@@ -11,3 +11,6 @@ terobit_v1_abi.workspace = true
 
 [lib]
 proc-macro = true
+
+[lints]
+workspace = true

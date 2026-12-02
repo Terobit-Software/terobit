@@ -1,13 +1,23 @@
 //! Seed inputs for `sandbox_paths`, written in the byte format `arbitrary`
-//! reads them back from, so a seed decodes to exactly the case it names:
-//! a `Vec` is a 1 byte before each element and a 0 after the last, an
-//! enum a little-endian `u32` scaled onto its variants, and integers their
-//! little-endian bytes. The replay test checks every seed decodes to what
-//! it was built from, so a change to the input types shows up there.
+//! reads them back from, so a seed decodes to exactly the case it names
+//!
+//! a `Vec` is a 1 byte before each element and a 0 after the last, an enum a
+//! little-endian `u32` scaled onto its variants, and integers their
+//! little-endian bytes.
+//!
+//! The replay test checks every seed decodes to what it was built from, so a
+//! change to the input types shows up there.
+
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
 
 use terobit_v1_abi::ecs::components::body::BODY_KIND_DYNAMIC;
 
-use super::{Comp, F, FuzzInput, Op, Seed, Stage};
+use super::{Comp, FuzzInput, Op, Seed, Stage, F};
 
 /// Writes `arbitrary`'s format.
 #[derive(Default)]
@@ -181,11 +191,14 @@ fn look(from: [f32; 3]) -> Op {
     }
 }
 
-/// The physics_cubes1 scene in the module's hands, as far as the fuzz
-/// input can hold it (24 entities, bodies that never sleep): its fixed
-/// ground, a 3 x 3 x 2 stack, the hopper (reporting contacts) and the
+/// The `physics_cubes1` scene in the module's hands, as far as the fuzz input
+/// can hold it (24 entities, bodies that never sleep)
+///
+/// its fixed ground, a 3 x 3 x 2 stack, the hopper (reporting contacts) and the
 /// sensor zone, and two of the neighbor's cubes, owned by the other module.
+///
 /// Then stages of ticks with the hopper's hops and the module's looks.
+#[must_use]
 pub fn physics_cubes1() -> FuzzInput {
     let mut seeds = vec![Seed {
         owner: 0,

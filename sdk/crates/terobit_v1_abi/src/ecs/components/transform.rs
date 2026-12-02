@@ -5,8 +5,12 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Transform {
+    /// position, in meters
     pub translation: [f32; 3],
+    /// rotation as a quaternion, x, y, z, w
     pub rotation: [f32; 4],
+    /// scale along each axis
     pub scale: [f32; 3],
 }
+/// the component id of [`Transform`]
 pub const TRANSFORM_COMPONENT_ID: u32 = 1;

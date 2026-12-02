@@ -1,13 +1,13 @@
 //! what the sandbox adds to physics' own guards against a hostile module.
 //! see docs/PHYSICS.md, "Hostile load".
 //!
-//! - when physics removes an entity's body and collider (crowded, not finite
-//!   or out of bounds), [`on_physics_removed`] names the module that owns
-//!   it. the module isn't told any other way: the components are simply gone
-//!   the next time it reads them, and a collider that was touching something
-//!   gives it a contact stop with the removed flag
-//! - [`watch`] runs after every step. it smooths the step time, and once
-//!   the smoothed time has been over `PHYSICS_TICK_BUDGET_MICROS` for
+//! - when physics removes an entity's body and collider (crowded, not finite or
+//!   out of bounds), [`on_physics_removed`] names the module that owns it. the
+//!   module isn't told any other way: the components are simply gone the next
+//!   time it reads them, and a collider that was touching something gives it a
+//!   contact stop with the removed flag
+//! - [`watch`] runs after every step. it smooths the step time, and once the
+//!   smoothed time has been over `PHYSICS_TICK_BUDGET_MICROS` for
 //!   `PHYSICS_WATCHDOG_WARN_TICKS` ticks in a row it warns which module owns
 //!   most of the awake bodies and contact pairs; after
 //!   `PHYSICS_WATCHDOG_POISON_TICKS` it poisons that module and removes its
@@ -19,8 +19,7 @@
 //! ticks keep a burst (a pile settling, a frame the OS took) from tripping
 //! it, and the count starts over after it acts
 
-use std::collections::BTreeMap;
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use bevy::ecs::{
     entity::Entity,
@@ -43,8 +42,8 @@ use runtime_physics::{
 use tracing::{error, warn};
 
 use crate::{
-    RuntimeSandboxResource,
     owned::{ModuleId, ModuleOwned},
+    RuntimeSandboxResource,
 };
 
 /// the name of the module with `id`, or a placeholder
@@ -56,11 +55,17 @@ fn module_name(sandbox: Option<&RuntimeSandboxResource>, id: ModuleId) -> String
                 .iter()
                 .find(|module| module.store.data().id() == id)
         })
-        .map(|module| format!("`{}`", module.name))
-        .unwrap_or_else(|| format!("#{}", id.0))
+        .map_or_else(
+            || format!("#{}", id.0),
+            |module| format!("`{}`", module.name),
+        )
 }
 
 /// names the module whose entity physics removed
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "bevy system params are taken by value"
+)]
 pub fn on_physics_removed(
     event: On<PhysicsRemoved>,
     owned: Query<&ModuleOwned>,
@@ -146,7 +151,7 @@ fn blame(world: &World, physics: &PhysicsWorld) -> (Vec<(ModuleId, u64)>, u64) {
         .into_iter()
         .map(|(id, cost)| (ModuleId(id), cost))
         .collect();
-    costs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.0.cmp(&b.0.0)));
+    costs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0 .0.cmp(&b.0 .0)));
     (costs, total)
 }
 
@@ -214,15 +219,12 @@ pub fn watch(world: &mut World) {
             )
         };
         if over == PHYSICS_WATCHDOG_WARN_TICKS {
-            match top {
-                Some((module, cost)) => warn!(
-                    "Physics steps have taken {smoothed:?} on average for {over} ticks, over the {budget:?} budget: {}",
-                    describe(module, cost)
-                ),
-                None => warn!(
-                    "Physics steps have taken {smoothed:?} on average for {over} ticks, over the {budget:?} budget, and no module owns the bodies"
-                ),
-            }
+            if let Some((module, cost)) = top { warn!(
+                "Physics steps have taken {smoothed:?} on average for {over} ticks, over the {budget:?} budget: {}",
+                describe(module, cost)
+            ); } else { warn!(
+                "Physics steps have taken {smoothed:?} on average for {over} ticks, over the {budget:?} budget, and no module owns the bodies"
+            ); }
             return;
         }
         // past the poison threshold: the top module, if it dominates

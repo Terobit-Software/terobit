@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use crate::HostState;
 use bevy::{
     ecs::system::{Res, ResMut},
     time::{Fixed, Time},
@@ -11,33 +10,50 @@ use runtime_consts::sandbox::WASM_CYCLE_TICKS;
 use snafu::{OptionExt, ResultExt, Snafu};
 use terobit_v1_abi::{endpoints, frame_info::FrameInfo};
 
-use crate::{ModuleInstance, RuntimeSandboxResource};
+use crate::{HostState, ModuleInstance, RuntimeSandboxResource};
 
+/// frame info that couldn't be written into a guest
 #[derive(Debug, Snafu)]
 pub enum WriteFrameInfoError {
+    /// guest is missing frame info export `endpoints::FRAME_INFO_PTR_ENDPOINT`
     #[snafu(display(
         "guest is missing frame info export `{}`",
         endpoints::FRAME_INFO_PTR_ENDPOINT
     ))]
-    MissingExport { source: wasmtime::Error },
+    MissingExport {
+        /// the error underneath
+        source: wasmtime::Error,
+    },
 
+    /// guest frame info export `endpoints::FRAME_INFO_PTR_ENDPOINT` failed
     #[snafu(display(
         "guest frame info export `{}` failed",
         endpoints::FRAME_INFO_PTR_ENDPOINT
     ))]
-    ExportFailed { source: wasmtime::Error },
+    ExportFailed {
+        /// the error underneath
+        source: wasmtime::Error,
+    },
 
+    /// guest has no exported `memory`
     #[snafu(display("guest has no exported `memory`"))]
     NoMemory,
 
+    /// frame info buffer at `ptr` is out of guest memory bounds
     #[snafu(display("frame info buffer at {ptr} is out of guest memory bounds"))]
     OutOfBounds {
+        /// the guest pointer involved
         ptr: usize,
+        /// the error underneath
         source: wasmtime::MemoryAccessError,
     },
 }
 
 /// Writes `info` into `instance`'s frame info buffer.
+///
+/// # Errors
+///
+/// Returns a [`WriteFrameInfoError`] saying what failed.
 pub fn write_frame_info(
     instance: &wasmtime::Instance,
     store: &mut wasmtime::Store<HostState>,
@@ -47,7 +63,8 @@ pub fn write_frame_info(
         .get_typed_func::<(), i32>(&mut *store, endpoints::FRAME_INFO_PTR_ENDPOINT)
         .context(MissingExportSnafu)?
         .call(&mut *store, ())
-        .context(ExportFailedSnafu)? as u32 as usize;
+        .context(ExportFailedSnafu)?
+        .cast_unsigned() as usize;
 
     let memory = instance
         .get_memory(&mut *store, "memory")
@@ -97,10 +114,12 @@ pub struct FrameTicks {
     pub fixed_delta_secs: f64,
 }
 
-/// What Bevy's fixed loop (`run_fixed_main_schedule`) will do with `delta`
-/// of virtual time: it adds it to the overstep, then runs one tick per whole
-/// timestep. Computed the same way, in whole nanoseconds, so the count is
-/// exact.
+/// What Bevy's fixed loop (`run_fixed_main_schedule`) will do with `delta` of
+/// virtual time: it adds it to the overstep, then runs one tick per whole
+/// timestep.
+///
+/// Computed the same way, in whole nanoseconds, so the count is exact.
+#[must_use]
 pub fn frame_ticks(fixed: &Time<Fixed>, delta: Duration) -> FrameTicks {
     let timestep = fixed.timestep();
     let owed = fixed.overstep().saturating_add(delta);
@@ -125,22 +144,20 @@ pub fn frame_ticks(fixed: &Time<Fixed>, delta: Duration) -> FrameTicks {
 }
 
 /// Writes this frame's fields into every instance, then advances its frame
-/// counter. Runs once per frame before the fixed loop, so the first physics
-/// tick and every later stage of the frame see them. Without a fixed clock
-/// the tick fields stay 0.
+/// counter.
+///
+/// Runs once per frame before the fixed loop, so the first physics tick and
+/// every later stage of the frame see them. Without a fixed clock the tick
+/// fields stay 0.
 pub fn write_frame_fields(
     mut sandbox: ResMut<RuntimeSandboxResource>,
     time: Option<Res<Time>>,
     fixed: Option<Res<Time<Fixed>>>,
 ) {
-    let (delta, elapsed) = time
-        .map(|time| (time.delta(), time.elapsed()))
-        .unwrap_or_default();
+    let (delta, elapsed) = time.map_or_default(|time| (time.delta(), time.elapsed()));
     // `Time` is the virtual clock outside the fixed loop, the delta the fixed
     // loop adds
-    let ticks = fixed
-        .map(|fixed| frame_ticks(&fixed, delta))
-        .unwrap_or_default();
+    let ticks = fixed.map_or_default(|fixed| frame_ticks(&fixed, delta));
     for module in sandbox.instances.iter_mut().filter(|s| !s.poisoned) {
         module.frame_info = FrameInfo {
             delta_secs: delta.as_secs_f64(),

@@ -8,14 +8,14 @@ use std::ptr::NonNull;
 
 use bevy::ecs::world::World;
 use terobit_v1_abi::crosspoints::HOST_MODULE;
-use wasmtime::{Caller, Linker, Memory, Result, bail};
+use wasmtime::{bail, Caller, Linker, Memory, Result};
 
 use crate::{
-    HostState,
     direct::{self, DirectError},
+    HostState,
 };
 
-pub(crate) fn link(linker: &mut Linker<HostState>) -> Result<()> {
+pub fn link(linker: &mut Linker<HostState>) -> Result<()> {
     linker.func_wrap(HOST_MODULE, "query_register", query_register)?;
     linker.func_wrap(HOST_MODULE, "view_bind", view_bind)?;
     linker.func_wrap(HOST_MODULE, "row_handle", row_handle)?;
@@ -27,7 +27,10 @@ pub(crate) fn link(linker: &mut Linker<HostState>) -> Result<()> {
 }
 
 fn memory(caller: &mut Caller<'_, HostState>) -> Result<Memory> {
-    match caller.get_export("memory").and_then(|e| e.into_memory()) {
+    match caller
+        .get_export("memory")
+        .and_then(wasmtime::Extern::into_memory)
+    {
         Some(memory) => Ok(memory),
         None => bail!("guest has no exported `memory`"),
     }
@@ -51,7 +54,7 @@ fn query_register(mut caller: Caller<'_, HostState>, ptr: i32, len: i32) -> Resu
     ))
 }
 
-fn view_bind(mut caller: Caller<'_, HostState>, query: i32) -> Result<i32> {
+fn view_bind(mut caller: Caller<'_, HostState>, query: i32) -> i32 {
     let result = world(&caller).and_then(|mut world| {
         // SAFETY: set by `with_world` for the length of this guest call, and
         // nothing else touches the world while the guest runs
@@ -64,7 +67,7 @@ fn view_bind(mut caller: Caller<'_, HostState>, query: i32) -> Result<i32> {
         } = caller.data_mut();
         direct::bind(queries, world, *id, handles, query)
     });
-    Ok(direct::code("view_bind", result))
+    direct::code("view_bind", result)
 }
 
 fn row_handle(mut caller: Caller<'_, HostState>, view: i32, row: i32, out_ptr: i32) -> Result<i32> {

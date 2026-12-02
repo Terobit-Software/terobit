@@ -1,16 +1,21 @@
 //! Despawn notices: entities removed by anything but the module's own
 //! `DESPAWN`, and lazily cleaned up handles.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test/bench/fuzz values are small, fixed fixtures"
+)]
+
 use bevy::ecs::hierarchy::ChildOf;
 use terobit_v1_abi::{
     commands::{CommandStatus, STATUS_ENTITY_GONE},
-    notices::{DESPAWN_NOTICE_CAPACITY, DESPAWN_NOTICES_LEN, DespawnNotices},
+    notices::{DespawnNotices, DESPAWN_NOTICES_LEN, DESPAWN_NOTICE_CAPACITY},
 };
 
 use super::*;
 use crate::{
     commands::write_status,
-    owned::{ModuleDespawnLog, ModuleOwned, NoticeQueue, drain_despawns, write_notices},
+    owned::{drain_despawns, write_notices, ModuleDespawnLog, ModuleOwned, NoticeQueue},
 };
 
 /// Runs what happens before a stage: the log is drained into the table.
@@ -75,7 +80,10 @@ fn the_modules_own_despawn_produces_no_notice() {
     assert_eq!(h.apply(&[despawn_record(handle)]), CommandStatus::OK);
     drain(&mut h);
 
-    assert!(h.queued_notices().is_empty());
+    assert_eq!(
+        h.queued_notices(),
+        [] as [terobit_v1_abi::handles::Handle; 0]
+    );
 }
 
 #[test]
@@ -156,7 +164,10 @@ fn log_entries_for_other_modules_are_left_alone() {
     a.world.despawn(entity);
 
     drain(&mut a);
-    assert!(a.queued_notices().is_empty());
+    assert_eq!(
+        a.queued_notices(),
+        [] as [terobit_v1_abi::handles::Handle; 0]
+    );
     let left = a
         .world
         .resource_mut::<ModuleDespawnLog>()

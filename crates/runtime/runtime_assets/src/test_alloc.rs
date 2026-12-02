@@ -3,8 +3,10 @@
 //! the reader ask for more memory than the bytes it verified justify. counts
 //! requests, including ones `try_reserve` would refuse
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
 
 struct Tracking;
 
@@ -49,7 +51,7 @@ static GLOBAL: Tracking = Tracking;
 
 /// runs `f` and returns its result and the largest single allocation this
 /// thread asked for while it ran
-pub(crate) fn largest_allocation<T>(f: impl FnOnce() -> T) -> (T, usize) {
+pub fn largest_allocation<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let _ = LARGEST.try_with(|largest| largest.set(0));
     let out = f();
     (out, LARGEST.try_with(Cell::get).unwrap_or(0))

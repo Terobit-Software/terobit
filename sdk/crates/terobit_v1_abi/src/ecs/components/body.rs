@@ -25,14 +25,22 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct RigidBody {
+    /// one of the `BODY_KIND_*` values
     pub kind: u32,
+    /// how much of the realm's gravity the body feels
     pub gravity_scale: f32,
+    /// how fast its movement slows by itself
     pub linear_damping: f32,
+    /// how fast its turning slows by itself
     pub angular_damping: f32,
+    /// `LOCK_*` bits for the axes it can't move along or turn about
     pub locked_axes: u32,
+    /// 1 to turn on continuous collision detection, else 0
     pub ccd: u32,
+    /// 1 if it may sleep once it settles, else 0
     pub can_sleep: u32,
 }
+/// the component id of [`RigidBody`]
 pub const RIGID_BODY_COMPONENT_ID: u32 = 6;
 const _: () = assert!(core::mem::size_of::<RigidBody>() == 28);
 

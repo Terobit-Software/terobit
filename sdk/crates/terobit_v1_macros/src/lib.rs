@@ -6,7 +6,10 @@
 mod entrypoint;
 
 use proc_macro::TokenStream;
-use terobit_v1_abi::endpoints::*;
+use terobit_v1_abi::endpoints::{
+    MAIN_ENTRYPOINT, POST_PHYSICS_ENTRYPOINT, POST_RENDER_ENTRYPOINT, PRE_PHYSICS_ENTRYPOINT,
+    PRE_RENDER_ENTRYPOINT,
+};
 
 /// Declares an entrypoint attribute macro that exports the annotated fn
 /// under the given `terobit_v1_abi::endpoints` constant.
@@ -38,7 +41,7 @@ entrypoint!(
     /// use terobit_v1::main;
     ///
     /// #[main]
-    /// fn main () {
+    /// fn main() {
     ///     println!("This code is run when the module is loaded.");
     /// }
     /// ```
@@ -58,7 +61,7 @@ entrypoint!(
     /// use terobit_v1::update;
     ///
     /// #[update::pre_physics]
-    /// fn pre_physics () {
+    /// fn pre_physics() {
     ///     println!("This code is run before every physics tick.");
     /// }
     /// ```
@@ -77,7 +80,7 @@ entrypoint!(
     /// use terobit_v1::update;
     ///
     /// #[update::post_physics]
-    /// fn post_physics () {
+    /// fn post_physics() {
     ///     println!("This code is run after every physics tick.");
     /// }
     /// ```
@@ -96,7 +99,7 @@ entrypoint!(
     /// use terobit_v1::update;
     ///
     /// #[update::pre_render]
-    /// fn pre_render () {
+    /// fn pre_render() {
     ///     println!("This code is run every frame BEFORE rendering.");
     /// }
     /// ```
@@ -114,7 +117,7 @@ entrypoint!(
     /// use terobit_v1::update;
     ///
     /// #[update::post_render]
-    /// fn post_render () {
+    /// fn post_render() {
     ///     println!("This code is run every frame AFTER rendering.");
     /// }
     /// ```

@@ -6,10 +6,8 @@
 pub const MAIN_ENTRYPOINT: &str = "_terobit_v1_main";
 
 // update order, each frame:
-//   1. 0 to 4 physics ticks, each one:
-//      a. pre-physics
-//      b. the physics step
-//      c. post-physics
+//   1. 0 to 4 physics ticks, each one: a. pre-physics b. the physics step c.
+//      post-physics
 //   2. pre-render
 //   3. post-render, at the start of the next frame
 // the physics stages run once per tick, not once per frame: a frame may call
