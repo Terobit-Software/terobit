@@ -1,12 +1,16 @@
 //! `cargo x check`: what CI checks before a PR can land, run locally.
 //!
-//! For now that's the version check from `.github/workflows/version.yml`:
-//! every PR into `main` must change the `[workspace.package]` version in
-//! `/Cargo.toml`, so this fails if it still matches `main`'s (see
-//! CONVENTIONS.md, "Bump the version").
+//! - the version check from `.github/workflows/version.yml`: every PR into
+//!   `main` must change the `[workspace.package]` version in `/Cargo.toml`, so
+//!   this fails if it still matches `main`'s (see CONVENTIONS.md, "Bump the
+//!   version")
+//! - the `check` job from `.github/workflows/ci.yml`: the nightly format check,
+//!   then `cargo check` of the whole workspace with the ci profile
+//!
+//! It stops at the first that fails. Cargo's own output goes straight to
+//! the terminal.
 
-use std::path::Path;
-use std::process::Command;
+use std::{path::Path, process::Command};
 
 use regex::Regex;
 use snafu::{ensure, OptionExt, ResultExt, Snafu};
@@ -124,11 +128,51 @@ pub fn run_version_check(root: &Path) -> Result<Versions, VersionCheckError> {
     Ok(Versions { ours, main })
 }
 
+/// the commands of CI's `check` job, in order. fmt is nightly because
+/// rustfmt.toml uses unstable options
+const CHECK_JOB: [&[&str]; 2] = [
+    &["+nightly", "fmt", "--all", "--check"],
+    &["check", "--workspace", "--all-targets", "--profile", "ci"],
+];
+
 /// a check failed
 #[derive(Debug, Snafu)]
 pub enum CheckError {
     #[snafu(display("version check failed"))]
     Version { source: VersionCheckError },
+
+    /// cargo couldn't be run
+    #[snafu(display("failed to run `cargo {args}`"))]
+    Cargo {
+        args: String,
+        source: std::io::Error,
+    },
+
+    /// a cargo command ran and failed
+    #[snafu(display("`cargo {args}` failed with {status}"))]
+    CargoFailed {
+        args: String,
+        status: std::process::ExitStatus,
+    },
+}
+
+/// runs `cargo args` in `root`, its output going to the terminal
+fn cargo(root: &Path, args: &[&str]) -> Result<(), CheckError> {
+    let shown = args.join(" ");
+    info!("Running `cargo {shown}`...");
+    let status = Command::new("cargo")
+        .args(args)
+        .current_dir(root)
+        .status()
+        .context(CargoSnafu { args: &shown })?;
+    ensure!(
+        status.success(),
+        CargoFailedSnafu {
+            args: shown,
+            status
+        }
+    );
+    Ok(())
 }
 
 /// runs every check, from the workspace root wherever cargo is run from
@@ -140,6 +184,11 @@ pub fn run() -> Result<(), CheckError> {
     info!("Checking the workspace version...");
     let Versions { ours, main } = run_version_check(root).context(VersionSnafu)?;
     info!("Version {main} -> {ours}");
+
+    for args in CHECK_JOB {
+        cargo(root, args)?;
+    }
+    info!("Every check passed");
     Ok(())
 }
 

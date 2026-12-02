@@ -207,6 +207,24 @@ example fails, the rest still run and the task exits with failure.
 - each example is written to `<name>.tmp` and renamed when it's done, so a half-written
   example is never mistaken for a finished one
 
+## check (`cargo x check`)
+
+What CI checks before a PR can land, run locally before pushing. Stops at the first check
+that fails, and exits with failure.
+
+```sh
+cargo x check
+```
+
+1. the version check (`.github/workflows/version.yml`): fetches `origin/main` and fails if
+   the `[workspace.package]` version in `Cargo.toml` is the same as `main`'s. If the fetch
+   fails (offline) it warns and compares against the last fetched `main`
+2. CI's `check` job (`.github/workflows/ci.yml`): `cargo +nightly fmt --all --check`, then
+   `cargo check --workspace --all-targets --profile ci`. Needs the nightly toolchain's
+   rustfmt, since `rustfmt.toml` uses unstable options
+
+The tests and the examples job aren't run yet.
+
 ## TODO
 
 - [x] build SDK modules and copy them into their pack before running (`cargo x rb cl`)
