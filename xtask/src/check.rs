@@ -8,6 +8,10 @@
 //!   then `cargo check` of the whole workspace with the ci profile
 //! - the `test` job from the same workflow: nextest over the whole workspace,
 //!   then `client_dev` with its `dev` feature, both with the ci profile
+//! - the `examples` job: each example's modules built and the client run on it
+//!   for 10 seconds (`cargo x rb cl --run-for 10`), failing if it exits sooner.
+//!   CI runs them in parallel under a virtual display; here they run one after
+//!   another and open real windows
 //!
 //! It stops at the first that fails. Cargo's own output is kept: a passing
 //! step logs one line (the tests their counts), and a failing one what cargo
@@ -146,6 +150,13 @@ const CHECK_JOB: [(&[&str], &str); 2] = [
         "the workspace builds",
     ),
 ];
+
+/// the examples CI's `examples` job runs, each from
+/// `tests/examples/source_to_tbpk/<name>`
+const EXAMPLES: [&str; 3] = ["hello_world1", "hello_cubes1", "physics_cubes1"];
+
+/// seconds each example's client runs, like CI. building doesn't count
+const EXAMPLE_SECS: &str = "10";
 
 /// the commands of CI's `test` job, in order. needs cargo-nextest
 const TEST_JOB: [&[&str]; 2] = [
@@ -326,6 +337,23 @@ pub fn run() -> Result<(), CheckError> {
     }
     for args in TEST_JOB {
         tests(root, args)?;
+    }
+    for example in EXAMPLES {
+        let manifest = format!("tests/examples/source_to_tbpk/{example}/manifest.toml");
+        let args = [
+            "x",
+            "rb",
+            "cl",
+            "--manifest",
+            &manifest,
+            "--run-for",
+            EXAMPLE_SECS,
+        ];
+        cargo(
+            root,
+            &args,
+            &format!("{example} built and ran for {EXAMPLE_SECS} seconds"),
+        )?;
     }
     info!("Every check passed");
     Ok(())
