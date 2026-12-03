@@ -10,7 +10,10 @@ runtime_assets.workspace = true
 runtime_core.workspace = true
 runtime_render.workspace = true
 runtime_window.workspace = true
-client_dev.workspace = true
+client_dev = {workspace = true, optional = true}
 
 [lints]
 workspace = true
+
+[features]
+dev = ["dep:client_dev"]

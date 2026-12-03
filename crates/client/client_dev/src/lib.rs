@@ -5,7 +5,8 @@ use clap::Parser;
 
 #[derive(Parser, Debug)]
 struct Cli {
-    #[arg(long)]
+    /// Enables developer features.
+    #[arg(long, short)]
     dev: bool,
 }
 
@@ -13,9 +14,9 @@ struct Cli {
 pub struct ClientDevPlugin;
 
 impl Plugin for ClientDevPlugin {
-    fn build(&self, app: &mut bevy::app::App) {
+    fn build(&self, _app: &mut bevy::app::App) {
         let cli = Cli::parse();
 
-        tracing::info!("{:?}", cli);
+        tracing::info!("\n\n------------------------\n  RUNNING IN DEVELOPER\n MODE, FEATURES ENABLED\n------------------------\n");
     }
 }
