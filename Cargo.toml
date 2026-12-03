@@ -20,6 +20,13 @@ edition = "2024"
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false }
 
+# local deps
+runtime_assets = { path = "crates/runtime/runtime_assets" }
+runtime_assets_dir = { path = "crates/runtime/runtime_assets_dir" }
+runtime_assets_pack = { path = "crates/runtime/runtime_assets_pack" }
+runtime_core = { path = "crates/runtime/runtime_core" }
+runtime_render = { path = "crates/runtime/runtime_render" }
+
 # Final release builds: slow to compile, maximum speed and minimum size.
 # cargo build --release
 [profile.release]
