@@ -1,0 +1,11 @@
+[package]
+name = "runtime_render"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy.workspace = true
+
+[lints]
+workspace = true

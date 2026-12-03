@@ -4,12 +4,13 @@ members = [
     # binaries
     "bins/terobit_client",
     "bins/terobit_editor",
-    "bins/terobit_server",
+    "bins/terobit_server", "crates/runtime/runtime_assets", "crates/runtime/runtime_assets_dir", "crates/runtime/runtime_assets_pack", "crates/runtime/runtime_render",
 ]
 
 [workspace.package]
 version = "0.0.5"
 publish = false
+edition = "2024"
 
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false }

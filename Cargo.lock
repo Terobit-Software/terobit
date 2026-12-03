@@ -4710,6 +4710,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "runtime_assets"
+version = "0.0.5"
+
+[[package]]
+name = "runtime_assets_dir"
+version = "0.0.5"
+
+[[package]]
+name = "runtime_assets_pack"
+version = "0.0.5"
+
+[[package]]
+name = "runtime_render"
+version = "0.0.5"
+dependencies = [
+ "bevy",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
