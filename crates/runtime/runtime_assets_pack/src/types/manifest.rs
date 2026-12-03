@@ -47,8 +47,12 @@ pub enum ManifestSideV1 {
 }
 
 /// The TOML definition of a manifest.
-pub struct TomlManifestV1 {}
+pub struct TomlManifestV1 {
+    /// The [package] section.
+    package: TomlManifestPackageV1,
+}
 
+/// The [package] definition of TomlManifestV1.
 pub struct TomlManifestPackageV1 {
     /// Maps directly to [`ManifestV1::realm_id`].
     realm_id: u64,
