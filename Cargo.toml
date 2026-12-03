@@ -10,6 +10,7 @@ members = [
     "crates/runtime/runtime_assets_dir",
     "crates/runtime/runtime_assets_pack",
     "crates/runtime/runtime_render",
+    "crates/runtime/runtime_window",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ runtime_assets_dir = { path = "crates/runtime/runtime_assets_dir" }
 runtime_assets_pack = { path = "crates/runtime/runtime_assets_pack" }
 runtime_core = { path = "crates/runtime/runtime_core" }
 runtime_render = { path = "crates/runtime/runtime_render" }
+runtime_window = { path = "crates/runtime/runtime_window" }
 
 # Final release builds: slow to compile, maximum speed and minimum size.
 # cargo build --release

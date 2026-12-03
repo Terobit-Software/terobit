@@ -1,25 +1,12 @@
 //! The terobit client.
 
-use bevy::{
-    a11y::AccessibilityPlugin,
-    app::{App, AppExit},
-    input::InputPlugin,
-    window::WindowPlugin,
-    winit::WinitPlugin,
-};
+use bevy::app::{App, AppExit};
 use runtime_core::plugins::CorePlugins;
 use runtime_render::plugins::RenderPlugins;
+use runtime_window::plugins::WindowPlugins;
 
 fn main() -> AppExit {
     App::new()
-        .add_plugins(CorePlugins)
-        .add_plugins((
-            InputPlugin,
-            WindowPlugin::default(),
-            AccessibilityPlugin,
-            // After `AssetPlugin` in `CorePlugins`, for custom cursors.
-            WinitPlugin::default(),
-        ))
-        .add_plugins(RenderPlugins)
+        .add_plugins((CorePlugins, WindowPlugins, RenderPlugins))
         .run()
 }

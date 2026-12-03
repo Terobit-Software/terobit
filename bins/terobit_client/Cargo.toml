@@ -5,9 +5,10 @@ publish.workspace = true
 edition = "2024"
 
 [dependencies]
-bevy = { workspace = true, features = ["bevy_winit", "x11", "wayland"] }
+bevy.workspace = true
 runtime_core.workspace = true
 runtime_render.workspace = true
+runtime_window.workspace = true
 
 [lints]
 workspace = true
