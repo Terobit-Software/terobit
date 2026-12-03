@@ -12,6 +12,7 @@ members = [
     "crates/runtime/runtime_render",
     "crates/runtime/runtime_window",
     "crates/runtime/runtime_sandbox",
+    "crates/runtime/runtime_logging",
     "crates/client/client_dev",
 ]
 
@@ -27,6 +28,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 snafu = { version = "0.9.2" }
 clap = { version = "4.6.10", features = ["derive"] }
 tracing = { version = "0.1.44" }
+tracing-appender = { version = "0.2.5" }
+# env-filter: RUST_LOG picks levels, see runtime_logging
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 # local deps
 runtime_assets = { path = "crates/runtime/runtime_assets" }
@@ -35,6 +39,7 @@ runtime_assets_pack = { path = "crates/runtime/runtime_assets_pack" }
 runtime_core = { path = "crates/runtime/runtime_core" }
 runtime_render = { path = "crates/runtime/runtime_render" }
 runtime_window = { path = "crates/runtime/runtime_window" }
+runtime_logging = { path = "crates/runtime/runtime_logging" }
 client_dev = { path = "crates/client/client_dev" }
 
 

@@ -19,7 +19,6 @@ impl PluginGroup for RuntimeCorePlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
             .add(PanicHandlerPlugin)
-            .add(LogPlugin::default())
             .add(TaskPoolPlugin::default())
             .add(FrameCountPlugin)
             .add(TimePlugin)
