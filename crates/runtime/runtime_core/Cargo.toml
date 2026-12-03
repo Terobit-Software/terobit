@@ -1,0 +1,11 @@
+[package]
+name = "runtime_core"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["std", "bevy_log", "bevy_asset"] }
+
+[lints]
+workspace = true

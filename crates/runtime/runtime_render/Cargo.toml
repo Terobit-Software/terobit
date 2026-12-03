@@ -5,7 +5,14 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
-bevy.workspace = true
+bevy = { workspace = true, features = [
+    "bevy_render",
+    "bevy_image",
+    "bevy_mesh",
+    "bevy_camera",
+    "bevy_core_pipeline",
+    "multi_threaded",
+] }
 
 [lints]
 workspace = true

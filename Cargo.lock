@@ -4722,6 +4722,13 @@ name = "runtime_assets_pack"
 version = "0.0.5"
 
 [[package]]
+name = "runtime_core"
+version = "0.0.5"
+dependencies = [
+ "bevy",
+]
+
+[[package]]
 name = "runtime_render"
 version = "0.0.5"
 dependencies = [

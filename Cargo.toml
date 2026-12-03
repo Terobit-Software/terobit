@@ -4,7 +4,12 @@ members = [
     # binaries
     "bins/terobit_client",
     "bins/terobit_editor",
-    "bins/terobit_server", "crates/runtime/runtime_assets", "crates/runtime/runtime_assets_dir", "crates/runtime/runtime_assets_pack", "crates/runtime/runtime_render",
+    "bins/terobit_server",
+    "crates/runtime/runtime_assets",
+    "crates/runtime/runtime_core",
+    "crates/runtime/runtime_assets_dir",
+    "crates/runtime/runtime_assets_pack",
+    "crates/runtime/runtime_render",
 ]
 
 [workspace.package]
