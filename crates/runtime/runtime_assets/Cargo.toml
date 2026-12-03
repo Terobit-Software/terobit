@@ -6,6 +6,8 @@ edition.workspace = true
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset"] }
+runtime_assets_dir.workspace = true
+runtime_assets_pack.workspace = true
 
 [lints]
 workspace = true

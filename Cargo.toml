@@ -10,7 +10,7 @@ members = [
     "crates/runtime/runtime_assets_dir",
     "crates/runtime/runtime_assets_pack",
     "crates/runtime/runtime_render",
-    "crates/runtime/runtime_window",
+    "crates/runtime/runtime_window", "crates/runtime/runtime_sandbox",
 ]
 
 [workspace.package]

@@ -1,10 +1,10 @@
 //! Types for runtime assets.
 
 mod manifest;
-pub use manifest::ManifestV1;
+pub use manifest::*;
 
 mod module;
-pub use module::ModuleV1;
+pub use module::*;
 
 mod resource;
-pub use resource::ResourceV1;
+pub use resource::*;
