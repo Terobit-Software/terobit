@@ -12,6 +12,7 @@ version = "0.0.5"
 publish = false
 
 [workspace.dependencies]
+bevy = { version = "0.20.1", default-features = false }
 
 # Final release builds: slow to compile, maximum speed and minimum size.
 # cargo build --release

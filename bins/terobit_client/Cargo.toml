@@ -5,6 +5,7 @@ publish.workspace = true
 edition = "2024"
 
 [dependencies]
+bevy = { workspace = true, features = ["default"] }
 
 [lints]
 workspace = true

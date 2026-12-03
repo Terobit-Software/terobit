@@ -1,3 +1,7 @@
-//! The terobit client. Not started yet.
+//! The terobit client.
 
-const fn main() {}
+use bevy::prelude::*;
+
+fn main() -> AppExit {
+    App::new().add_plugins(DefaultPlugins).run()
+}
