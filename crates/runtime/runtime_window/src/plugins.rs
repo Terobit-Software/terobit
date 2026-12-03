@@ -11,17 +11,17 @@ use bevy::{
 /// The plugins for a windowed app: input, the window, accessibility and the
 /// winit runner.
 ///
-/// Add after `runtime_core::plugins::CorePlugins` and before
-/// `runtime_render::plugins::RenderPlugins`.
-pub struct WindowPlugins;
+/// Add after `runtime_assets::plugins::RuntimeAssetsPlugins` and before
+/// `runtime_render::plugins::RuntimeRenderPlugins`.
+pub struct RuntimeWindowPlugins;
 
-impl PluginGroup for WindowPlugins {
+impl PluginGroup for RuntimeWindowPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
             .add(InputPlugin)
             .add(WindowPlugin::default())
             .add(AccessibilityPlugin)
-            // After `AssetPlugin` in `CorePlugins`, for custom cursors.
+            // After `AssetPlugin` in `RuntimeAssetsPlugins`, for custom cursors.
             .add(WinitPlugin::default())
     }
 }

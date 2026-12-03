@@ -13,7 +13,8 @@ use bevy::{
 /// the core pipeline.
 ///
 /// Doesn't include windowing, UI, sprites, PBR or any other specific renderer.
-/// Needs the plugins in `runtime_core::plugins::CorePlugins` added first.
+/// Needs `runtime_core::plugins::RuntimeCorePlugins` and
+/// `runtime_assets::plugins::RuntimeAssetsPlugins` added first.
 pub struct RuntimeRenderPlugins;
 
 impl PluginGroup for RuntimeRenderPlugins {

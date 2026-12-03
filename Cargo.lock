@@ -3302,6 +3302,9 @@ dependencies = [
 [[package]]
 name = "runtime_assets"
 version = "0.0.5"
+dependencies = [
+ "bevy",
+]
 
 [[package]]
 name = "runtime_assets_dir"
@@ -3628,6 +3631,7 @@ name = "terobit_client"
 version = "0.0.5"
 dependencies = [
  "bevy",
+ "runtime_assets",
  "runtime_core",
  "runtime_render",
  "runtime_window",

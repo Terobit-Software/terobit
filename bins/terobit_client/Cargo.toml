@@ -6,6 +6,7 @@ edition = "2024"
 
 [dependencies]
 bevy.workspace = true
+runtime_assets.workspace = true
 runtime_core.workspace = true
 runtime_render.workspace = true
 runtime_window.workspace = true

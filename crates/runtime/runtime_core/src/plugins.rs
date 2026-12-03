@@ -2,7 +2,6 @@
 
 use bevy::{
     app::{PanicHandlerPlugin, PluginGroup, PluginGroupBuilder, TaskPoolPlugin},
-    asset::AssetPlugin,
     diagnostic::{DiagnosticsPlugin, FrameCountPlugin},
     log::LogPlugin,
     time::TimePlugin,
@@ -18,7 +17,7 @@ pub struct RuntimeCorePlugins;
 
 impl PluginGroup for RuntimeCorePlugins {
     fn build(self) -> PluginGroupBuilder {
-        let group = PluginGroupBuilder::start::<Self>()
+        PluginGroupBuilder::start::<Self>()
             .add(PanicHandlerPlugin)
             .add(LogPlugin::default())
             .add(TaskPoolPlugin::default())
@@ -26,8 +25,6 @@ impl PluginGroup for RuntimeCorePlugins {
             .add(TimePlugin)
             .add(TransformPlugin)
             .add(DiagnosticsPlugin)
-            .add(bevy::app::TerminalCtrlCHandlerPlugin);
-
-        group.add(AssetPlugin::default())
+            .add(bevy::app::TerminalCtrlCHandlerPlugin)
     }
 }

@@ -5,6 +5,7 @@ publish.workspace = true
 edition.workspace = true
 
 [dependencies]
+bevy = { workspace = true, features = ["bevy_asset"] }
 
 [lints]
 workspace = true
