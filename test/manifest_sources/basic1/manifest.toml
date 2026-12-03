@@ -8,18 +8,24 @@ access = "free" # The access level
 # MODULE definitions
 # Modules for the client
 [client.modules]
+mod1 = { path = "modules/mod1" }
 
 # Modules for the server
 [server.modules]
+mod2 = { path = "modules/mod2" }
 
 # Modules for both the client and server
 [shared.modules]
+mod3 = { path = "modules/mod3" }
 
 # Assets for the client
 [client.assets]
+asset1 = { path = "assets/cat.png" }
 
 # Assets for the server
 [server.assets]
+asset2 = { path = "assets/sound.mp3" }
 
 # Assets for both the client and server
 [shared.assets]
+asset3 = { path = "assets/text.txt" }
