@@ -30,3 +30,6 @@ fn main() {
         .add_plugins(ClientDevPlugin)
         .run();
 }
+
+// here marks the clean slate.
+// wish all this progress be gone :sob:
