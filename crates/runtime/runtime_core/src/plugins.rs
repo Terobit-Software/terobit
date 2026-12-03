@@ -9,7 +9,8 @@ use bevy::{
     transform::TransformPlugin,
 };
 
-/// The plugins every Bevy app needs, with or without a window, audio, rendering, etc.
+/// The plugins every Bevy app needs, with or without a window, audio,
+/// rendering, etc.
 ///
 /// Doesn't include a runner. Add `WinitPlugin` for a windowed app, or
 /// `ScheduleRunnerPlugin` for a headless one.

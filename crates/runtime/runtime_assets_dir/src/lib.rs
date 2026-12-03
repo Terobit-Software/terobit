@@ -1,1 +1,2 @@
-//! Contains helper functions, methods, plugins, logic, and more for the asset loading and handling part of the runtime for directories.
+//! Contains helper functions, methods, plugins, logic, and more for the asset
+//! loading and handling part of the runtime for directories.
