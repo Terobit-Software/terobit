@@ -26,11 +26,17 @@ pub struct TomlManifestPackageV1 {
 /// The level of access for a specific package.
 #[derive(Debug, Deserialize)]
 pub enum AccessLevelV1 {
+    /// Free access
     Free = 0,
+    /// Paid, needs a license
     Licensed = 1,
 }
 
 impl AccessLevelV1 {
+    /// Converts a `&str` to an `AccessLevelV1`.
+    ///
+    /// "licensed" or "restricted" -> `Licensed`
+    /// "free" or anything else -> `Free`
     pub fn from_str(value: &str) -> Self {
         match value {
             "free" => Self::Free,

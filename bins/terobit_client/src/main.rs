@@ -1,6 +1,7 @@
 //! The terobit client.
 
 use bevy::app::{App, AppExit};
+use client_dev::ClientDevPlugin;
 use runtime_assets::plugins::RuntimeAssetsPlugins;
 use runtime_core::plugins::RuntimeCorePlugins;
 use runtime_render::plugins::RuntimeRenderPlugins;
@@ -13,6 +14,7 @@ fn main() -> AppExit {
             RuntimeAssetsPlugins,
             RuntimeWindowPlugins,
             RuntimeRenderPlugins,
+            ClientDevPlugin,
         ))
         .run()
 }

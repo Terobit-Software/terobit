@@ -106,6 +106,10 @@ All logging should be done through tracing.
 
 The default level is INFO. Set `RUST_LOG` (for example `RUST_LOG=runtime_assets=debug`) to see more.
 
+## CLI Parsing
+
+Use `clap` to parse command line arguments.
+
 ## Errors
 Errors are typed with [SNAFU](https://docs.rs/snafu). Never return `Result<_, String>` or `Result<_, ()>`.
 
