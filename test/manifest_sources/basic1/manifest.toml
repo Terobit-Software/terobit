@@ -1,6 +1,25 @@
 [package]
-realm_id = 1
-version = 1
-access = "free"
+realm_id = 1 # The ID of the realm
+version = 1 # The version of the package
+access = "free" # The access level
 
-[]
+# Paths are relative to the folder of the `manifest.toml`.
+
+# MODULE definitions
+# Modules for the client
+[client.modules]
+
+# Modules for the server
+[server.modules]
+
+# Modules for both the client and server
+[shared.modules]
+
+# Assets for the client
+[client.assets]
+
+# Assets for the server
+[server.assets]
+
+# Assets for both the client and server
+[shared.assets]

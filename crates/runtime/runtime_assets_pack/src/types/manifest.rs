@@ -33,8 +33,8 @@ impl AccessLevelV1 {
     pub fn from_str(value: &str) -> Self {
         match value {
             "free" => Self::Free,
-            "restricted" => Self::Licensed,
             "licensed" => Self::Licensed,
+            "restricted" => Self::Licensed,
             _ => Self::Free, // catch all, default to free
         }
     }
