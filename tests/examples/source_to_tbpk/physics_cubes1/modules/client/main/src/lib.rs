@@ -247,9 +247,9 @@ fn hop() -> Result<(), QueryError> {
         Some(target) if hops % 2 == 1 => target,
         _ => [0.0; 3],
     };
-    let hoppers = Query::<(Read<Transform>, With<ExternalImpulse>)>::query()?;
-    for row in 0..hoppers.len() {
-        let [x, _, z] = hoppers.get::<Transform>(row)?.translation;
+    let hoppers = Query::<(Entity, &Transform), With<ExternalImpulse>>::query()?;
+    for (entity, transform) in &hoppers {
+        let [x, _, z] = transform.translation;
         let (dx, dz) = (tx - x, tz - z);
         let distance = dx.hypot(dz).max(0.1);
         let push = [
@@ -257,7 +257,7 @@ fn hop() -> Result<(), QueryError> {
             HOP_UP,
             dz / distance * HOP_TOWARD,
         ];
-        hoppers.entity(row)?.insert(ExternalImpulse::linear(push));
+        entity.insert(ExternalImpulse::linear(push));
     }
     Ok(())
 }

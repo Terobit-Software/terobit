@@ -24,7 +24,7 @@ use terobit_v1_abi::{
     handles::Handle,
 };
 
-use super::{encode_terms, host, query_id, Query, QueryError, QueryFilter};
+use super::{encode_terms, host, query_id, QueryError, QueryTerms};
 use crate::ecs::{components::Component, Entity};
 
 /// Word index of each header field; see the ABI's header table.
@@ -59,7 +59,7 @@ struct Column {
 }
 
 /// One mirrored query's memory.
-struct Store {
+pub(super) struct Store {
     header: Box<[u32]>,
     handles: Vec<Handle>,
     columns: Vec<Column>,
@@ -239,18 +239,18 @@ const fn stays_mirrored(code: i32) -> bool {
 /// Get a `Mirror` each stage and drop it before the stage returns. While one
 /// is alive it is busy: another `Mirror` of the same query fails with
 /// [`QueryError::Busy`], and a flush skips it.
-pub struct Mirror<F: QueryFilter> {
+pub struct Mirror<F: QueryTerms> {
     store: NonNull<Store>,
     _filter: PhantomData<F>,
 }
 
-impl<F: QueryFilter> fmt::Debug for Mirror<F> {
+impl<F: QueryTerms> fmt::Debug for Mirror<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Mirror").field("len", &self.len()).finish()
     }
 }
 
-impl<F: QueryFilter + 'static> Mirror<F> {
+impl<F: QueryTerms + 'static> Mirror<F> {
     /// The mirror of `F`. The first call registers `F`, lays out its columns
     /// and has the host fill them; later calls only borrow them.
     ///
@@ -304,18 +304,6 @@ impl<F: QueryFilter + 'static> Mirror<F> {
     }
 }
 
-impl<F: QueryFilter + 'static> Query<F> {
-    /// Switches to MIRROR mode: the same as [`Mirror::open`]. Prefer calling
-    /// that directly, which skips binding a DIRECT view first.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`QueryError`] saying what failed.
-    pub fn mirror(self) -> Result<Mirror<F>, QueryError> {
-        Mirror::open()
-    }
-}
-
 /// How the host's last sync and writeback of a mirror went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirrorStatus {
@@ -343,7 +331,7 @@ pub struct MirrorChanges {
     pub resynced: bool,
 }
 
-impl<F: QueryFilter> Mirror<F> {
+impl<F: QueryTerms> Mirror<F> {
     const fn store(&self) -> &Store {
         // SAFETY: the store lives for the life of the module, and this
         // `Mirror` is its only borrower while alive (`borrowed`)
@@ -506,7 +494,7 @@ impl<F: QueryFilter> Mirror<F> {
     }
 }
 
-impl<F: QueryFilter> Drop for Mirror<F> {
+impl<F: QueryTerms> Drop for Mirror<F> {
     fn drop(&mut self) {
         self.store_mut().set_busy(false);
     }
@@ -556,7 +544,7 @@ mod tests {
     /// A registered mirror at `id`, as if the host had accepted it, holding
     /// `rows` rows.
     fn mirror(id: usize, rows: usize) -> Mirror<Cubes> {
-        let terms = encode_terms(<Cubes as QueryFilter>::TERMS);
+        let terms = encode_terms(<Cubes as QueryTerms>::TERMS);
         let Some(mut store) = Store::new(&terms) else {
             panic!("store for known components");
         };

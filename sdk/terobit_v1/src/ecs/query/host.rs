@@ -1,4 +1,4 @@
-//! The raw DIRECT host calls (see `terobit_v1_abi::crosspoints::query`).
+//! The raw query host calls (see `terobit_v1_abi::crosspoints::query`).
 //! Off wasm32 they panic, like every host call.
 
 #![allow(unused_variables)]
@@ -25,14 +25,6 @@ macro_rules! host_call {
 }
 
 host_call!(query_register(terms_ptr, terms_len));
-host_call!(view_bind(query));
-host_call!(row_handle(view, row, out_ptr));
-host_call!(get(view, row, component, out_ptr, out_len));
-host_call!(set(view, row, component, in_ptr, in_len));
-host_call!(get_range(
-    view, component, first_row, count, out_ptr, out_len
-));
-host_call!(set_range(view, component, first_row, count, in_ptr, in_len));
 
 #[cfg(target_arch = "wasm32")]
 use terobit_v1_abi::crosspoints::mirror as mirror_abi;
