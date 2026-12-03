@@ -14,9 +14,9 @@ use bevy::{
 ///
 /// Doesn't include windowing, UI, sprites, PBR or any other specific renderer.
 /// Needs the plugins in `runtime_core::plugins::CorePlugins` added first.
-pub struct RenderPlugins;
+pub struct RuntimeRenderPlugins;
 
-impl PluginGroup for RenderPlugins {
+impl PluginGroup for RuntimeRenderPlugins {
     fn build(self) -> PluginGroupBuilder {
         let group = PluginGroupBuilder::start::<Self>()
             .add(RenderPlugin::default())

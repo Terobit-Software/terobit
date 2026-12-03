@@ -14,9 +14,9 @@ use bevy::{
 ///
 /// Doesn't include a runner. Add `WinitPlugin` for a windowed app, or
 /// `ScheduleRunnerPlugin` for a headless one.
-pub struct CorePlugins;
+pub struct RuntimeCorePlugins;
 
-impl PluginGroup for CorePlugins {
+impl PluginGroup for RuntimeCorePlugins {
     fn build(self) -> PluginGroupBuilder {
         let group = PluginGroupBuilder::start::<Self>()
             .add(PanicHandlerPlugin)
