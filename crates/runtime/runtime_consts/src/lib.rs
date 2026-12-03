@@ -11,7 +11,6 @@ pub mod integrity;
 /// pack format versions, limits and file names
 pub mod pack;
 pub mod paths;
-pub mod physics;
 /// wasm sandbox limits and time budgets
 pub mod sandbox;
 /// byte size units

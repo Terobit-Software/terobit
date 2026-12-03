@@ -18,7 +18,7 @@ pub fn log(message: &str) {
     unsafe {
         terobit_v1_abi::crosspoints::log::log(
             message.as_ptr() as i32,
-            crate::abi::i32_of(message.len()),
+            i32::try_from(message.len()).unwrap_or(i32::MAX),
         );
     }
 }

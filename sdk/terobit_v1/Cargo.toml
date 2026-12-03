@@ -6,8 +6,10 @@ publish.workspace = true
 
 [dependencies]
 terobit_v1_macros.workspace = true
+
+# the host imports only exist on wasm32
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 terobit_v1_abi.workspace = true
-bytemuck.workspace = true
 
 [lints]
 workspace = true

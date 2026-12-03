@@ -50,8 +50,7 @@ entrypoint!(
 
 entrypoint!(
     /// Called before each physics tick, once per tick: 0 to 4 times a frame.
-    /// Advance by `FrameInfo::fixed_delta_secs`, not `delta_secs`. Update
-    /// stage 1 (first).
+    /// Update stage 1 (first).
     ///
     /// `fn()` -> `()`
     ///

@@ -356,13 +356,6 @@ pub enum PackReadError {
         found: Target,
     },
 
-    /// manifest physics settings are out of range
-    #[snafu(display("manifest physics settings are out of range"))]
-    InvalidPhysics {
-        /// the error underneath
-        source: crate::pack::PhysicsSettingsError,
-    },
-
     /// manifest `realm_id` is `found`, but realm `expected` was asked for
     #[snafu(display("manifest realm_id is {found}, but realm {expected} was asked for"))]
     WrongRealm {

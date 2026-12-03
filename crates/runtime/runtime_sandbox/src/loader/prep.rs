@@ -21,7 +21,7 @@ pub enum InstancePrepError {
     },
 }
 
-/// sets up a new instance's host state before its first call
+/// runs a new instance's main entrypoint under the main budget
 ///
 /// # Errors
 ///

@@ -1,16 +1,14 @@
-//! Developer mode for the client: reading dev directories as packs,
-//! trusting the dev root, and the physics debug view.
+//! Developer mode for the client: reading dev directories as packs and
+//! trusting the dev root.
 
 use bevy::prelude::*;
-use client_consts::flags::{DEV, PHYSICS_DEBUG};
+use client_consts::flags::DEV;
 use runtime_consts::integrity::ROOT_PUBLIC_KEYS;
 use runtime_run_flags::RuntimeFlags;
 
 #[cfg(feature = "dev")]
 mod dev;
 mod pack_file;
-#[cfg(feature = "dev")]
-pub mod physics_debug;
 
 /// A plugin handling developer mode.
 pub struct ClientDevPlugin;
@@ -31,22 +29,6 @@ impl DeveloperModeStatus {
 
 impl Plugin for ClientDevPlugin {
     fn build(&self, app: &mut App) {
-        let physics_debug = app
-            .world()
-            .resource::<RuntimeFlags>()
-            .get_flags()
-            .contains_key(PHYSICS_DEBUG);
-        if physics_debug {
-            // the wireframes don't need --dev, only a dev build
-            #[cfg(feature = "dev")]
-            physics_debug::enable(app);
-            #[cfg(not(feature = "dev"))]
-            tracing::warn!(
-                "Ignoring {}, this client was built without the `dev` feature",
-                PHYSICS_DEBUG
-            );
-        }
-
         if app
             .world()
             .resource::<RuntimeFlags>()

@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        example: [hello_world1, hello_cubes1, physics_cubes1]
+        example: [hello_world1, hello_cubes1]
     steps:
       - uses: actions/checkout@v7
       # uninstall stuff that we dont use during ci because we need max space

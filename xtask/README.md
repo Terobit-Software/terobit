@@ -207,6 +207,34 @@ example fails, the rest still run and the task exits with failure.
 - each example is written to `<name>.tmp` and renamed when it's done, so a half-written
   example is never mistaken for a finished one
 
+## check (`cargo x check`)
+
+What CI checks before a PR can land, run locally before pushing. Stops at the first check
+that fails, and exits with failure.
+
+```sh
+cargo x check
+```
+
+1. the version check (`.github/workflows/version.yml`): fetches `origin/main` and fails if
+   the `[workspace.package]` version in `Cargo.toml` is the same as `main`'s. If the fetch
+   fails (offline) it warns and compares against the last fetched `main`
+2. CI's `check` job (`.github/workflows/ci.yml`): `cargo +nightly fmt --all --check`, then
+   `cargo check --workspace --all-targets --profile ci`. Needs the nightly toolchain's
+   rustfmt, since `rustfmt.toml` uses unstable options. Each logs one line when it passes,
+   and cargo's whole output (the format diff, the compile errors) when it fails
+3. CI's `test` job: `cargo nextest run --workspace --no-tests=pass --no-fail-fast
+   --cargo-profile ci`, then `cargo nextest run -p client_dev --features dev --no-fail-fast
+   --cargo-profile ci`. Needs `cargo-nextest` installed. Each run logs only its counts
+   (`725 tests passed, 4 skipped`), and on failure the names of the failed tests; if it
+   never got to the tests (a build error), cargo's whole output
+
+4. CI's `examples` job: for `hello_world1` and `hello_cubes1`,
+   `cargo x rb cl --manifest tests/examples/source_to_tbpk/<example>/manifest.toml
+   --run-for 10`, failing if the client exits before 10 seconds. Logs one line per example,
+   or the run's whole output if it fails. They run one after another, each opening a
+   window for 10 seconds; CI runs them in parallel with no display (`xvfb-run`)
+
 ## TODO
 
 - [x] build SDK modules and copy them into their pack before running (`cargo x rb cl`)
