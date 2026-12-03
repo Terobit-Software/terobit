@@ -18,7 +18,8 @@ pub struct ManifestV1 {
     pub pack_version: u64,
     /// The access type of this package. Either `Free` or `Licensed`.
     pub access: AccessLevelV1,
-    /// The side that this manifest is made for. Either side should refuse the other.
+    /// The side that this manifest is made for. Either side should refuse the
+    /// other.
     pub side: ManifestSideV1,
 }
 
@@ -53,6 +54,7 @@ pub struct TomlManifestPackageV1 {
     realm_id: u64,
     /// Maps directly to [`ManifestV1::pack_version`].
     version: u64,
-    /// Maps directly to [`ManifestV1::access`]. Use [`AccessLevelV1::from_str`] to convert it to the neccessary type for [`ManifestV1::access`]
+    /// Maps directly to [`ManifestV1::access`]. Use [`AccessLevelV1::from_str`]
+    /// to convert it to the neccessary type for [`ManifestV1::access`]
     access: AccessLevelV1,
 }
