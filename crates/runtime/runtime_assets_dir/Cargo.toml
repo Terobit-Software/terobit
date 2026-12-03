@@ -6,6 +6,8 @@ edition.workspace = true
 
 [dependencies]
 toml.workspace = true
+snafu.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

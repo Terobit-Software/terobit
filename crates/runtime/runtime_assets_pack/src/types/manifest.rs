@@ -7,6 +7,8 @@
 //! how the toml is defined for BOTH sides of the realm, while the latter is
 //! solely for ONE side (eg. `Client` or `Server`).
 
+use runtime_assets_dir::types::AccessLevelV1;
+
 /// The manifest for a realm's data and information.
 pub struct ManifestV1 {
     /// The version of the manifest type is first. Statically `1` for this
@@ -23,42 +25,8 @@ pub struct ManifestV1 {
     pub side: ManifestSideV1,
 }
 
-/// The level of access for a specific package.
-pub enum AccessLevelV1 {
-    Free = 0,
-    Licensed = 1,
-}
-
-impl AccessLevelV1 {
-    pub fn from_str(value: &str) -> Self {
-        match value {
-            "free" => Self::Free,
-            "licensed" => Self::Licensed,
-            "restricted" => Self::Licensed,
-            _ => Self::Free, // catch all, default to free
-        }
-    }
-}
-
 /// The side that this manifest is for.
 pub enum ManifestSideV1 {
     Client = 0,
     Server = 1,
-}
-
-/// The TOML definition of a manifest.
-pub struct TomlManifestV1 {
-    /// The [package] section.
-    package: TomlManifestPackageV1,
-}
-
-/// The [package] definition of TomlManifestV1.
-pub struct TomlManifestPackageV1 {
-    /// Maps directly to [`ManifestV1::realm_id`].
-    realm_id: u64,
-    /// Maps directly to [`ManifestV1::pack_version`].
-    version: u64,
-    /// Maps directly to [`ManifestV1::access`]. Use [`AccessLevelV1::from_str`]
-    /// to convert it to the neccessary type for [`ManifestV1::access`]
-    access: AccessLevelV1,
 }

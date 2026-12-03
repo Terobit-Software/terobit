@@ -5,6 +5,7 @@ publish.workspace = true
 edition.workspace = true
 
 [dependencies]
+runtime_assets_dir.workspace = true
 
 [lints]
 workspace = true

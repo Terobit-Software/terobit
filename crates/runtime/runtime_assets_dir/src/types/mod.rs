@@ -1,0 +1,4 @@
+//! Types for runtime assets loaded from directories.
+
+mod manifest;
+pub use manifest::*;
