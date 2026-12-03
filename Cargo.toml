@@ -20,6 +20,7 @@ edition = "2024"
 
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false }
+toml = { version = "1.2.3" }
 
 # local deps
 runtime_assets = { path = "crates/runtime/runtime_assets" }

@@ -3311,6 +3311,9 @@ dependencies = [
 [[package]]
 name = "runtime_assets_dir"
 version = "0.0.5"
+dependencies = [
+ "toml",
+]
 
 [[package]]
 name = "runtime_assets_pack"
