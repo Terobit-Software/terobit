@@ -130,7 +130,7 @@ unsafe impl<T: Component + bytemuck::Pod> QueryData for &mut T {
     type Fetch<'w> = WriteFetch<'w, T>;
 
     fn terms(out: &mut Vec<Term>) {
-        todo!()
+        
     }
 
     fn init_fetch<'w>(columns: &Columns<'w>) -> Result<Self::Fetch<'w>, QueryError> {
