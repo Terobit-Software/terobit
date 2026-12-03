@@ -229,7 +229,7 @@ cargo x check
    (`725 tests passed, 4 skipped`), and on failure the names of the failed tests; if it
    never got to the tests (a build error), cargo's whole output
 
-4. CI's `examples` job: for `hello_world1`, `hello_cubes1` and `physics_cubes1`,
+4. CI's `examples` job: for `hello_world1` and `hello_cubes1`,
    `cargo x rb cl --manifest tests/examples/source_to_tbpk/<example>/manifest.toml
    --run-for 10`, failing if the client exits before 10 seconds. Logs one line per example,
    or the run's whole output if it fails. They run one after another, each opening a

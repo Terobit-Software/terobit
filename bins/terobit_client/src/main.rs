@@ -3,9 +3,9 @@
 use bevy::prelude::*;
 use client_dev::ClientDevPlugin;
 use runtime_core::{
-    PhysicsPlugin, RuntimeAnimationPlugins, RuntimeAudioPlugins, RuntimeCorePlugins,
-    RuntimeInputPlugins, RuntimePickingPlugins, RuntimeRenderPlugins, RuntimeScenePlugins,
-    RuntimeUiPlugins, RuntimeWindowPlugins,
+    RuntimeAnimationPlugins, RuntimeAudioPlugins, RuntimeCorePlugins, RuntimeInputPlugins,
+    RuntimePickingPlugins, RuntimeRenderPlugins, RuntimeScenePlugins, RuntimeUiPlugins,
+    RuntimeWindowPlugins,
 };
 
 fn main() {
@@ -17,8 +17,7 @@ fn main() {
     // order does matter, make sure runtime plugins are loaded before client
     // plugins unless explicitly required
     App::new()
-        // the client draws bodies between ticks; the server won't
-        .add_plugins(RuntimeCorePlugins.set(PhysicsPlugin { interpolate: true }))
+        .add_plugins(RuntimeCorePlugins)
         .add_plugins(RuntimeInputPlugins)
         .add_plugins(RuntimeScenePlugins)
         .add_plugins(RuntimeWindowPlugins)

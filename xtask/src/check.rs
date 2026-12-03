@@ -153,7 +153,7 @@ const CHECK_JOB: [(&[&str], &str); 2] = [
 
 /// the examples CI's `examples` job runs, each from
 /// `tests/examples/source_to_tbpk/<name>`
-const EXAMPLES: [&str; 3] = ["hello_world1", "hello_cubes1", "physics_cubes1"];
+const EXAMPLES: [&str; 2] = ["hello_world1", "hello_cubes1"];
 
 /// seconds each example's client runs, like CI. building doesn't count
 const EXAMPLE_SECS: &str = "10";
@@ -396,7 +396,7 @@ version = "1.0.0"
             test_summary(passed).as_deref(),
             Some("725 tests passed, 4 skipped")
         );
-        let failed = "     Summary [   0.030s] 12 tests run: 10 passed, 2 failed, 83 skipped\n        FAIL [   0.035s] ( 5/12) runtime_physics tests::guard::one\n        FAIL [   0.067s] ( 9/12) runtime_physics tests::guard::two\n";
+        let failed = "     Summary [   0.030s] 12 tests run: 10 passed, 2 failed, 83 skipped\n        FAIL [   0.035s] ( 5/12) runtime_assets tests::guard::one\n        FAIL [   0.067s] ( 9/12) runtime_assets tests::guard::two\n";
         assert_eq!(
             test_summary(failed).as_deref(),
             Some("10 tests passed, 2 failed, 83 skipped")
@@ -404,8 +404,8 @@ version = "1.0.0"
         assert_eq!(
             failed_tests(failed),
             [
-                "runtime_physics tests::guard::one",
-                "runtime_physics tests::guard::two"
+                "runtime_assets tests::guard::one",
+                "runtime_assets tests::guard::two"
             ]
         );
         // the same failure listed during the run and again at the end

@@ -1,11 +1,9 @@
 //! Runs realm modules as sandboxed wasm: loading them from a pack, calling
-//! their update stages, and giving them host functions for entities,
-//! components, queries and physics.
+//! their update stages, and giving them host functions.
 
 use bevy::{
-    app::{RunFixedMainLoop, RunFixedMainLoopSystems},
     ecs::{resource::Resource, schedule::SystemSet},
-    prelude::{App, First, FixedUpdate, IntoScheduleConfigs, Plugin, PostUpdate, Update},
+    prelude::{App, First, FixedUpdate, IntoScheduleConfigs, Plugin, Update},
 };
 use runtime_consts::sandbox::WASM_EPOCH_TICK;
 
@@ -15,45 +13,17 @@ pub struct RuntimeSandboxPlugin;
 
 /// the module stages that run once per physics tick, in `FixedUpdate`.
 ///
-/// the sandbox orders them against each other; whoever adds physics orders them
-/// around its step (`runtime_core` does, against `PhysicsSystems`)
+/// the sandbox orders them against each other
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SandboxSystems {
-    /// the pre-physics stage, with its mirror sync, writeback and command
-    /// apply. before the physics sync, so its commands reach this tick
+    /// the pre-physics stage
     PrePhysics,
-    /// the post-physics stage, after the physics step and sync out
+    /// the post-physics stage
     PostPhysics,
 }
 
-mod abi;
-#[doc(hidden)]
-#[allow(clippy::panic, reason = "bench setup aborts on a broken fixture")]
-pub mod bench_support;
-pub mod commands;
-pub mod contacts;
-pub mod direct;
-pub mod frame_info;
-#[cfg(any(test, feature = "fuzzing"))]
-#[doc(hidden)]
-#[allow(
-    clippy::panic,
-    clippy::indexing_slicing,
-    reason = "fuzz harness: a panic is how a found divergence is reported"
-)]
-pub mod fuzz;
-pub mod handles;
-#[allow(
-    unsafe_code,
-    reason = "wasm host functions read and write guest linear memory"
-)]
 mod host;
 mod loader;
-pub mod mirror;
-pub mod owned;
-pub mod physics_guard;
-pub mod physics_query;
-pub mod render;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -70,19 +40,9 @@ pub struct ModuleInstance {
     pub store: wasmtime::Store<HostState>,
     /// `Time::elapsed()` when the module was loaded.
     pub loaded_at: std::time::Duration,
-    /// Frame number the next frame info write will carry, starting at 0.
-    pub frame: u64,
-    /// Physics ticks run since the module was loaded: the tick in progress
-    /// during the physics stages, the last completed one otherwise.
-    pub tick: u64,
-    /// What was last written into the guest's frame info buffer. The frame
-    /// fields are set once per frame and the tick fields before each physics
-    /// stage, and the whole of it is written each time.
-    pub frame_info: terobit_v1_abi::frame_info::FrameInfo,
     /// Set once a call into the module traps. A trap doesn't unwind, so the
-    /// guest may be stuck mid-write (held `RefCell` borrows, a half-encoded
-    /// command, a heap left mid-allocation). The host never calls into or reads
-    /// from a poisoned instance again.
+    /// guest may be stuck mid-write (held `RefCell` borrows, a heap left
+    /// mid-allocation). The host never calls into a poisoned instance again.
     pub poisoned: bool,
 }
 
@@ -96,11 +56,6 @@ impl ModuleInstance {
             );
         }
         self.poisoned = true;
-        let state = self.store.data_mut();
-        state.handles = handles::HandleTable::default();
-        state.queries = direct::QueryRegistry::default();
-        state.mirrors = mirror::MirrorRegistry::default();
-        state.contacts = contacts::ContactQueue::default();
     }
 }
 
@@ -139,33 +94,6 @@ impl Plugin for RuntimeSandboxPlugin {
             Err(e) => tracing::error!("FAILED to link host log with reason {}", e),
         }
 
-        let pending_title = host::window::PendingTitle::default();
-        match host::window::link(&mut linker, &pending_title) {
-            Ok(()) => tracing::info!("Linked host set_title"),
-            Err(e) => tracing::error!("FAILED to link host set_title with reason {}", e),
-        }
-        app.insert_resource(pending_title);
-
-        match host::flush::link(&mut linker) {
-            Ok(()) => tracing::info!("Linked host flush_commands"),
-            Err(e) => tracing::error!("FAILED to link host flush_commands with reason {}", e),
-        }
-
-        match host::mirror::link(&mut linker) {
-            Ok(()) => tracing::info!("Linked host MIRROR query calls"),
-            Err(e) => tracing::error!("FAILED to link host MIRROR query calls with reason {}", e),
-        }
-
-        match host::physics::link(&mut linker) {
-            Ok(()) => tracing::info!("Linked host physics query and handle calls"),
-            Err(e) => tracing::error!("FAILED to link host physics query calls with reason {}", e),
-        }
-
-        match host::query::link(&mut linker) {
-            Ok(()) => tracing::info!("Linked host DIRECT query calls"),
-            Err(e) => tracing::error!("FAILED to link host DIRECT query calls with reason {}", e),
-        }
-
         app.insert_resource(RuntimeSandboxResource {
             engine,
             instances: Vec::new(),
@@ -173,23 +101,9 @@ impl Plugin for RuntimeSandboxPlugin {
         });
         tracing::info!("Inserted resource");
 
-        app.init_resource::<owned::ModuleDespawnLog>();
-        app.add_observer(owned::on_module_owned_removed);
-        app.add_observer(owned::on_foreign_held_removed);
-        app.init_resource::<contacts::ContactRouting>();
-        app.add_observer(contacts::on_owned_collider_removed);
-        app.add_observer(physics_guard::on_physics_removed);
-        app.init_resource::<physics_guard::PhysicsWatchdog>();
-        mirror::journal::observe_structure(app.world_mut());
         app.add_observer(observe_load_module_event);
         app.add_observer(observe_pack_read_event);
 
-        // once per frame, after the clocks advance and before the fixed loop,
-        // so the first tick already sees this frame's fields
-        app.add_systems(
-            RunFixedMainLoop,
-            frame_info::write_frame_fields.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
-        );
         // once per physics tick: 0 to 4 times a frame
         app.configure_sets(
             FixedUpdate,
@@ -205,11 +119,6 @@ impl Plugin for RuntimeSandboxPlugin {
         app.add_systems(Update, update::pre_render_update);
         // the previous frame has been rendered by the time `First` runs
         app.add_systems(First, update::post_render_update);
-        app.add_systems(Update, host::window::apply_pending_title);
-        app.init_resource::<render::ModuleRenderCache>();
-        // after every stage's commands are applied, so new meshes draw this
-        // frame
-        app.add_systems(PostUpdate, render::apply_module_render);
     }
 }
 

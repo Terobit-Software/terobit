@@ -46,11 +46,11 @@ use crate::{
             FileIndexOutOfRangeSnafu, FileNotFoundSnafu, FilePastChunksSnafu,
             FileStartOutsideChunkSnafu, FilesNotSortedSnafu, HeaderSnafu, IndexHashMismatchSnafu,
             IndexLenMismatchSnafu, InvalidChunkSizeSnafu, InvalidFilePathSnafu,
-            InvalidPhysicsSnafu, ManifestTooLargeSnafu, MetadataSnafu, ModuleNotWasmSnafu,
-            NoSuchFileSnafu, NonCanonicalSnafu, NotAFileSnafu, OpenSnafu, PackReadError,
-            RangeOutOfFileSnafu, ReadChunkSnafu, ReadSectionSnafu, SectionHeaderSnafu,
-            SectionOutOfPlaceSnafu, SectionOverflowSnafu, SectionsDontFillFileSnafu,
-            SignatureTooLargeSnafu, TocTruncatedSnafu, TooLargeForMemorySnafu, TrailingBytesSnafu,
+            ManifestTooLargeSnafu, MetadataSnafu, ModuleNotWasmSnafu, NoSuchFileSnafu,
+            NonCanonicalSnafu, NotAFileSnafu, OpenSnafu, PackReadError, RangeOutOfFileSnafu,
+            ReadChunkSnafu, ReadSectionSnafu, SectionHeaderSnafu, SectionOutOfPlaceSnafu,
+            SectionOverflowSnafu, SectionsDontFillFileSnafu, SignatureTooLargeSnafu,
+            TocTruncatedSnafu, TooLargeForMemorySnafu, TrailingBytesSnafu,
             UncompressedLenMismatchSnafu, UnsignedNotAllowedSnafu, WrongTargetSnafu,
         },
     },
@@ -567,7 +567,6 @@ pub(super) fn check_manifest(manifest: &ManifestV1, target: Target) -> Result<()
     );
     // TODO: reject a realm_id other than the one asked for, once realms exist
     // (`WrongRealm`)
-    manifest.physics.validate().context(InvalidPhysicsSnafu)?;
 
     let files = manifest.files.len();
     let mut previous: Option<&str> = None;

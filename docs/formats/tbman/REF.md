@@ -21,5 +21,5 @@ oldest supported: v1
 
 - v1: initial version. postcard body, `target` for separate client and server packs,
   `access` for offline license checks, index hash instead of per-file hashes, modules
-  listed in the manifest (replaces the `.tbwas` wrapper), zstd pinned per manifest version,
-  and `physics` (tick rate and gravity), added while v1 was still draft
+  listed in the manifest (replaces the `.tbwas` wrapper), and zstd pinned per manifest
+  version

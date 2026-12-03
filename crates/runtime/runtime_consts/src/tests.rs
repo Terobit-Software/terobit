@@ -10,7 +10,6 @@ use std::collections::HashSet;
 use crate::{
     integrity::{CERT, CHUNK, INDEX, KEY_ID, LICENSE, PACK, ROOT_PUBLIC_KEYS},
     pack::*,
-    physics::*,
     sandbox::*,
     units::{KIB, MIB},
 };
@@ -162,91 +161,7 @@ fn budget_ticks_round_up_and_never_reach_zero() {
 }
 
 #[test]
-fn sandbox_limits_fit_inside_each_other() {
-    assert!(MAX_MODULE_MIRROR_BYTES < WASM_MEMORY_LIMIT as u64);
-    assert_eq!(MAX_MIRROR_ROWS, MAX_MODULE_HANDLES);
-    const { assert!(MAX_MIRROR_JOURNAL >= 1) };
-    const { assert!(MAX_CACHED_MODULE_RENDER_ASSETS >= 1) };
-    assert!(
-        WASM_MEMORY_LIMIT.is_multiple_of(65_536),
-        "the limit should be whole wasm pages"
-    );
-}
-
-#[test]
 fn units_are_binary() {
     assert_eq!(KIB, 1024);
     assert_eq!(MIB, 1024 * 1024);
-}
-
-#[test]
-fn tick_rates_are_ordered_and_the_default_is_allowed() {
-    const { assert!(MIN_TICK_RATE > 0) };
-    const { assert!(MIN_TICK_RATE <= DEFAULT_TICK_RATE) };
-    const { assert!(DEFAULT_TICK_RATE <= MAX_TICK_RATE) };
-    assert_eq!(DEFAULT_TICK_RATE, 60);
-}
-
-#[test]
-fn ticks_per_frame_is_bounded() {
-    assert_eq!(MAX_PHYSICS_TICKS_PER_FRAME, 4);
-    // a full frame's ticks at the fastest rate must still be a short span of
-    // simulated time
-    let worst = Duration::from_secs(1) / MAX_TICK_RATE * MAX_PHYSICS_TICKS_PER_FRAME;
-    assert!(worst <= Duration::from_millis(20), "{worst:?}");
-}
-
-#[test]
-fn default_gravity_is_earth_down_and_allowed() {
-    assert_eq!(DEFAULT_GRAVITY, [0.0, -9.81, 0.0]);
-    let magnitude = DEFAULT_GRAVITY.iter().map(|v| v * v).sum::<f32>().sqrt();
-    assert!(magnitude <= MAX_GRAVITY);
-    assert!(MAX_GRAVITY.is_finite() && MAX_GRAVITY > 0.0);
-}
-
-#[test]
-fn shape_sizes_are_ordered_and_finite() {
-    const { assert!(MIN_SHAPE_SIZE > 0.0) };
-    const { assert!(MIN_SHAPE_SIZE < MAX_SHAPE_SIZE) };
-    assert!(MAX_SHAPE_SIZE.is_finite());
-    // a ray can always cross the largest shape
-    const { assert!(MAX_RAY_LENGTH >= 2.0 * MAX_SHAPE_SIZE) };
-    assert!(MAX_RAY_LENGTH.is_finite());
-}
-
-#[test]
-fn physics_caps_fit_the_module_limits() {
-    const { assert!(MAX_MODULE_BODIES > 0) };
-    const { assert!(MAX_MODULE_BODIES <= MAX_MODULE_COLLIDERS) };
-    const { assert!(MAX_MODULE_COLLIDERS <= MAX_MODULE_HANDLES) };
-    const { assert!(MAX_QUERY_HITS > 0 && MAX_QUERY_HITS <= MAX_MODULE_COLLIDERS) };
-    const { assert!(MAX_CONTACT_EVENTS_PER_TICK > 0) };
-}
-
-#[test]
-fn body_and_collider_ranges_are_ordered_and_finite() {
-    assert!(MAX_GRAVITY_SCALE.is_finite() && MAX_GRAVITY_SCALE >= 1.0);
-    // the strongest a single body can be pulled stays finite in f32
-    assert!((MAX_GRAVITY * MAX_GRAVITY_SCALE).is_finite());
-    assert!(MAX_DAMPING.is_finite() && MAX_DAMPING > 0.0);
-    assert!(MIN_DENSITY > 0.0 && MIN_DENSITY < MAX_DENSITY && MAX_DENSITY.is_finite());
-    assert!((MIN_DENSITY..=MAX_DENSITY).contains(&DEFAULT_DENSITY));
-    assert!(MAX_FRICTION.is_finite() && (0.0..=MAX_FRICTION).contains(&DEFAULT_FRICTION));
-    assert_eq!(MAX_RESTITUTION, 1.0);
-}
-
-#[test]
-fn extreme_shapes_keep_mass_finite_and_invertible() {
-    // the heaviest body: the largest cuboid at the largest density, and its
-    // inertia about its center (m * (2h)^2 / 6 for a cube)
-    let side = 2.0 * MAX_SHAPE_SIZE;
-    let mass = MAX_DENSITY * side * side * side;
-    let inertia = mass * side * side / 6.0;
-    assert!(mass.is_finite() && inertia.is_finite());
-    // the lightest: a smallest sphere at the smallest density
-    let r = MIN_SHAPE_SIZE;
-    let mass = MIN_DENSITY * 4.0 / 3.0 * core::f32::consts::PI * r * r * r;
-    let inertia = 0.4 * mass * r * r;
-    assert!(mass > 0.0 && (1.0 / mass).is_finite());
-    assert!(inertia > 0.0 && (1.0 / inertia).is_finite());
 }

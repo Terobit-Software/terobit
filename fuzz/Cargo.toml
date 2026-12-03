@@ -13,23 +13,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4.10"
-runtime_sandbox = { path = "../crates/runtime/runtime_sandbox", features = ["fuzzing"] }
 runtime_assets = { path = "../crates/runtime/runtime_assets", features = ["fuzzing"] }
-runtime_physics = { path = "../crates/runtime/runtime_physics", features = ["fuzzing"] }
-
-[[bin]]
-name = "sandbox_paths"
-path = "fuzz_targets/sandbox_paths.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "physics_ops"
-path = "fuzz_targets/physics_ops.rs"
-test = false
-doc = false
-bench = false
 
 [[bin]]
 name = "pack_open"

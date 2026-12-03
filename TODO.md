@@ -95,10 +95,11 @@ Roughly in the order they depend on each other.
 - [ ] **F5. Server.** `terobit_server` prints "Hello, world!". See its
   [README](bins/terobit_server/README.md) for the plan.
 
-- [ ] **F6. Module sandbox.** `runtime_sandbox` is an empty file and nothing depends on it.
-  Modules are plain `.wasm` that may only import versioned `terobit_v1`, `terobit_v2`, ...
-  host modules, with no WASI ([tbman v1 modules](docs/formats/tbman/v1.md#modules)). Pick a
-  wasm runtime and define `terobit_v1`.
+- [ ] **F6. Module sandbox.** `runtime_sandbox` loads modules with wasmtime, runs `main`
+  and the four update stages under epoch deadlines, and poisons a module that traps. The
+  only host function is `log`. Modules are plain `.wasm` that may only import versioned
+  `terobit_v1`, `terobit_v2`, ... host modules, with no WASI
+  ([tbman v1 modules](docs/formats/tbman/v1.md#modules)). Define the rest of `terobit_v1`.
 
 - [ ] **F7. Editor.** `terobit_editor` prints "Hello, world!". See its
   [README](bins/terobit_editor/README.md).
@@ -119,59 +120,7 @@ Roughly in the order they depend on each other.
 - [ ] **F11. Installed store.** The client's on-disk store (chunks by hash, partial updates)
   from [tbpk REF](docs/formats/tbpk/REF.md#installed).
 
-- [ ] **F12. Physics.** `rapier3d` driven by `runtime_physics`, see
-  [PHYSICS](docs/PHYSICS.md).
-  - Step 0 is done: the spike (1,000 bodies, about 0.2 ms a step on average and the same
-    hash every run), `runtime_consts::physics`, the `[physics]` table (tick rate and
-    gravity) in `manifest.toml` and tbman v1, checked at load and again in the pack, and
-    `PhysicsPlugin`, which keeps `PhysicsSettings` and `Time<Fixed>` in step with the
-    loaded pack and runs an empty step in `FixedUpdate`.
-  - Step 1 is done: the core simulation, host only. `PhysicsBody` and `PhysicsCollider`
-    (checked when built), the `PhysicsWorld` resource, `SyncIn`, the step and `SyncOut` in
-    `FixedUpdate` in spawn order, teleports on `Transform` writes, removal through
-    observers, the four-tick cap on `Time<Virtual>`, and client-side interpolation.
-    `rapier3d` is a dependency.
-  - Step 2 is done: the pre-physics and post-physics module stages run once per tick in
-    `FixedUpdate` (`SandboxSystems`), around the physics step (`RuntimeStageOrderPlugin`
-    in `runtime_core`), and `FrameInfo` grew the tick fields (`tick`,
-    `fixed_delta_secs`, `ticks_this_frame`, `overstep_fraction`; 48 bytes).
-  - Step 3 is done: the ABI components `RigidBody` (6), `Collider` (7), `Velocity` (8),
-    `ExternalForce` (9) and `ExternalImpulse` (10) in `terobit_v1_abi`, decoded through
-    the host components' constructors (the sandbox depends on `runtime_physics`), with
-    insert, remove, DIRECT and MIRROR; the host motion components `PhysicsVelocity`,
-    `PhysicsExternalForce` and `PhysicsExternalImpulse` and a speed limit; the per-module
-    body and collider caps (`STATUS_LIMIT_REACHED`); clamping SDK builders; and the
-    `physics_cubes1` example.
-  - Step 4 is done: `raycast`, `raycast_all`, `shapecast` and `overlap` on `PhysicsWorld`
-    and as host calls (`QueryRequest` 80 bytes, `QueryHit` 40), read-only handles
-    (`SlotState::Foreign`) for hits on entities the module doesn't own, read through
-    `handle_get` and dropped with `handle_release`, despawn notices through the
-    `ForeignHeld` marker, `STATUS_READ_ONLY_HANDLE`, the foreign handle and per-stage
-    query caps, `terobit_v1::physics`, and a second module in `physics_cubes1`.
-  - Step 5 is done: contact and sensor events. `report_events` on `Collider` (44 bytes)
-    and `PhysicsCollider` turns on rapier's collision events; physics collects each
-    tick's into `PhysicsWorld::contact_events`, sorted (stops first, then spawn order)
-    and capped at `MAX_CONTACT_EVENTS_PER_TICK`, with a point and normal on solid
-    starts. The sandbox routes them right before post-physics into per-module queues
-    (`MAX_MODULE_CONTACT_NOTICES`), written before every stage as `ContactNotices`
-    (6,156 bytes, 128 events of 48), with `other` as the module's own handle, a
-    read-only handle or null. `terobit_v1::physics::contacts()`, the `sandbox_paths`
-    fuzzer routing them, and a sensor zone and hopper contacts in `physics_cubes1`.
-  - Step 6: mesh colliders (convex hulls and triangle meshes from pack assets).
-  - Step 7: joints and character controllers.
-  - Step 8 is done: hardening. A crowd check before every step (no collider reaches
-    rapier's broad phase overlapping more than `MAX_COLLIDER_PAIRS` colliders its size or
-    larger) and a count of rapier's pairs after it; bodies that come out of the step not
-    finite or past `MAX_POSITION` removed instead of written; per-module caps lowered to
-    1,024 bodies and 2,048 colliders with world caps four times that; a per-stage budget
-    of colliders queries may reach; a step-time watchdog in the sandbox that warns, then
-    poisons the dominant module. The `physics_ops` fuzz target, seed corpora from
-    `physics_cubes1` for both physics targets, criterion benches (`runtime_physics`
-    `physics`, `runtime_sandbox` `physics_tick`), the `hostile` example, a recorded
-    full-stack scene that hashes the same in two runs and two processes, and
-    `--physics-debug` collider wireframes in dev builds. See
-    [PHYSICS](docs/PHYSICS.md#hostile-load).
-  - Step 9: networking: the server running physics (F5) and clients showing its state.
+- [ ] **F12. Physics.** Not started.
 
 ## 2. Cleanup
 

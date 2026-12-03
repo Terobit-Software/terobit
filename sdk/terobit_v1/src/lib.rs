@@ -12,24 +12,11 @@ pub mod update {
     pub use terobit_v1_macros::{post_physics, post_render, pre_physics, pre_render};
 }
 
-/// timing for the current frame
-pub mod frame_info;
-
 mod log;
 pub use log::*;
 
-mod window;
-pub use window::*;
-
 /// the common imports for a module
 pub mod prelude;
-
-/// entities, components, commands and queries
-pub mod ecs;
-
-pub mod physics;
-
-mod abi;
 
 /// Host functions are wasm imports from `terobit_v1`, which only exist inside
 /// the sandbox. Off wasm32 the SDK still compiles (for docs, tests and

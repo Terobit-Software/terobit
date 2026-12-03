@@ -123,12 +123,7 @@ fn open_every_config(bytes: &[u8], target: Target) -> Option<TbpkArchive> {
         Some(false) => assert!(!strict && !dev, "{opened:?}"),
         None => {}
     }
-    let archive = results.into_iter().rev().find_map(Result::ok);
-    if let Some(archive) = &archive {
-        // an opened pack's physics settings are always in range
-        assert_eq!(archive.manifest().physics.validate(), Ok(()));
-    }
-    archive
+    results.into_iter().rev().find_map(Result::ok)
 }
 
 /// a chunk read straight from the pack bytes, the way the format says, not
@@ -545,10 +540,6 @@ pub enum Edit {
     },
     /// sets the manifest's realm id
     RealmId(u64),
-    /// sets the physics tick rate
-    TickRate(u32),
-    /// raw bits, so every nan and infinity can come up
-    Gravity([u32; 3]),
     /// sets the index's chunk size
     ChunkSize(u32),
     /// sets a chunk's offset in the data section
@@ -823,8 +814,6 @@ fn apply(parts: &mut Parts, edit: &Edit) {
             }
         }
         Edit::RealmId(id) => m.realm_id = *id,
-        Edit::TickRate(rate) => m.physics.tick_rate = *rate,
-        Edit::Gravity(bits) => m.physics.gravity = bits.map(f32::from_bits),
         Edit::ChunkSize(size) => index.chunk_size = *size,
         Edit::ChunkOffset { chunk, value } => {
             if let Some(c) = pick(&mut index.chunks, *chunk) {

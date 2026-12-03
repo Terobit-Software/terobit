@@ -22,8 +22,5 @@ pub use handle::*;
 mod path;
 pub use path::*;
 
-mod physics;
-pub use physics::*;
-
 #[cfg(test)]
 mod tests;

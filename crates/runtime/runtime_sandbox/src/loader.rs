@@ -15,7 +15,7 @@ use runtime_assets::{
 };
 use runtime_consts::sandbox::WASM_CYCLE_TICKS;
 
-use crate::{host::state::with_world, HostState};
+use crate::HostState;
 
 /// asks the sandbox to load a module from the loaded pack
 #[derive(Event)]
@@ -115,7 +115,7 @@ pub fn observe_load_module_event(
 pub fn load_module(world: &mut World, handle: impl std::fmt::Display, bytes: &[u8]) {
     let loaded_at = world.resource::<Time>().elapsed();
 
-    world.resource_scope(|world, mut sandbox: Mut<crate::RuntimeSandboxResource>| {
+    world.resource_scope(|_, mut sandbox: Mut<crate::RuntimeSandboxResource>| {
         let crate::RuntimeSandboxResource {
             engine,
             instances,
@@ -139,9 +139,7 @@ pub fn load_module(world: &mut World, handle: impl std::fmt::Display, bytes: &[u
         // budget
         store.set_epoch_deadline(WASM_CYCLE_TICKS);
 
-        let v = match with_world(&mut store, world, |store| {
-            linker.instantiate(store, &module)
-        }) {
+        let v = match linker.instantiate(&mut store, &module) {
             Ok(v) => v,
             Err(e) => {
                 tracing::error!("Failed to instantiate module `{}`: {:?}", handle, e);
@@ -155,34 +153,12 @@ pub fn load_module(world: &mut World, handle: impl std::fmt::Display, bytes: &[u
             instance: v,
             store,
             loaded_at,
-            frame: 0,
-            tick: 0,
-            frame_info: terobit_v1_abi::frame_info::FrameInfo::default(),
             poisoned: false,
         };
 
-        if let Err(e) = crate::handles::init_pool(&v, &mut module.store) {
-            tracing::error!(
-                "Failed to set up the handle pool of `{}`: {}",
-                handle,
-                snafu::Report::from_error(&e)
-            );
-            module.poison(&format!("handle pool export of `{handle}` trapped"));
-            instances.push(module);
-            return;
-        }
-
-        match with_world(&mut module.store, world, |store| prep_instance(&v, store)) {
-            Ok(()) => {
-                crate::host::mirror::writeback_instance(&v, &mut module.store, world);
-                if let Err(e) =
-                    crate::commands::read_and_apply_commands(&v, &mut module.store, world)
-                {
-                    tracing::error!("load module failed: {:?}", e);
-                    module.poison(&format!("error while loading buffer: {e:?}"));
-                }
-            }
-            // main never ran, so the guest is clean; nothing was queued
+        match prep_instance(&v, &mut module.store) {
+            Ok(()) => {}
+            // main never ran, so the guest is clean
             Err(e @ prep::InstancePrepError::NoMainEntryPoint { .. }) => {
                 tracing::error!(
                     "Failed to prep module `{}`: {}",
@@ -190,7 +166,7 @@ pub fn load_module(world: &mut World, handle: impl std::fmt::Display, bytes: &[u
                     snafu::Report::from_error(&e)
                 );
             }
-            // main trapped partway: drop whatever it queued and stop running it
+            // main trapped partway: stop running it
             Err(e @ prep::InstancePrepError::MainFailed { .. }) => {
                 tracing::error!(
                     "Failed to prep module `{}`: {}",
