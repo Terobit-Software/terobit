@@ -1,8 +1,0 @@
-server group01 item030
-server group01 item030
-server group01 item030
-server group01 item030
-server group01 item030
-server group01 item030
-server group01 item030
-server group0
