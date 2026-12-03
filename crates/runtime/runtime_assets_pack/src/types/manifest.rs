@@ -28,8 +28,31 @@ pub enum AccessLevelV1 {
     Licensed = 1,
 }
 
+impl AccessLevelV1 {
+    pub fn from_str(value: &str) -> Self {
+        match value {
+            "free" => Self::Free,
+            "restricted" => Self::Licensed,
+            "licensed" => Self::Licensed,
+            _ => Self::Free, // catch all, default to free
+        }
+    }
+}
+
 /// The side that this manifest is for.
 pub enum ManifestSideV1 {
     Client = 0,
     Server = 1,
+}
+
+/// The TOML definition of a manifest.
+pub struct TomlManifestV1 {}
+
+pub struct TomlManifestPackageV1 {
+    /// Maps directly to [`ManifestV1::realm_id`].
+    realm_id: u64,
+    /// Maps directly to [`ManifestV1::pack_version`].
+    version: u64,
+    /// Maps directly to [`ManifestV1::access`]. Use [`AccessLevelV1::from_str`] to convert it to the neccessary type for [`ManifestV1::access`]
+    access: AccessLevelV1,
 }
