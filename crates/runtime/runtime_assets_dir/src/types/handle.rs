@@ -1,0 +1,88 @@
+/// A handle that refers to an asset.
+///
+/// Format: `namespace:handle`.
+///
+/// Restrictions:
+///
+/// | Namespace | Handle |
+/// | :--- | :--- |
+/// | 20 characters or less | 256 characters or less |
+/// |`a-z`|`a-z`|
+/// |     |`A-Z`|
+/// |     |`0-9`|
+/// |     |`-` or `_`|
+/// |     |`.`|
+///
+/// There should be exactly ONE `:`, only between `namespace` and `handle`.
+///
+/// This is just an ID wrapper, it does not guarantee the asset exists.
+#[derive(Debug)]
+pub struct AssetHandle {
+    namespace: String,
+    path: String,
+}
+
+impl AssetHandle {
+    /// Creates a new asset handle from a `namespace` and a `handle`.
+    pub fn new(namespace: String, handle: String) -> Self {
+        Self::from(namespace + ":" + &handle)
+    }
+}
+
+impl From<String> for AssetHandle {
+    fn from(value: String) -> Self {
+        Self::from(value.as_str())
+    }
+}
+
+impl From<&str> for AssetHandle {
+    fn from(value: &str) -> Self {
+        // namespace + handle + the colon in between
+        if value.len() > 20 + 256 + 1 || value.is_empty() {
+            return Self {
+                namespace: "invalid".to_string(),
+                path: "too/long".to_string(),
+            };
+        }
+
+        let parts: Vec<&str> = value.split(":").collect();
+        if parts.len() != 2 {
+            return Self {
+                namespace: "invalid".to_string(),
+                path: "too/many/colons".to_string(),
+            };
+        }
+
+        fn is_all_ascii_lowercase(s: &str) -> bool {
+            s.chars().all(|c| c.is_ascii_lowercase())
+        }
+
+        fn is_valid_handle_part(s: &str) -> bool {
+            s.chars().all(|c| {
+                c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_' || c == '-' || c == '/'
+            })
+        }
+
+        let namespace = parts[0];
+        let handle = parts[1];
+
+        if !is_all_ascii_lowercase(namespace) {
+            return Self {
+                namespace: "invalid".to_string(),
+                path: "namespace/isnt/all/lowercase/ascii".to_string(),
+            };
+        }
+
+        if !is_valid_handle_part(handle) {
+            return Self {
+                namespace: "invalid".to_string(),
+                path: "handle/has/invalid/part".to_string(),
+            };
+        }
+
+        return Self {
+            namespace: namespace.to_string(),
+            path: handle.to_string(),
+        };
+    }
+}

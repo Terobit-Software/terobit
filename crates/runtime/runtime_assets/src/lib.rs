@@ -2,4 +2,11 @@
 //! loading and handling part of the runtime. Also has 2 "sub" crates,
 //! `runtime_assets_dir` and `runtime_assets_pack`.
 
-pub mod plugins;
+mod plugins;
+pub use plugins::*;
+
+mod events;
+pub use events::*;
+
+mod pack_registry;
+pub use pack_registry::*;

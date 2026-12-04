@@ -2,6 +2,7 @@
 realm_id = 1 # The ID of the realm
 version = 1 # The version of the package
 access = "free" # The access level
+namespace = "basic"
 
 # Paths are relative to the folder of the `manifest.toml`.
 

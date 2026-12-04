@@ -23,6 +23,8 @@ pub struct ManifestV1 {
     /// The side that this manifest is made for. Either side should refuse the
     /// other.
     pub side: ManifestSideV1,
+    /// The namespace of the realm, eg. `namespace:path/to/handle`.
+    pub namespace: [u8],
 }
 
 /// The side that this manifest is for.

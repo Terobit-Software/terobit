@@ -1,7 +1,7 @@
 //! The terobit client.
 
 use bevy::app::{App, AppExit};
-use runtime_assets::plugins::RuntimeAssetsPlugins;
+use runtime_assets::RuntimeAssetsPlugins;
 use runtime_core::plugins::RuntimeCorePlugins;
 use runtime_render::plugins::RuntimeRenderPlugins;
 use runtime_window::plugins::RuntimeWindowPlugins;

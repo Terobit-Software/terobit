@@ -21,6 +21,8 @@ pub struct TomlManifestPackageV1 {
     /// Use [`AccessLevelV1::from_str`] to convert it to the neccessary type
     /// for [`ManifestV1::access`](runtime_assets_pack::types::ManifestV1::access).
     access: AccessLevelV1,
+    /// The namespace of the realm for its handles, eg. `namespace:path/to/handle`
+    namespace: String,
 }
 
 /// The level of access for a specific package.

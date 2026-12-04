@@ -1,9 +1,11 @@
 //! Plugin groups for assets.
 
 use bevy::{
-    app::{PluginGroup, PluginGroupBuilder},
+    app::{App, Plugin, PluginGroup, PluginGroupBuilder},
     asset::AssetPlugin,
 };
+
+use crate::requested_load_pack_from_path;
 
 /// The Bevy asset plugins.
 ///
@@ -15,5 +17,13 @@ pub struct RuntimeAssetsPlugins;
 impl PluginGroup for RuntimeAssetsPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>().add(AssetPlugin::default())
+    }
+}
+
+struct RuntimeAssetPlugin;
+
+impl Plugin for RuntimeAssetPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_observer(requested_load_pack_from_path);
     }
 }
