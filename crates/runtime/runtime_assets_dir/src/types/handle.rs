@@ -18,8 +18,10 @@
 /// This is just an ID wrapper, it does not guarantee the asset exists.
 #[derive(Debug)]
 pub struct AssetHandle {
+    /// The namespace this handle belongs to. Namespaces are first-come-first-served, they are globally unique and any pack that attempts to use one already reserved is rejected.
     namespace: String,
-    path: String,
+    /// The identification part of the handle, the actual handle itself.
+    handle: String,
 }
 
 impl AssetHandle {
@@ -41,7 +43,7 @@ impl From<&str> for AssetHandle {
         if value.len() > 20 + 256 + 1 || value.is_empty() {
             return Self {
                 namespace: "invalid".to_string(),
-                path: "too/long".to_string(),
+                handle: "too/long".to_string(),
             };
         }
 
@@ -49,7 +51,7 @@ impl From<&str> for AssetHandle {
         if parts.len() != 2 {
             return Self {
                 namespace: "invalid".to_string(),
-                path: "not/exactly/two/colons".to_string(),
+                handle: "not/exactly/two/colons".to_string(),
             };
         }
 
@@ -69,20 +71,20 @@ impl From<&str> for AssetHandle {
         if !is_all_ascii_lowercase(namespace) {
             return Self {
                 namespace: "invalid".to_string(),
-                path: "namespace/isnt/all/lowercase/ascii".to_string(),
+                handle: "namespace/isnt/all/lowercase/ascii".to_string(),
             };
         }
 
         if !is_valid_handle_part(handle) {
             return Self {
                 namespace: "invalid".to_string(),
-                path: "handle/has/invalid/part".to_string(),
+                handle: "handle/has/invalid/part".to_string(),
             };
         }
 
         return Self {
             namespace: namespace.to_string(),
-            path: handle.to_string(),
+            handle: handle.to_string(),
         };
     }
 }
