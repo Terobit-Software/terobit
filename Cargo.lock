@@ -1533,6 +1533,7 @@ version = "0.0.5"
 dependencies = [
  "bevy",
  "clap",
+ "runtime_assets",
  "tracing",
 ]
 
