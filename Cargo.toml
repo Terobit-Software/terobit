@@ -31,6 +31,8 @@ tracing = { version = "0.1.44" }
 tracing-appender = { version = "0.2.5" }
 # env-filter: RUST_LOG picks levels, see runtime_logging
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# for finding the python executable
+which = { version = "8.0.7" }
 
 # local deps
 runtime_assets = { path = "crates/runtime/runtime_assets" }

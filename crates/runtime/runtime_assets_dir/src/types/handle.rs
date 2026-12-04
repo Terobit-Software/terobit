@@ -1,3 +1,5 @@
+use std::fmt::Display;
+
 /// A handle that refers to an asset.
 ///
 /// Format: `namespace:handle`.
@@ -86,5 +88,11 @@ impl From<&str> for AssetHandle {
             namespace: namespace.to_string(),
             handle: handle.to_string(),
         };
+    }
+}
+
+impl Display for AssetHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.namespace, self.handle)
     }
 }

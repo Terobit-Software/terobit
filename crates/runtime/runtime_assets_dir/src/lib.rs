@@ -3,3 +3,7 @@
 
 mod readers;
 pub mod types;
+
+#[allow(rust_analyzer::inactive_code)]
+//#[cfg(feature = "compiler")]
+pub mod compiler;

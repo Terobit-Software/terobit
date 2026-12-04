@@ -34,7 +34,7 @@ impl Plugin for ClientDevPlugin {
             }
             #[cfg(not(feature = "enabled"))]
             {
-                tracing::warn!("The --dev flag was enabled, but the client was not built with the dev feature. This is likely a release build.");
+                tracing::warn!("The --dev flag was enabled, but the client was not built with the dev feature. This is likely a release build, so --dev will not work.");
                 return;
             }
         } else {

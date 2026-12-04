@@ -1,4 +1,5 @@
 //! The terobit client.
+#![cfg_attr(feature = "dev", windows_subsystem = "windows")]
 
 use bevy::app::{App, AppExit};
 use runtime_assets::RuntimeAssetsPlugins;
