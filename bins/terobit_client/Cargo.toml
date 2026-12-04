@@ -17,4 +17,4 @@ client_dev.workspace = true
 workspace = true
 
 [features]
-dev = ["client_dev/enabled"]
+dev = ["client_dev/enabled","bevy/debug"]

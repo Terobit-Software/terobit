@@ -1,14 +1,14 @@
-use std::path::PathBuf;
-
 use bevy::{
     ecs::system::Res,
     prelude::{Commands, Event, On},
 };
-
-use crate::PackRegistry;
+use runtime_assets_dir::PackRegistry;
+use std::path::PathBuf;
 
 #[derive(Event)]
+/// An event to request a loading of a pack from a path. If it is a directory, it builds it, then runs off raw files. Packs are loaded and read normally.
 pub struct LoadPackFromPath {
+    /// The path requested.
     pub path: PathBuf,
 }
 
@@ -17,5 +17,17 @@ pub(crate) fn requested_load_pack_from_path(
     mut registry: Res<PackRegistry>,
 ) {
     let path = &event.path;
-    
+    tracing::info!(
+        "LoadPackFromPath event recieved, attempting to load pack at path {}",
+        path.display()
+    );
+
+    if !path.exists() {
+        tracing::error!("Pack or dev directory does not exist at {}", path.display());
+        return;
+    }
+
+    let is_test_dir = path.is_dir();
+
+    if is_test_dir {}
 }

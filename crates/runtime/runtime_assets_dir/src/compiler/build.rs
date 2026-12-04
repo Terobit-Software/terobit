@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use crate::types::AssetHandle;
-use snafu::{ResultExt, Snafu};
+use crate::types::{AssetHandle, TomlManifestV1};
+use snafu::Snafu;
 use std::process::Command;
 use which::which;
 
@@ -42,8 +42,10 @@ pub enum CompileError {
 /// 4. Ensures a file inside of the module directory exists called `module.wasm`.
 ///
 /// If any of these fails, the build fails with a [`CompileError`].
-fn build_one_module(module: &AssetHandle) -> Result<(), CompileError> {
+fn build_one_module(manifest: &TomlManifestV1, module: &AssetHandle) -> Result<(), CompileError> {
     tracing::info!("Building module with handle {}", module);
+    let _ = manifest;
+    todo!("build_one_module is not implemented yet")
 }
 
 /// Helper for [`build_one_module`].
@@ -77,6 +79,26 @@ fn find_python() -> String {
 }
 
 /// Builds every module in the list, one by one and returns `Vec<Result>` with a compile error. Does not stop or full-fail on one failure.
-pub fn build_modules(modules: Vec<AssetHandle>) -> Vec<Result<(), CompileError>> {
-    modules.iter().map(|h| build_one_module(h)).collect()
+pub fn build_modules(
+    manifest: &TomlManifestV1,
+    modules: Vec<AssetHandle>,
+) -> Vec<Result<(), CompileError>> {
+    modules
+        .iter()
+        .map(|h| build_one_module(manifest, h))
+        .collect()
+}
+
+/// Builds every listed module from a [`TomlManifestV1`].
+pub fn build_all_modules(manifest: &TomlManifestV1) -> Vec<Result<(), CompileError>> {
+    let namespace = &manifest.package.namespace;
+    let modules = manifest
+        .client
+        .modules
+        .keys()
+        .chain(manifest.server.modules.keys())
+        .map(|key| AssetHandle::new(namespace.clone(), key.clone()))
+        .collect::<Vec<AssetHandle>>();
+
+    build_modules(manifest, modules)
 }

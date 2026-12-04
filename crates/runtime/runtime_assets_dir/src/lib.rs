@@ -4,6 +4,9 @@
 mod readers;
 pub mod types;
 
+mod pack_registry;
+pub use pack_registry::*;
+
 #[allow(rust_analyzer::inactive_code)]
 //#[cfg(feature = "compiler")]
 pub mod compiler;

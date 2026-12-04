@@ -7,6 +7,3 @@ pub use plugins::*;
 
 mod events;
 pub use events::*;
-
-mod pack_registry;
-pub use pack_registry::*;

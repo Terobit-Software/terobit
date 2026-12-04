@@ -1,9 +1,8 @@
 //! Refer to [`PackRegistry`].
 
-use std::collections::HashMap;
-
+use crate::types::{AssetHandle, VirtualManifestV1};
 use bevy::prelude::Resource;
-use runtime_assets_dir::types::AssetHandle;
+use std::collections::HashMap;
 
 type Namespace = String;
 
@@ -14,11 +13,15 @@ pub struct PackRegistry {
     index: HashMap<Namespace, RegistryEntry>,
 }
 
+impl PackRegistry {
+    pub fn resolve_handle_to_path(&self, handle: &AssetHandle) {}
+}
+
 /// One entry in a [`PackRegistry`].
 #[derive(Debug)]
 pub(crate) struct RegistryEntry {
     /// The asset handle of the entry.
-    handle: AssetHandle,
+    toml: VirtualManifestV1,
     /// The current state of the entry.
     state: RegistryEntryState,
 }

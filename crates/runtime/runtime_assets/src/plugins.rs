@@ -6,6 +6,7 @@ use bevy::{
 };
 
 use crate::requested_load_pack_from_path;
+use runtime_assets_dir::PackRegistry;
 
 /// The Bevy asset plugins.
 ///
@@ -16,7 +17,9 @@ pub struct RuntimeAssetsPlugins;
 
 impl PluginGroup for RuntimeAssetsPlugins {
     fn build(self) -> PluginGroupBuilder {
-        PluginGroupBuilder::start::<Self>().add(AssetPlugin::default())
+        PluginGroupBuilder::start::<Self>()
+            .add(AssetPlugin::default())
+            .add(RuntimeAssetPlugin)
     }
 }
 
@@ -24,6 +27,7 @@ struct RuntimeAssetPlugin;
 
 impl Plugin for RuntimeAssetPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<PackRegistry>();
         app.add_observer(requested_load_pack_from_path);
     }
 }

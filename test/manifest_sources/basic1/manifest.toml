@@ -15,9 +15,7 @@ mod1 = { path = "modules/mod1" }
 [server.modules]
 mod2 = { path = "modules/mod2" }
 
-# Modules for both the client and server
-[shared.modules]
-mod3 = { path = "modules/mod3" }
+# You cannot have shared modules
 
 # Assets for the client
 [client.assets]

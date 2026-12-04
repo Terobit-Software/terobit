@@ -10,6 +10,7 @@
 use runtime_assets_dir::types::AccessLevelV1;
 
 /// The manifest for a realm's data and information.
+#[derive(Debug)]
 pub struct ManifestV1 {
     /// The version of the manifest type is first. Statically `1` for this
     /// manifest.
@@ -28,6 +29,7 @@ pub struct ManifestV1 {
 }
 
 /// The side that this manifest is for.
+#[derive(Debug)]
 pub enum ManifestSideV1 {
     Client = 0,
     Server = 1,
