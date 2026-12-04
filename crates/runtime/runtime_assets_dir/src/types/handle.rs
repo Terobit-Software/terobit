@@ -49,7 +49,7 @@ impl From<&str> for AssetHandle {
         if parts.len() != 2 {
             return Self {
                 namespace: "invalid".to_string(),
-                path: "too/many/colons".to_string(),
+                path: "not/exactly/two/colons".to_string(),
             };
         }
 
