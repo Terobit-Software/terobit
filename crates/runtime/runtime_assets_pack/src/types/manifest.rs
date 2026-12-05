@@ -11,7 +11,7 @@ use runtime_assets_dir::types::AccessLevelV1;
 
 /// The manifest for a realm's data and information.
 #[derive(Debug)]
-pub struct ManifestV1 {
+pub struct PackagedManifestV1 {
     /// The version of the manifest type is first. Statically `1` for this
     /// manifest.
     pub type_version: u16,

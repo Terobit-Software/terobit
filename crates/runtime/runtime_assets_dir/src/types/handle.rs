@@ -21,9 +21,9 @@ use std::fmt::Display;
 #[derive(Debug)]
 pub struct AssetHandle {
     /// The namespace this handle belongs to. Namespaces are first-come-first-served, they are globally unique and any pack that attempts to use one already reserved is rejected.
-    namespace: String,
+    pub namespace: String,
     /// The identification part of the handle, the actual handle itself.
-    handle: String,
+    pub handle: String,
 }
 
 impl AssetHandle {

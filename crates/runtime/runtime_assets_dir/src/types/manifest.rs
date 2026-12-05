@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::PathBuf};
 
 use serde::Deserialize;
 
-/// The TOML definition of a manifest.
+/// The TOML definition of a manifest. Derived from a `manifest.toml` NOT a `.tbpk` manifest section.
 #[derive(Debug, Deserialize)]
 pub struct TomlManifestV1 {
     /// The [package] section.

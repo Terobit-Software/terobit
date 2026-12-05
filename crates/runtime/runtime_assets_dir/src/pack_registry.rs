@@ -1,40 +1,45 @@
 //! Refer to [`PackRegistry`].
 
-use crate::types::{AssetHandle, VirtualManifestV1};
+use crate::types::{AssetHandle, ManifestV1};
 use bevy::prelude::Resource;
 use std::collections::HashMap;
-
-type Namespace = String;
+use std::path::Path;
 
 /// Handles all currently registered packs and their locations.
 #[derive(Resource, Default)]
 pub struct PackRegistry {
-    /// The full index of all registered packs.
-    index: HashMap<Namespace, RegistryEntry>,
+    /// The full index of all registered packs. Format `<Namespace, Entry>`.
+    index: HashMap<String, RegistryEntry>,
 }
 
 impl PackRegistry {
-    pub fn resolve_handle_to_path(&self, handle: &AssetHandle) {}
+    /// Resolves an asset handle to a path, if the path exists.
+    pub fn resolve_handle(&self, handle: &AssetHandle) -> Option<&Path> {
+        let entry = self.index.get(&handle.namespace)?;
+
+        entry.source.resolve_handle(handle)
+    }
+
+    /// Resolves an asset handle to a path and the entry it came from, if the path and entry exist.
+    pub fn resolve_handle_and_entry(
+        &self,
+        handle: &AssetHandle,
+    ) -> Option<(&Path, &RegistryEntry)> {
+        let entry = self.index.get(&handle.namespace)?;
+
+        let path = entry.source.resolve_handle(handle)?;
+
+        Some((path, entry))
+    }
+
+    /// Resolves a handle to the entry it belongs to.
+    pub fn resolve_entry(&self, handle: &AssetHandle) -> Option<&RegistryEntry> {
+        self.index.get(&handle.namespace)
+    }
 }
 
 /// One entry in a [`PackRegistry`].
-#[derive(Debug)]
-pub(crate) struct RegistryEntry {
-    /// The asset handle of the entry.
-    toml: VirtualManifestV1,
-    /// The current state of the entry.
-    state: RegistryEntryState,
-}
-
-/// The current state of the entry.
-#[derive(Debug)]
-pub(crate) enum RegistryEntryState {
-    /// Just added to the registry, should not be accessed.
-    WaitingForLoad,
-}
-
-impl Default for RegistryEntryState {
-    fn default() -> Self {
-        Self::WaitingForLoad
-    }
+pub struct RegistryEntry {
+    /// The source. Known valid types here are `PackagedManifestV1` and `TomlManifestV1`.
+    source: Box<dyn ManifestV1 + Send + Sync>,
 }
