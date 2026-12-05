@@ -1,13 +1,15 @@
 //! Contains type definitions for the `manifest.toml` of a workspace source.
 //! See [`runtime_assets_pack::types::ManifestV1`] for the binary counterpart.
 
-use snafu::ResultExt;
+use snafu::{OptionExt, ResultExt};
 
 use crate::{
+    compiler::build_side_modules,
     readers::TomlError,
     types::{AssetHandle, ManifestRequestV1, ManifestV1},
     AccessLevelV1, TomlManifestSideV1, TomlManifestV1,
 };
+use std::path::PathBuf;
 
 /// A manifest that reads directly from source, not packaged.
 #[derive(Debug)]
@@ -16,6 +18,8 @@ pub struct SourceManifestV1 {
     pub side: ManifestSideV1,
     /// The underlying `manifest.toml` that has been parsed.
     pub toml: TomlManifestV1,
+    /// The root path of the manifest, the folder the `manifest.toml` lives in.
+    pub root: PathBuf,
 }
 
 /// The side that this manifest is for.
@@ -26,7 +30,7 @@ pub enum ManifestSideV1 {
 }
 
 impl SourceManifestV1 {
-    fn get_side_ref(&self) -> &TomlManifestSideV1 {
+    pub fn get_side_ref(&self) -> &TomlManifestSideV1 {
         match self.side {
             ManifestSideV1::Client => &self.toml.client,
             ManifestSideV1::Server => &self.toml.server,
@@ -90,15 +94,34 @@ impl ManifestV1 for SourceManifestV1 {
     fn from_absolute_path(
         path: &std::path::Path,
         info: super::ManifestLoadInfoV1,
-    ) -> Result<Self, snafu::Whatever>
+    ) -> Result<Self, super::ManifestLoadError>
     where
         Self: Sized,
     {
-        Ok(Self {
+        let v = Self {
             side: info.side,
-            toml: TomlManifestV1::from_path(path).with_whatever_context(|_| {
-                format!("Could not read manifest at `{}`", path.display())
+            toml: TomlManifestV1::from_path(path).context(super::SourceManifestSnafu {
+                path: path.to_path_buf(),
             })?,
-        })
+            root: path
+                .parent()
+                .context(super::NoParentDirectorySnafu {
+                    path: path.to_path_buf(),
+                })?
+                .to_path_buf(),
+        };
+
+        tracing::info!(
+            "Loaded a new SourceManifest from an absolute path of `{}`",
+            path.display()
+        );
+
+        for res in build_side_modules(&v) {
+            res.context(super::SourcePrepFailureSnafu {
+                path: path.to_path_buf(),
+            })?;
+        }
+
+        Ok(v)
     }
 }

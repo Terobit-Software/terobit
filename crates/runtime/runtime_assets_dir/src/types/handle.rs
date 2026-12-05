@@ -18,7 +18,7 @@ use std::fmt::Display;
 /// There should be exactly ONE `:`, only between `namespace` and `handle`.
 ///
 /// This is just an ID wrapper, it does not guarantee the asset exists.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct AssetHandle {
     /// The namespace this handle belongs to. Namespaces are
     /// first-come-first-served, they are globally unique and any pack that

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use bevy::{
-    ecs::system::Res,
+    ecs::system::ResMut,
     prelude::{Commands, Event, On},
 };
 use runtime_assets_dir::{
@@ -19,7 +19,7 @@ pub struct LoadPackFromPath {
 
 pub(crate) fn requested_load_pack_from_path(
     event: On<LoadPackFromPath>,
-    mut registry: Res<PackRegistry>,
+    mut registry: ResMut<PackRegistry>,
 ) {
     let path = &event.path;
     tracing::info!(
@@ -42,9 +42,13 @@ pub(crate) fn requested_load_pack_from_path(
             },
         );
         match source {
-            Ok(v) => registry.insert_entry(v),
+            Ok(v) => {
+                if let Err(e) = registry.insert_entry(v) {
+                    tracing::error!("{}", snafu::Report::from_error(e))
+                }
+            }
             Err(v) => {
-                tracing::error!("{}", v)
+                tracing::error!("{}", snafu::Report::from_error(v))
             }
         };
     }

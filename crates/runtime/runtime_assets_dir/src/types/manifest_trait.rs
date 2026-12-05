@@ -1,6 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use snafu::Snafu;
 
 use crate::{
+    compiler::CompileError,
+    readers::TomlError,
     types::{AssetHandle, ManifestSideV1},
     AccessLevelV1,
 };
@@ -17,7 +21,7 @@ pub trait ManifestV1: Send + Sync {
     /// Resolves a path to a source, if it exists.
     fn resolve_path(&self, path: &Path) -> Option<Vec<u8>>;
     /// Loads a manifest from an absolute path.
-    fn from_absolute_path(path: &Path, info: ManifestLoadInfoV1) -> Result<Self, snafu::Whatever>
+    fn from_absolute_path(path: &Path, info: ManifestLoadInfoV1) -> Result<Self, ManifestLoadError>
     where
         Self: Sized;
     /// Gets a [`ManifestRequestV1`] from the manifest.
@@ -28,6 +32,36 @@ pub trait ManifestV1: Send + Sync {
     fn list_assets(&self) -> Vec<AssetHandle>;
     /// The side this manifest represents.
     fn represents(&self) -> &ManifestSideV1;
+}
+
+/// An error that occurred while loading a [`ManifestV1`].
+#[derive(Debug, Snafu)]
+#[snafu(visibility(pub(crate)))]
+pub enum ManifestLoadError {
+    /// A source `manifest.toml` could not be read or parsed.
+    #[snafu(display("Could not load source manifest at `{}`", path.display()))]
+    SourceManifest {
+        /// The underlying TOML error.
+        source: TomlError,
+        /// The path of the manifest.
+        path: PathBuf,
+    },
+
+    /// The manifest path has no parent directory to use as the source root.
+    #[snafu(display("Manifest path `{}` has no parent directory", path.display()))]
+    NoParentDirectory {
+        /// The path of the manifest.
+        path: PathBuf,
+    },
+
+    /// A manifest failed to prep for some reason.
+    #[snafu(display("Could not prep manifest at `{}`", path.display()))]
+    SourcePrepFailure {
+        /// The underlying compile error.
+        source: CompileError,
+        /// The path of the manifest.
+        path: PathBuf,
+    },
 }
 
 /// Gets the resources and reservations that this manifest requests.

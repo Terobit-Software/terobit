@@ -29,9 +29,13 @@ impl TomlManifestV1 {
             path: absolute_path.to_path_buf(),
         })?;
 
+        tracing::info!("Read a toml manifest from its manifest.toml file.");
+
         let manifest: Self = toml::from_str(&contents).context(ParseFailureSnafu {
             path: absolute_path.to_path_buf(),
         })?;
+
+        tracing::info!("Successfully parsed the manifest.toml.");
 
         Ok(manifest)
     }

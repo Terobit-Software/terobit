@@ -4,14 +4,19 @@ use crate::types::{AssetHandle, ManifestV1};
 use bevy::prelude::Resource;
 use snafu::Snafu;
 use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
+    collections::{hash_map::Entry, HashMap},
+    path::Path,
 };
 
+/// An error that occurred while inserting an entry into a [`PackRegistry`].
 #[derive(Debug, Snafu)]
-pub enum PackRegistryLoadError {
-    #[snafu(display("Could not read manifest file at {}", path.display()))]
-    Error { path: PathBuf },
+pub enum PackRegistryInsertError {
+    /// Another pack already registered this namespace.
+    #[snafu(display("The namespace `{}` is already registered by another pack", namespace))]
+    NamespaceTaken {
+        /// The namespace that was requested.
+        namespace: String,
+    },
 }
 
 /// Handles all currently registered packs and their locations.
@@ -48,9 +53,29 @@ impl PackRegistry {
     }
 
     /// Consumes a manifest and adds it to the registry.
-    pub fn insert_entry(&mut self, entry: impl ManifestV1 + 'static) {
-        let _ = entry;
-        todo!("insert_entry is not implemented yet")
+    ///
+    /// Fails if the namespace the manifest requests is already registered.
+    pub fn insert_entry(
+        &mut self,
+        entry: impl ManifestV1 + 'static,
+    ) -> Result<(), PackRegistryInsertError> {
+        let namespace = entry.get_request().namespace;
+
+        match self.index.entry(namespace) {
+            Entry::Occupied(occupied) => NamespaceTakenSnafu {
+                namespace: occupied.key().clone(),
+            }
+            .fail(),
+            Entry::Vacant(vacant) => {
+                vacant.insert(RegistryEntry {
+                    source: Box::new(entry),
+                });
+
+                tracing::info!("Inserted a new pack registry entry.");
+
+                Ok(())
+            }
+        }
     }
 }
 

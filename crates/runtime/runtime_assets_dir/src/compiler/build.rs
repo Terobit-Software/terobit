@@ -1,9 +1,10 @@
 use std::{path::PathBuf, process::Command};
 
-use snafu::Snafu;
+use bevy::ecs::name;
+use snafu::{NoneError, OptionExt, ResultExt, Snafu};
 use which::which;
 
-use crate::types::{AssetHandle, ManifestSideV1, SourceManifestV1};
+use crate::types::{AssetHandle, ManifestSideV1, ManifestV1, SourceManifestV1};
 
 #[allow(missing_docs)]
 #[derive(Debug, Snafu)]
@@ -26,10 +27,16 @@ pub enum CompileError {
         "Build script did not exit with `0`, instead exited with `{}`",
         exit_code
     ))]
-    BuildScriptDidNotExitWithZero { exit_code: u32 },
+    BuildScriptDidNotExitWithZero { exit_code: i32 },
 
     #[snafu(display("The final product `module.wasm` does not exist in {}", parent_dir.display()))]
     ModuleDotWasmDoesNotExist { parent_dir: PathBuf },
+
+    #[snafu(display("Failed to execute python on build.py"))]
+    FailedToExecuteBuildDotPy { source: std::io::Error },
+
+    #[snafu(display("When executing build.py, it exited with no exit code"))]
+    NoExitCode {},
 }
 
 /// Builds one module.
@@ -45,8 +52,44 @@ pub enum CompileError {
 /// If any of these fails, the build fails with a [`CompileError`].
 fn build_one_module(manifest: &SourceManifestV1, module: &AssetHandle) -> Result<(), CompileError> {
     tracing::info!("Building module with handle {}", module);
-    let _ = manifest;
-    todo!("build_one_module is not implemented yet")
+
+    let path_to_module = manifest.root.join(manifest.resolve_handle(module).context(
+        FailedToResolveHandleToPathSnafu {
+            handle: module.clone(),
+        },
+    )?);
+
+    if !path_to_module.join("build.py").exists() {
+        return BuildDotPyDoesNotExistSnafu {
+            parent_dir: path_to_module,
+        }
+        .fail();
+    }
+
+    let py_install = find_python();
+    if py_install == "" {
+        return CouldNotFindPythonInstallationSnafu {}.fail();
+    }
+
+    let result = Command::new(py_install)
+        .arg(path_to_module.join("build.py"))
+        .status()
+        .context(FailedToExecuteBuildDotPySnafu {})?
+        .code()
+        .context(NoExitCodeSnafu {})?;
+
+    if result != 0 {
+        return BuildScriptDidNotExitWithZeroSnafu { exit_code: result }.fail();
+    }
+
+    if !path_to_module.join("module.wasm").exists() {
+        return ModuleDotWasmDoesNotExistSnafu {
+            parent_dir: path_to_module,
+        }
+        .fail();
+    }
+
+    Ok(())
 }
 
 /// Helper for [`build_one_module`].
@@ -95,14 +138,19 @@ pub fn build_modules(
 pub fn build_side_modules(manifest: &SourceManifestV1) -> Vec<Result<(), CompileError>> {
     let namespace = &manifest.toml.package.namespace;
 
-    let side = match manifest.side {
-        ManifestSideV1::Client => &manifest.toml.client,
-        ManifestSideV1::Server => &manifest.toml.server,
-    };
+    tracing::info!(
+        "Building modules for the side `{:?}` for manifest with namespace of `{}`...",
+        manifest.side,
+        namespace
+    );
 
-    let modules = side
-        .modules
-        .keys()
+    let side = manifest.get_side_ref();
+
+    let keys = side.modules.keys();
+
+    tracing::info!("Building {} module(s)...", keys.len());
+
+    let modules = keys
         .map(|key| AssetHandle::new(namespace.clone(), key.clone()))
         .collect::<Vec<AssetHandle>>();
 
