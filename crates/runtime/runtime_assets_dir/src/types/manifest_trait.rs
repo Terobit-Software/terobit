@@ -2,7 +2,8 @@ use std::path::Path;
 
 use crate::types::{AccessLevelV1, AssetHandle};
 
-/// A trait representing a binary or a source manifest, because they resolve differently.
+/// A trait representing a binary or a source manifest, because they resolve
+/// differently.
 pub trait ManifestV1: Send + Sync {
     /// Gets the access level of the manifest.
     fn access_level(&self) -> AccessLevelV1;

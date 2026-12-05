@@ -20,7 +20,9 @@ use std::fmt::Display;
 /// This is just an ID wrapper, it does not guarantee the asset exists.
 #[derive(Debug)]
 pub struct AssetHandle {
-    /// The namespace this handle belongs to. Namespaces are first-come-first-served, they are globally unique and any pack that attempts to use one already reserved is rejected.
+    /// The namespace this handle belongs to. Namespaces are
+    /// first-come-first-served, they are globally unique and any pack that
+    /// attempts to use one already reserved is rejected.
     pub namespace: String,
     /// The identification part of the handle, the actual handle itself.
     pub handle: String,

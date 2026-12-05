@@ -1,9 +1,11 @@
-use crate::types::TomlManifestV1;
-use snafu::{ResultExt, Snafu};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+use snafu::{ResultExt, Snafu};
+
+use crate::types::TomlManifestV1;
 
 #[derive(Debug, Snafu)]
 pub enum TomlError {

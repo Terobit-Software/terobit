@@ -1,9 +1,10 @@
 //! Refer to [`PackRegistry`].
 
-use crate::types::{AssetHandle, ManifestV1};
+use std::{collections::HashMap, path::Path};
+
 use bevy::prelude::Resource;
-use std::collections::HashMap;
-use std::path::Path;
+
+use crate::types::{AssetHandle, ManifestV1};
 
 /// Handles all currently registered packs and their locations.
 #[derive(Resource, Default)]
@@ -20,7 +21,8 @@ impl PackRegistry {
         entry.source.resolve_handle(handle)
     }
 
-    /// Resolves an asset handle to a path and the entry it came from, if the path and entry exist.
+    /// Resolves an asset handle to a path and the entry it came from, if the
+    /// path and entry exist.
     pub fn resolve_handle_and_entry(
         &self,
         handle: &AssetHandle,
@@ -40,6 +42,7 @@ impl PackRegistry {
 
 /// One entry in a [`PackRegistry`].
 pub struct RegistryEntry {
-    /// The source. Known valid types here are `PackagedManifestV1` and `TomlManifestV1`.
+    /// The source. Known valid types here are `PackagedManifestV1` and
+    /// `TomlManifestV1`.
     source: Box<dyn ManifestV1>,
 }

@@ -42,7 +42,8 @@ impl Plugin for ClientDevPlugin {
             return;
         }
 
-        // interpreted as "unreachable" since `--features enabled` isnt in code editors
+        // interpreted as "unreachable" since `--features enabled` isnt in code
+        // editors
         #[allow(unreachable_code)]
         match cli.pack {
             Some(path) => {

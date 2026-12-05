@@ -1,9 +1,9 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, process::Command};
+
+use snafu::Snafu;
+use which::which;
 
 use crate::types::{AssetHandle, TomlManifestV1};
-use snafu::Snafu;
-use std::process::Command;
-use which::which;
 
 #[allow(missing_docs)]
 #[derive(Debug, Snafu)]
@@ -39,7 +39,8 @@ pub enum CompileError {
 /// 1. Resolves the handle to a path.
 /// 2. Checks that the directory exists and has a `build.py` inside.
 /// 3. Runs build.py and ensures it passes with exit code `0`.
-/// 4. Ensures a file inside of the module directory exists called `module.wasm`.
+/// 4. Ensures a file inside of the module directory exists called
+///    `module.wasm`.
 ///
 /// If any of these fails, the build fails with a [`CompileError`].
 fn build_one_module(manifest: &TomlManifestV1, module: &AssetHandle) -> Result<(), CompileError> {
@@ -78,7 +79,8 @@ fn find_python() -> String {
     String::new()
 }
 
-/// Builds every module in the list, one by one and returns `Vec<Result>` with a compile error. Does not stop or full-fail on one failure.
+/// Builds every module in the list, one by one and returns `Vec<Result>` with a
+/// compile error. Does not stop or full-fail on one failure.
 pub fn build_modules(
     manifest: &TomlManifestV1,
     modules: Vec<AssetHandle>,

@@ -1,12 +1,14 @@
+use std::path::PathBuf;
+
 use bevy::{
     ecs::system::Res,
     prelude::{Commands, Event, On},
 };
 use runtime_assets_dir::PackRegistry;
-use std::path::PathBuf;
 
 #[derive(Event)]
-/// An event to request a loading of a pack from a path. If it is a directory, it builds it, then runs off raw files. Packs are loaded and read normally.
+/// An event to request a loading of a pack from a path. If it is a directory,
+/// it builds it, then runs off raw files. Packs are loaded and read normally.
 pub struct LoadPackFromPath {
     /// The path requested.
     pub path: PathBuf,

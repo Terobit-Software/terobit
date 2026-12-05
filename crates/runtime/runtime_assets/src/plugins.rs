@@ -4,9 +4,9 @@ use bevy::{
     app::{App, Plugin, PluginGroup, PluginGroupBuilder},
     asset::AssetPlugin,
 };
+use runtime_assets_dir::PackRegistry;
 
 use crate::requested_load_pack_from_path;
-use runtime_assets_dir::PackRegistry;
 
 /// The Bevy asset plugins.
 ///
