@@ -4,7 +4,10 @@ use bevy::{
     ecs::system::Res,
     prelude::{Commands, Event, On},
 };
-use runtime_assets_dir::PackRegistry;
+use runtime_assets_dir::{
+    types::{ManifestLoadInfoV1, ManifestSideV1, ManifestV1, SourceManifestV1},
+    PackRegistry, RegistryEntry,
+};
 
 #[derive(Event)]
 /// An event to request a loading of a pack from a path. If it is a directory,
@@ -31,5 +34,18 @@ pub(crate) fn requested_load_pack_from_path(
 
     let is_test_dir = path.is_dir();
 
-    if is_test_dir {}
+    if is_test_dir {
+        let source = SourceManifestV1::from_absolute_path(
+            &path.join("manifest.toml"),
+            ManifestLoadInfoV1 {
+                side: ManifestSideV1::Client,
+            },
+        );
+        match source {
+            Ok(v) => registry.insert_entry(v),
+            Err(v) => {
+                tracing::error!("{}", v)
+            }
+        };
+    }
 }

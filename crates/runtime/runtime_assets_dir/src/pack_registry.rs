@@ -48,12 +48,7 @@ impl PackRegistry {
     }
 
     /// Consumes a manifest and adds it to the registry.
-    /// It immediately calls it and preps it through the manifest's `prep` method.
-    /// This method fails if the `prep` method returns anything other than `Ok(())`.
-    pub fn insert_entry(
-        &mut self,
-        entry: impl ManifestV1 + 'static,
-    ) -> Result<(), PackRegistryLoadError> {
+    pub fn insert_entry(&mut self, entry: impl ManifestV1 + 'static) {
         let _ = entry;
         todo!("insert_entry is not implemented yet")
     }
@@ -63,5 +58,5 @@ impl PackRegistry {
 pub struct RegistryEntry {
     /// The source. Known valid types here are `PackagedManifestV1` and
     /// `TomlManifestV1`.
-    source: Box<dyn ManifestV1>,
+    pub source: Box<dyn ManifestV1>,
 }
