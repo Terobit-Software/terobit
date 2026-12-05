@@ -10,3 +10,6 @@ pub use pack_registry::*;
 #[allow(rust_analyzer::inactive_code)]
 //#[cfg(feature = "compiler")]
 pub mod compiler;
+
+mod serde;
+pub use serde::*;

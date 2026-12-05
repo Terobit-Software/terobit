@@ -23,15 +23,25 @@ pub struct AssetHandle {
     /// The namespace this handle belongs to. Namespaces are
     /// first-come-first-served, they are globally unique and any pack that
     /// attempts to use one already reserved is rejected.
-    pub namespace: String,
+    namespace: String,
     /// The identification part of the handle, the actual handle itself.
-    pub handle: String,
+    handle: String,
 }
 
 impl AssetHandle {
     /// Creates a new asset handle from a `namespace` and a `handle`.
     pub fn new(namespace: String, handle: String) -> Self {
         Self::from(namespace + ":" + &handle)
+    }
+
+    /// Returns the namespace.
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
+
+    /// Returns the namespace.
+    pub fn handle(&self) -> &str {
+        &self.handle
     }
 }
 

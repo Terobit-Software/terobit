@@ -5,7 +5,7 @@ use std::{
 
 use snafu::{ResultExt, Snafu};
 
-use crate::types::TomlManifestV1;
+use crate::{types::SourceManifestV1, TomlManifestSideV1, TomlManifestV1};
 
 #[derive(Debug, Snafu)]
 pub enum TomlError {
@@ -29,7 +29,7 @@ impl TomlManifestV1 {
             path: absolute_path.to_path_buf(),
         })?;
 
-        let manifest: TomlManifestV1 = toml::from_str(&contents).context(ParseFailureSnafu {
+        let manifest: Self = toml::from_str(&contents).context(ParseFailureSnafu {
             path: absolute_path.to_path_buf(),
         })?;
 

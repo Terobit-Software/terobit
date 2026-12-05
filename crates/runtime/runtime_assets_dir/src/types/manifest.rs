@@ -1,89 +1,104 @@
 //! Contains type definitions for the `manifest.toml` of a workspace source.
 //! See [`runtime_assets_pack::types::ManifestV1`] for the binary counterpart.
 
-use std::{collections::HashMap, path::PathBuf};
+use snafu::ResultExt;
 
-use serde::Deserialize;
+use crate::{
+    readers::TomlError,
+    types::{AssetHandle, ManifestRequestV1, ManifestV1},
+    AccessLevelV1, TomlManifestSideV1, TomlManifestV1,
+};
 
-/// The TOML definition of a manifest. Derived from a `manifest.toml` NOT a
-/// `.tbpk` manifest section.
-#[derive(Debug, Deserialize)]
-pub struct TomlManifestV1 {
-    /// The [package] section.
-    pub package: TomlManifestPackageV1,
-    /// The [client] section.
-    pub client: TomlManifestClientV1,
-    /// The [server] section.
-    pub server: TomlManifestServerV1,
+/// A manifest that reads directly from source, not packaged.
+#[derive(Debug)]
+pub struct SourceManifestV1 {
+    /// The side this manifest represents.
+    pub side: ManifestSideV1,
+    /// The underlying `manifest.toml` that has been parsed.
+    pub toml: TomlManifestV1,
 }
 
-/// The [package] definition of TomlManifestV1.
-#[derive(Debug, Deserialize)]
-pub struct TomlManifestPackageV1 {
-    /// Maps directly to [`ManifestV1::realm_id`](runtime_assets_pack::types::ManifestV1::realm_id).
-    pub realm_id: u64,
-    /// Maps directly to [`ManifestV1::pack_version`](runtime_assets_pack::types::ManifestV1::pack_version).
-    pub version: u64,
-    /// Maps directly to [`ManifestV1::access`](runtime_assets_pack::types::ManifestV1::access).
-    /// Use [`AccessLevelV1::from_str`] to convert it to the neccessary type
-    /// for [`ManifestV1::access`](runtime_assets_pack::types::ManifestV1::access).
-    pub access: AccessLevelV1,
-    /// The namespace of the realm for its handles, eg.
-    /// `namespace:path/to/handle`
-    pub namespace: String,
+/// The side that this manifest is for.
+#[derive(Debug)]
+pub enum ManifestSideV1 {
+    Client = 0,
+    Server = 1,
 }
 
-/// The level of access for a specific package.
-#[derive(Debug, Deserialize)]
-pub enum AccessLevelV1 {
-    /// Free access
-    Free = 0,
-    /// Paid, needs a license
-    Licensed = 1,
-}
-
-impl AccessLevelV1 {
-    /// Converts a `&str` to an `AccessLevelV1`.
-    ///
-    /// "licensed" or "restricted" -> `Licensed`
-    /// "free" or anything else -> `Free`
-    pub fn from_str(value: &str) -> Self {
-        match value {
-            "licensed" => Self::Licensed,
-            "restricted" => Self::Licensed,
-
-            "free" => Self::Free,
-            _ => Self::Free, // catch all, default to free
+impl SourceManifestV1 {
+    fn get_side_ref(&self) -> &TomlManifestSideV1 {
+        match self.side {
+            ManifestSideV1::Client => &self.toml.client,
+            ManifestSideV1::Server => &self.toml.server,
         }
     }
 }
 
-/// The definition for a module on a side of the manifest.
-#[derive(Debug, Deserialize)]
-pub struct TomlManifestModuleV1 {
-    pub path: PathBuf,
-}
+impl ManifestV1 for SourceManifestV1 {
+    fn access_level(&self) -> &AccessLevelV1 {
+        &AccessLevelV1::Free
+    }
 
-/// The definition for a module on a side of the manifest.
-#[derive(Debug, Deserialize)]
-pub struct TomlManifestAssetV1 {
-    pub path: PathBuf,
-}
+    fn get_request(&self) -> super::ManifestRequestV1 {
+        super::ManifestRequestV1 {
+            namespace: self.toml.package.namespace.clone(),
+        }
+    }
 
-/// The [client] definition of TomlManifestV1.
-#[derive(Debug, Deserialize)]
-pub struct TomlManifestClientV1 {
-    /// The modules that are apart of the client.
-    pub modules: HashMap<String, TomlManifestModuleV1>,
-    /// The assets that are apart of the client.
-    pub assets: HashMap<String, TomlManifestAssetV1>,
-}
+    fn list_assets(&self) -> Vec<super::AssetHandle> {
+        self.get_side_ref()
+            .assets
+            .keys()
+            .map(|v| AssetHandle::from(self.toml.package.namespace.clone() + ":" + v.as_str()))
+            .collect::<Vec<AssetHandle>>()
+    }
 
-/// The [server] definition of TomlManifestV1.
-#[derive(Debug, Deserialize)]
-pub struct TomlManifestServerV1 {
-    /// The modules that are apart of the server.
-    pub modules: HashMap<String, TomlManifestModuleV1>,
-    /// The assets that are apart of the server.
-    pub assets: HashMap<String, TomlManifestAssetV1>,
+    fn list_modules(&self) -> Vec<AssetHandle> {
+        self.get_side_ref()
+            .modules
+            .keys()
+            .map(|v| AssetHandle::from(self.toml.package.namespace.clone() + ":" + v.as_str()))
+            .collect::<Vec<AssetHandle>>()
+    }
+
+    fn represents(&self) -> &ManifestSideV1 {
+        &self.side
+    }
+
+    fn manifest_type(&self) -> &super::ManifestTypeV1 {
+        &super::ManifestTypeV1::Source
+    }
+
+    fn resolve_handle(&self, handle: &AssetHandle) -> Option<&std::path::Path> {
+        let id = handle.handle();
+
+        if let Some(module) = self.get_side_ref().modules.get(id) {
+            return Some(&module.path);
+        }
+
+        if let Some(asset) = self.get_side_ref().assets.get(id) {
+            return Some(&asset.path);
+        }
+
+        None
+    }
+
+    fn resolve_path(&self, path: &std::path::Path) -> Option<Vec<u8>> {
+        todo!()
+    }
+
+    fn from_absolute_path(
+        path: &std::path::Path,
+        info: super::ManifestLoadInfoV1,
+    ) -> Result<Self, snafu::Whatever>
+    where
+        Self: Sized,
+    {
+        Ok(Self {
+            side: info.side,
+            toml: TomlManifestV1::from_path(path).with_whatever_context(|_| {
+                format!("Could not read manifest at `{}`", path.display())
+            })?,
+        })
+    }
 }

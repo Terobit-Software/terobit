@@ -3,7 +3,7 @@ use std::{path::PathBuf, process::Command};
 use snafu::Snafu;
 use which::which;
 
-use crate::types::{AssetHandle, TomlManifestV1};
+use crate::types::{AssetHandle, ManifestSideV1, SourceManifestV1};
 
 #[allow(missing_docs)]
 #[derive(Debug, Snafu)]
@@ -43,7 +43,7 @@ pub enum CompileError {
 ///    `module.wasm`.
 ///
 /// If any of these fails, the build fails with a [`CompileError`].
-fn build_one_module(manifest: &TomlManifestV1, module: &AssetHandle) -> Result<(), CompileError> {
+fn build_one_module(manifest: &SourceManifestV1, module: &AssetHandle) -> Result<(), CompileError> {
     tracing::info!("Building module with handle {}", module);
     let _ = manifest;
     todo!("build_one_module is not implemented yet")
@@ -82,7 +82,7 @@ fn find_python() -> String {
 /// Builds every module in the list, one by one and returns `Vec<Result>` with a
 /// compile error. Does not stop or full-fail on one failure.
 pub fn build_modules(
-    manifest: &TomlManifestV1,
+    manifest: &SourceManifestV1,
     modules: Vec<AssetHandle>,
 ) -> Vec<Result<(), CompileError>> {
     modules
@@ -91,14 +91,18 @@ pub fn build_modules(
         .collect()
 }
 
-/// Builds every listed module from a [`TomlManifestV1`].
-pub fn build_all_modules(manifest: &TomlManifestV1) -> Vec<Result<(), CompileError>> {
-    let namespace = &manifest.package.namespace;
-    let modules = manifest
-        .client
+/// Builds every listed module from a [`SourceManifestV1`] for its side.
+pub fn build_side_modules(manifest: &SourceManifestV1) -> Vec<Result<(), CompileError>> {
+    let namespace = &manifest.toml.package.namespace;
+
+    let side = match manifest.side {
+        ManifestSideV1::Client => &manifest.toml.client,
+        ManifestSideV1::Server => &manifest.toml.server,
+    };
+
+    let modules = side
         .modules
         .keys()
-        .chain(manifest.server.modules.keys())
         .map(|key| AssetHandle::new(namespace.clone(), key.clone()))
         .collect::<Vec<AssetHandle>>();
 
