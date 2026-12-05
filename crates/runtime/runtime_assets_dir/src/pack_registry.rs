@@ -41,5 +41,5 @@ impl PackRegistry {
 /// One entry in a [`PackRegistry`].
 pub struct RegistryEntry {
     /// The source. Known valid types here are `PackagedManifestV1` and `TomlManifestV1`.
-    source: Box<dyn ManifestV1 + Send + Sync>,
+    source: Box<dyn ManifestV1>,
 }
