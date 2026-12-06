@@ -8,4 +8,4 @@ out
 !.cargo
 !.github
 !_bindings*
-
+*.wasm
