@@ -2551,6 +2551,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mod1"
+version = "0.0.5"
+
+[[package]]
+name = "mod2"
+version = "0.0.5"
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
