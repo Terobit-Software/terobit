@@ -1,6 +1,8 @@
 //! Contains type definitions for the `manifest.toml` of a workspace source.
 //! See [`runtime_assets_pack::types::ManifestV1`] for the binary counterpart.
 
+use std::path::PathBuf;
+
 use snafu::{OptionExt, ResultExt};
 
 use crate::{
@@ -9,7 +11,6 @@ use crate::{
     types::{AssetHandle, ManifestRequestV1, ManifestV1},
     AccessLevelV1, TomlManifestSideV1, TomlManifestV1,
 };
-use std::path::PathBuf;
 
 /// A manifest that reads directly from source, not packaged.
 #[derive(Debug)]

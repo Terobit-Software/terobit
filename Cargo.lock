@@ -3441,6 +3441,7 @@ name = "runtime_sandbox"
 version = "0.0.5"
 dependencies = [
  "bevy",
+ "runtime_assets",
 ]
 
 [[package]]

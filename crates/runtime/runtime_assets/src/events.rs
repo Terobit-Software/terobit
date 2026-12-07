@@ -12,14 +12,15 @@ use runtime_assets_dir::{
 #[derive(Event)]
 /// An event to request a loading of a pack from a path. If it is a directory,
 /// it builds it, then runs off raw files. Packs are loaded and read normally.
-pub struct LoadPackFromPath {
+pub struct LoadPackFromPathEvent {
     /// The path requested.
     pub path: PathBuf,
 }
 
 pub(crate) fn requested_load_pack_from_path(
-    event: On<LoadPackFromPath>,
+    event: On<LoadPackFromPathEvent>,
     mut registry: ResMut<PackRegistry>,
+    mut commands: Commands,
 ) {
     let path = &event.path;
     tracing::info!(
@@ -46,10 +47,21 @@ pub(crate) fn requested_load_pack_from_path(
                 if let Err(e) = registry.insert_entry(v) {
                     tracing::error!("{}", snafu::Report::from_error(e))
                 }
+
+                commands.trigger(PackSuccessfullyLoadedEvent {
+                    namespace: v.toml.package.namespace.clone(),
+                });
             }
             Err(v) => {
                 tracing::error!("{}", snafu::Report::from_error(v))
             }
         };
     }
+}
+
+#[derive(Event)]
+/// A new pack or source was successfully loaded.
+pub struct PackSuccessfullyLoadedEvent {
+    /// Namespace this pack or source reserves.
+    pub namespace: String,
 }

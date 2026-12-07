@@ -1,6 +1,6 @@
+use std::{collections::HashMap, path::PathBuf};
+
 use serde::Deserialize;
-use std::collections::HashMap;
-use std::path::PathBuf;
 
 /// The parsed version of `manifest.toml`.
 #[derive(Debug, Deserialize)]

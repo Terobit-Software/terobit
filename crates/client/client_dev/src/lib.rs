@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::Plugin;
 use clap::Parser;
-use runtime_assets::LoadPackFromPath;
+use runtime_assets::LoadPackFromPathEvent;
 
 #[derive(Parser, Debug)]
 struct Cli {
@@ -55,7 +55,7 @@ impl Plugin for ClientDevPlugin {
                         path.display()
                     )
                 } else {
-                    app.world_mut().trigger(LoadPackFromPath { path });
+                    app.world_mut().trigger(LoadPackFromPathEvent { path });
                 }
             }
             None => {}

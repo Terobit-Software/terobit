@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 bevy.workspace = true
+runtime_assets.workspace = true
 
 [lints]
 workspace = true

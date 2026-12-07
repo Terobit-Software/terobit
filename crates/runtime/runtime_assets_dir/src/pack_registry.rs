@@ -1,12 +1,14 @@
 //! Refer to [`PackRegistry`].
 
-use crate::types::{AssetHandle, ManifestV1};
-use bevy::prelude::Resource;
-use snafu::Snafu;
 use std::{
     collections::{hash_map::Entry, HashMap},
     path::Path,
 };
+
+use bevy::prelude::Resource;
+use snafu::Snafu;
+
+use crate::types::{AssetHandle, ManifestV1};
 
 /// An error that occurred while inserting an entry into a [`PackRegistry`].
 #[derive(Debug, Snafu)]
