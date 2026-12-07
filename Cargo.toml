@@ -13,11 +13,11 @@ members = [
     "crates/runtime/runtime_window",
     "crates/runtime/runtime_sandbox",
     "crates/runtime/runtime_logging",
-    "crates/client/client_dev", "test/manifest_sources/basic1/modules/mod1", "test/manifest_sources/basic1/modules/mod2",
+    "crates/client/client_dev", "test/manifest_sources/basic1/modules/mod1", "test/manifest_sources/basic1/modules/mod2", "sdk/terobit_sdk",
 ]
 
 [workspace.package]
-version = "0.0.5"
+version = "0.1.0"
 publish = false
 edition = "2024"
 
@@ -33,6 +33,7 @@ tracing-appender = { version = "0.2.5" }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # for finding the python executable
 which = { version = "8.0.7" }
+wasmtime = { version = "51.0.1"}
 
 # local deps
 runtime_assets = { path = "crates/runtime/runtime_assets" }

@@ -8,6 +8,7 @@ edition.workspace = true
 bevy.workspace = true
 runtime_assets.workspace = true
 tracing.workspace = true
+wasmtime.workspace = true
 
 [lints]
 workspace = true
