@@ -44,13 +44,11 @@ pub(crate) fn requested_load_pack_from_path(
         );
         match source {
             Ok(v) => {
-                if let Err(e) = registry.insert_entry(v) {
-                    tracing::error!("{}", snafu::Report::from_error(e))
+                let namespace = v.toml.package.namespace.clone();
+                match registry.insert_entry(v) {
+                    Ok(_) => commands.trigger(PackSuccessfullyLoadedEvent { namespace }),
+                    Err(e) => tracing::error!("{}", snafu::Report::from_error(e)),
                 }
-
-                commands.trigger(PackSuccessfullyLoadedEvent {
-                    namespace: v.toml.package.namespace.clone(),
-                });
             }
             Err(v) => {
                 tracing::error!("{}", snafu::Report::from_error(v))
