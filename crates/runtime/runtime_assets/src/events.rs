@@ -6,7 +6,7 @@ use bevy::{
 };
 use runtime_assets_dir::{
     types::{ManifestLoadInfoV1, ManifestSideV1, ManifestV1, SourceManifestV1},
-    PackRegistry, RegistryEntry,
+    PackRegistry,
 };
 
 #[derive(Event)]

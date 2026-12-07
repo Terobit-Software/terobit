@@ -5,6 +5,7 @@ use bevy::app::{App, AppExit};
 use runtime_assets::RuntimeAssetsPlugins;
 use runtime_core::plugins::RuntimeCorePlugins;
 use runtime_render::plugins::RuntimeRenderPlugins;
+use runtime_sandbox::RuntimeSandboxPlugin;
 use runtime_window::plugins::RuntimeWindowPlugins;
 
 fn main() -> AppExit {
@@ -13,11 +14,11 @@ fn main() -> AppExit {
 
     let mut app = App::new();
     app.add_plugins((
-        // runtime_logging sets the global subscriber, so bevy's must stay off
         RuntimeCorePlugins,
         RuntimeAssetsPlugins,
         RuntimeWindowPlugins,
         RuntimeRenderPlugins,
+        RuntimeSandboxPlugin,
     ));
 
     #[cfg(feature = "dev")]

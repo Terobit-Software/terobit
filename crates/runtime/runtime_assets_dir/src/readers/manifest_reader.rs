@@ -5,7 +5,7 @@ use std::{
 
 use snafu::{ResultExt, Snafu};
 
-use crate::{types::SourceManifestV1, TomlManifestSideV1, TomlManifestV1};
+use crate::TomlManifestV1;
 
 #[derive(Debug, Snafu)]
 pub enum TomlError {

@@ -42,6 +42,7 @@ runtime_core = { path = "crates/runtime/runtime_core" }
 runtime_render = { path = "crates/runtime/runtime_render" }
 runtime_window = { path = "crates/runtime/runtime_window" }
 runtime_logging = { path = "crates/runtime/runtime_logging" }
+runtime_sandbox = { path = "crates/runtime/runtime_sandbox" }
 client_dev = { path = "crates/client/client_dev" }
 
 

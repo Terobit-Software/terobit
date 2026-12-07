@@ -27,6 +27,7 @@ struct RuntimeAssetPlugin;
 
 impl Plugin for RuntimeAssetPlugin {
     fn build(&self, app: &mut App) {
+        tracing::info!("RuntimeAssetPlugin added");
         app.init_resource::<PackRegistry>();
         app.add_observer(requested_load_pack_from_path);
     }

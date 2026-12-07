@@ -3,7 +3,6 @@
 use bevy::{
     app::{PanicHandlerPlugin, PluginGroup, PluginGroupBuilder, TaskPoolPlugin},
     diagnostic::{DiagnosticsPlugin, FrameCountPlugin},
-    log::LogPlugin,
     time::TimePlugin,
     transform::TransformPlugin,
 };

@@ -7,8 +7,7 @@ use snafu::{OptionExt, ResultExt};
 
 use crate::{
     compiler::build_side_modules,
-    readers::TomlError,
-    types::{AssetHandle, ManifestRequestV1, ManifestV1},
+    types::{AssetHandle, ManifestV1},
     AccessLevelV1, TomlManifestSideV1, TomlManifestV1,
 };
 

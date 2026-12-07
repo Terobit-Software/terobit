@@ -1,10 +1,9 @@
 use std::{path::PathBuf, process::Command};
 
-use bevy::ecs::name;
-use snafu::{NoneError, OptionExt, ResultExt, Snafu};
+use snafu::{OptionExt, ResultExt, Snafu};
 use which::which;
 
-use crate::types::{AssetHandle, ManifestSideV1, ManifestV1, SourceManifestV1};
+use crate::types::{AssetHandle, ManifestV1, SourceManifestV1};
 
 #[allow(missing_docs)]
 #[derive(Debug, Snafu)]

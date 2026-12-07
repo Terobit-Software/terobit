@@ -3442,6 +3442,7 @@ version = "0.0.5"
 dependencies = [
  "bevy",
  "runtime_assets",
+ "tracing",
 ]
 
 [[package]]
@@ -3785,6 +3786,7 @@ dependencies = [
  "runtime_core",
  "runtime_logging",
  "runtime_render",
+ "runtime_sandbox",
  "runtime_window",
 ]
 

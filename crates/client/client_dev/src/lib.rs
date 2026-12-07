@@ -25,6 +25,7 @@ impl Plugin for ClientDevPlugin {
     // allow unused because of the `enabled` feature blocking
     #[allow(unused_variables)]
     fn build(&self, app: &mut bevy::app::App) {
+        tracing::info!("ClientDevPlugin added");
         let cli = Cli::parse();
 
         if cli.dev {
