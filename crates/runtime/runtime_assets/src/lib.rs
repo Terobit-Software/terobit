@@ -1,19 +1,9 @@
-//! Realm packs: the `.tbpk` format, writing packs, reading and verifying
-//! them, and serving their files to bevy as assets.
+//! Contains helper functions, methods, plugins, logic, and more for the asset
+//! loading and handling part of the runtime. Also has 2 "sub" crates,
+//! `runtime_assets_dir` and `runtime_assets_pack`.
 
-/// the pack formats, and with the `writer` feature, building packs
-pub mod pack;
+mod plugins;
+pub use plugins::*;
 
-mod readers;
-pub use readers::*;
-
-/// loaded packs and the `pack://` asset source
-pub mod registry;
-
-pub mod module_imports;
-
-mod convert;
-
-#[cfg(test)]
-#[allow(unsafe_code, reason = "a GlobalAlloc impl is unsafe by definition")]
-mod test_alloc;
+mod events;
+pub use events::*;

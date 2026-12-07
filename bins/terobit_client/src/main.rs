@@ -1,35 +1,28 @@
 //! The terobit client.
+#![cfg_attr(feature = "dev", windows_subsystem = "windows")]
 
-use bevy::prelude::*;
-use client_dev::ClientDevPlugin;
-use runtime_core::{
-    RuntimeAnimationPlugins, RuntimeAudioPlugins, RuntimeCorePlugins, RuntimeInputPlugins,
-    RuntimePickingPlugins, RuntimeRenderPlugins, RuntimeScenePlugins, RuntimeUiPlugins,
-    RuntimeWindowPlugins,
-};
+use bevy::app::{App, AppExit};
+use runtime_assets::RuntimeAssetsPlugins;
+use runtime_core::plugins::RuntimeCorePlugins;
+use runtime_render::plugins::RuntimeRenderPlugins;
+use runtime_sandbox::RuntimeSandboxPlugin;
+use runtime_window::plugins::RuntimeWindowPlugins;
 
-fn main() {
-    // the client logging name
-    let (first, last) = client_consts::logging::CLIENT;
-    // keeps the file logging guard alive
-    let _guard = runtime_logging::init_logging(first, last);
+fn main() -> AppExit {
+    // keeps the file logging guard alive until the app exits
+    let _guard = runtime_logging::init_logging("Terobit", "Client");
 
-    // order does matter, make sure runtime plugins are loaded before client
-    // plugins unless explicitly required
-    App::new()
-        .add_plugins(RuntimeCorePlugins)
-        .add_plugins(RuntimeInputPlugins)
-        .add_plugins(RuntimeScenePlugins)
-        .add_plugins(RuntimeWindowPlugins)
-        .add_plugins(RuntimeRenderPlugins)
-        .add_plugins(RuntimeUiPlugins)
-        .add_plugins(RuntimeAnimationPlugins)
-        .add_plugins(RuntimeAudioPlugins)
-        .add_plugins(RuntimePickingPlugins)
-        // add client plugins AFTER runtime
-        .add_plugins(ClientDevPlugin)
-        .run();
+    let mut app = App::new();
+    app.add_plugins((
+        RuntimeCorePlugins,
+        RuntimeAssetsPlugins,
+        RuntimeWindowPlugins,
+        RuntimeRenderPlugins,
+        RuntimeSandboxPlugin,
+    ));
+
+    #[cfg(feature = "dev")]
+    app.add_plugins(client_dev::ClientDevPlugin);
+
+    app.run()
 }
-
-// here marks the clean slate.
-// wish all this progress be gone :sob:

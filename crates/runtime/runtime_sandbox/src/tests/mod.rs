@@ -1,3 +1,0 @@
-//! sandbox tests
-
-mod loader;

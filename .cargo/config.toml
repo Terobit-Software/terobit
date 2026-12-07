@@ -2,8 +2,5 @@
 rustflags = ["-C", "link-arg=-lc++"]
 
 [alias]
-# xtask aliases
-x = "xtask"
-xtask = "run -p xtask --profile release-dev --"
 # clippy on the lint profile, see Cargo.toml
 lint = "clippy --workspace --all-targets --profile lint"

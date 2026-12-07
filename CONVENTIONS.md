@@ -106,6 +106,10 @@ All logging should be done through tracing.
 
 The default level is INFO. Set `RUST_LOG` (for example `RUST_LOG=runtime_assets=debug`) to see more.
 
+## CLI Parsing
+
+Use `clap` to parse command line arguments.
+
 ## Errors
 Errors are typed with [SNAFU](https://docs.rs/snafu). Never return `Result<_, String>` or `Result<_, ()>`.
 
@@ -169,9 +173,7 @@ option.unwrap()
 ```
 
 ## Pull requests
-These are enforced by the workflows in `.github/workflows`.
 
-- **Bump the version.** Every PR into `main` must change the `[workspace.package]` `version` in `/Cargo.toml`. The `Version check` workflow fails if it still matches `main`.
-- **Pass CI.** `cargo fmt --all --check`, `cargo check --workspace --all-targets --profile ci`, `cargo nextest run --workspace --cargo-profile ci`, and `cargo nextest run -p client_dev --features dev --cargo-profile ci`. Run `cargo fmt --all` before pushing.
-- **Workflow changes need review** from `@Terobit-Software/head-development` (see `.github/CODEOWNERS`).
-- **Nightlies are automatic.** Every night at midnight Central, `release/nightly/MM.DD.YYYY` is cut from `main` and older nightly branches are deleted. Don't push to them.
+- **Bump the version.** Every PR into `main` must change the `[workspace.package]` `version` in `/Cargo.toml`.
+- **Pass the checks.** `cargo fmt --all --check`, `cargo check --workspace --all-targets --profile ci` and `cargo nextest run --workspace --cargo-profile ci`. Run `cargo fmt --all` before pushing.
+- **Owned paths need review** from `@Terobit-Software/head-development` (see `.github/CODEOWNERS`).

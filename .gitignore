@@ -8,12 +8,4 @@ out
 !.cargo
 !.github
 !_bindings*
-
-# large test packs, regenerate with `cargo xtask regen`
-tests/examples/source_to_tbpk/many_large1
-tests/examples/source_to_tbpk/many_large2
-tests/examples/source_to_tbpk/generated
-
-# built by each module's build.py, rebuild with `cargo x pkgen` or `cargo x rb cl`
-tests/examples/source_to_tbpk/hello_world1/modules/**/*.wasm
-tests/examples/source_to_tbpk/hello_cubes1/modules/**/*.wasm
+*.wasm

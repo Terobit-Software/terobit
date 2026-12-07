@@ -5,16 +5,17 @@ publish.workspace = true
 edition = "2024"
 
 [dependencies]
-client_consts.workspace = true
-tracing.workspace = true
 bevy.workspace = true
+runtime_assets.workspace = true
 runtime_core.workspace = true
+runtime_render.workspace = true
+runtime_window.workspace = true
 runtime_logging.workspace = true
 runtime_sandbox.workspace = true
 client_dev.workspace = true
 
-[features]
-dev = ["client_dev/dev"]
-
 [lints]
 workspace = true
+
+[features]
+dev = ["client_dev/enabled","bevy/debug"]
