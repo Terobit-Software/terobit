@@ -1,5 +1,5 @@
 [package]
-name = "runtime_window"
+name = "runtime-window"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true

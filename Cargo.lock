@@ -1579,12 +1579,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
-name = "client_dev"
+name = "client-dev"
 version = "0.1.0"
 dependencies = [
  "bevy",
  "clap",
- "runtime_assets",
+ "runtime-assets",
  "tracing",
 ]
 
@@ -3953,18 +3953,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "runtime_assets"
+name = "runtime-assets"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "runtime_assets_dir",
- "runtime_assets_pack",
+ "runtime-assets-dir",
+ "runtime-assets-pack",
  "snafu",
  "tracing",
 ]
 
 [[package]]
-name = "runtime_assets_dir"
+name = "runtime-assets-dir"
 version = "0.1.0"
 dependencies = [
  "bevy",
@@ -3976,21 +3976,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "runtime_assets_pack"
+name = "runtime-assets-pack"
 version = "0.1.0"
 dependencies = [
- "runtime_assets_dir",
+ "runtime-assets-dir",
 ]
 
 [[package]]
-name = "runtime_core"
+name = "runtime-core"
 version = "0.1.0"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
-name = "runtime_logging"
+name = "runtime-logging"
 version = "0.1.0"
 dependencies = [
  "snafu",
@@ -4000,24 +4000,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "runtime_render"
+name = "runtime-render"
 version = "0.1.0"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
-name = "runtime_sandbox"
+name = "runtime-sandbox"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "runtime_assets",
+ "runtime-assets",
  "tracing",
  "wasmtime",
 ]
 
 [[package]]
-name = "runtime_window"
+name = "runtime-window"
 version = "0.1.0"
 dependencies = [
  "bevy",
@@ -4400,29 +4400,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "terobit_client"
+name = "terobit-client"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "client_dev",
- "runtime_assets",
- "runtime_core",
- "runtime_logging",
- "runtime_render",
- "runtime_sandbox",
- "runtime_window",
+ "client-dev",
+ "runtime-assets",
+ "runtime-core",
+ "runtime-logging",
+ "runtime-render",
+ "runtime-sandbox",
+ "runtime-window",
 ]
 
 [[package]]
-name = "terobit_editor"
+name = "terobit-editor"
 version = "0.1.0"
 
 [[package]]
-name = "terobit_sdk"
+name = "terobit-sdk"
 version = "0.1.0"
 
 [[package]]
-name = "terobit_server"
+name = "terobit-server"
 version = "0.1.0"
 
 [[package]]

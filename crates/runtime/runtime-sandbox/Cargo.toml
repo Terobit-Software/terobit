@@ -1,19 +1,14 @@
 [package]
-name = "runtime_assets_dir"
+name = "runtime-sandbox"
 version.workspace = true
 publish.workspace = true
 edition.workspace = true
 
 [dependencies]
 bevy.workspace = true
-toml.workspace = true
-snafu.workspace = true
-serde.workspace = true
-which.workspace = true
+runtime-assets.workspace = true
 tracing.workspace = true
+wasmtime.workspace = true
 
 [lints]
 workspace = true
-
-[features]
-compiler = []

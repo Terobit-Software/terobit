@@ -1,5 +1,5 @@
 [package]
-name = "runtime_render"
+name = "runtime-render"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true

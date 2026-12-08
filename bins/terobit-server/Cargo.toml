@@ -1,5 +1,5 @@
 [package]
-name = "terobit_editor"
+name = "terobit-server"
 version.workspace = true
 publish.workspace = true
 edition = "2024"
