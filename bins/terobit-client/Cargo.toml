@@ -1,0 +1,21 @@
+[package]
+name = "terobit-client"
+version.workspace = true
+publish.workspace = true
+edition = "2024"
+
+[dependencies]
+bevy.workspace = true
+runtime-assets.workspace = true
+runtime-core.workspace = true
+runtime-render.workspace = true
+runtime-window.workspace = true
+runtime-logging.workspace = true
+runtime-sandbox.workspace = true
+client-dev.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+dev = ["client-dev/enabled","bevy/debug"]

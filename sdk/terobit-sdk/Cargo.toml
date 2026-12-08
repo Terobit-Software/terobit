@@ -1,5 +1,5 @@
 [package]
-name = "terobit_sdk"
+name = "terobit-sdk"
 version.workspace = true
 publish.workspace = true
 edition.workspace = true
