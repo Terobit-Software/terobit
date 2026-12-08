@@ -13,7 +13,10 @@ members = [
     "crates/runtime/runtime_window",
     "crates/runtime/runtime_sandbox",
     "crates/runtime/runtime_logging",
-    "crates/client/client_dev", "test/manifest_sources/basic1/modules/mod1", "test/manifest_sources/basic1/modules/mod2", "sdk/terobit_sdk",
+    "crates/client/client_dev",
+    "test/manifest_sources/basic1/modules/mod1",
+    "test/manifest_sources/basic1/modules/mod2",
+    "sdk/terobit_sdk",
 ]
 
 [workspace.package]
