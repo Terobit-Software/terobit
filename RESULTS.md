@@ -1,7 +1,14 @@
 # RESULTS: Wasm scripting data paths for a Bevy ECS
 
-Status: **Phases 1–3 done, Phase 4–6 paused for a decision** (see "Decision needed" at the end).
+Status: **done.** The data path chosen after Phase 3 was **B2 + E**, with a writeup on also running D2 behind the same SDK (`DUAL_PATH.md`). Prototypes and the safety gate are built and pass; integration steps are in `INTEGRATION.md`.
 Everything lives in `experiments/` on branch `research/find-best-ecs-path`. No production code was touched.
+
+**Bottom line**
+
+- Scripts written against `ugc-sdk` look like native Bevy systems, and four of them produce bit-identical results to native (`ugc-host/tests/parity.rs`).
+- Every hostile guest tried is contained: 20 hand-written attacks, 500 random guests, 400k fuzzed parser inputs, and 60k random calls into the builtin. No crash, no corrupted entity, no effect on other scripts.
+- The guest side is fast (1–2× native inside the guest).
+- The prototype's host staging is the bottleneck: 11–24× native per frame, against 3.5–6.7× for the harness's B2. That's Bevy's dynamic `FilteredEntityMut` doing a per-entity lookup per column. Staging per table (`INTEGRATION.md` step 4) is the fix, and it's needed before shipping.
 
 ## Setup
 
@@ -150,29 +157,123 @@ Where D still wins: **zero staging memory** (guest linear 128 KiB versus 2.5 MiB
 
 Change detection (W3): writing every row back marks all 100k rows `Changed`. `set_if_neq` (B2neq) and dirty bits (C2/D2) both bring it to the true 1000 rows. Dirty bits cost nothing extra in D2; compare-before-write costs ~8 % in B2.
 
-## Interim decision (pending your answer below)
+## Decision
+
+Phase 3 contradicted the plan's expected winner (C2 + E), so I stopped and asked. The answer: **build B2 + E, and write up how to implement both B2 and D2 behind the SDK.**
 
 | Criterion (weight) | A | B2 + E | C2 + E | D/D2 |
 |---|---|---|---|---|
 | Speed 35 % (dense W1/W2/W5 at 10k) | 37–100× | **3.5–6.7×** | 20–45× | 19–32× |
 | Memory 25 % | best (no staging) | +1 staging copy of hot columns | +1 host staging copy | **best (zero copy)** |
-| Ergonomics 30 % | same SDK surface for all (the SDK hides the data path) | | | |
+| Ergonomics 30 % | same SDK surface for all (the SDK hides the data path; see Phase 4) | | | |
 | Portability 10 % | core module, simplest | **core module, Pulley OK** | needs components + builtins | needs components + builtins; layout tied to Bevy's |
 | Safety (gate) | pass (host checks) | pass (no host imports at all: re-entrancy impossible) | builtin is in the TCB | builtin is in the TCB, plus raw pointers into Bevy tables |
 
-**Recommendation: B2 + E.** Stage engine components into guest linear memory with contiguous-slice packing and dirty or `set_if_neq` write-back; keep script-only components in guest memory; use core modules, epoch interruption, the pooling allocator, a `ResourceLimiter`, and a 64 KiB guest stack.
+## Phase 4: prototypes
 
-Keep D2 as a later optimization for very large, sparse-write workloads, if Wasmtime stops emitting epoch checks for inlined, loop-free callees. That's worth raising upstream.
+| Crate | What it is | Lines |
+|---|---|---|
+| `ugc-sdk` | Guest SDK: `Query` with `iter`/`iter_mut`/`get`/`get_mut`, `Ref`/`Mut` items, `With`/`Without`/`Changed`, `Res<Time>`, `Commands`, `MessageWriter`/`MessageReader`, `Local`, script-wide `State`, `EntityMap` (E), `Transform`/`Vec3`/`Quat` mirrors | 1074 |
+| `ugc-sdk-macros` | `#[system]` (generates the metadata and run exports), `#[derive(Component)]`, `#[derive(Message)]` (compile-time checks for `repr(C)`, all-`Pod` fields, no padding) | 149 |
+| `ugc-host` | `UgcScriptingPlugin`; `meta.rs` and `cmds.rs` parsers; one real Bevy system per script system via `QueryParamBuilder` + `FilteredEntityMut` | 1513 |
+| `ugc-builtin` | The D2 builtin (unchanged from Phase 2) and its layout contract; used only by the bench and its fuzz test | — |
+| `guests/demo-script` | W1–W9 written against the SDK | 161 |
+| `guests/hostile-sdk` | 8 hostile systems written against the SDK | 93 |
 
-## Decision needed
+How a frame works:
 
-The plan says to stop and ask when a phase's result goes against its assumptions. This one does: the expected winner (C2 + E) is 5–10× slower than B2 on dense workloads in Wasmtime 51 once epoch interruption is on. It also needs the component model, which costs ~10× more per call.
+1. The host collects each query's matching entities, honouring `Changed` via real Bevy ticks.
+2. It asks the guest for buffers (`ugc_prepare`), bounds-checks every pointer the guest returns, and packs the data in. Engine components go through a converter; script components are raw bytes.
+3. The system runs under an epoch deadline.
+4. The host writes back only rows the guest marked dirty. Engine components are validated first.
+5. It parses the command and message stream and queues it for the next sync point, with ownership checks and caps.
 
-Before building the Phase 4–5 prototypes (`ugc-sdk`, `ugc-host`, `ugc-builtin`, safety suite), please confirm the data path:
+A trap anywhere discards the whole run and disables the script.
 
-1. **B2 + E (recommended):** core modules, no builtin. `ugc-builtin` would shrink to a stub; the fuzz target would cover the host staging code instead.
-2. **D2 + E:** zero-copy builtin, as the plan expected. Slower today, but lowest memory.
-3. **Both behind one SDK:** the SDK surface is identical; the host picks per platform. This is the most work.
+Design points that came out of building it:
+
+- **No imports at all.** The ABI is exports only: the host calls the guest, never the reverse. Re-entrancy and host-function attack surface are gone by construction.
+- **Script components are real Bevy components.** They're registered with `ComponentDescriptor` as `script:<module>:<Name>`. Engine systems, other tools and `Changed` see them like any component.
+- **Access is real.** Each script system declares its true reads and writes to Bevy's scheduler, so different scripts run in parallel with each other and with engine systems where access allows. Conflicting queries are rejected at load (Bevy would panic).
+- **Query items are guards** (`Ref<T>`, `Mut<T>`), so the same script source can later run on the zero-copy path (`DUAL_PATH.md`).
+
+**Parity** (`cargo test -p ugc-host --test parity`, 8 tests):
+
+- W2, W4 and W5 match native Bevy bit for bit after 30–120 frames, including `Health` as a script component. W5-E matches on `Transform`.
+- W3 + W9 shows change detection is exact: only the 1 % of rows the script wrote, plus rows the host edited, read as `Changed`.
+- W6 keeps 1000 owned entities through 50 frames of churn.
+- W7 delivers exactly 27 messages in 10 frames.
+- All 12 systems load and run together.
+
+**Speed through the real plugin** (`ugc-host/examples/sdk_bench.rs`, whole `App::update()`; raw output in `results/phase4_sdk_bench.md`):
+
+| Workload | N | native µs | script µs | ratio | of which guest µs | harness B2 ratio |
+|---|---|---|---|---|---|---|
+| W1 read-only | 10k | 8 | 151 | 19.6× | 16 | 3.9× |
+| W2 integrate | 10k | 23 | 454 | 19.9× | 31 | 6.7× |
+| W3 1 % writes | 10k | 15 | 161 | 10.8× | 17 | 3.3× |
+| W5 B2 | 10k | 24 | 582 | 24.0× | 42 | 3.6× |
+| W2 integrate | 100k | 316 | 3684 | 11.7× | 309 | 4.6× |
+| W5 B2 | 100k | 433 | 6166 | 14.2× | 481 | 3.9× |
+| W5 E | 100k | 415 | 6624 | 15.9× | 2473 | 2.9× |
+
+- The guest loop is as fast as in the harness.
+- The extra cost is host staging: 17–22 ns per entity per column, because `FilteredEntityMut::get_by_id` looks the component up for every entity. This was flagged as the main integration risk in Phase 2 ("Dead ends" below), and it is now measured. The harness staged whole contiguous columns.
+- `EntityMap` as a hash map costs ~20 ns per entity in the guest (W5-E: 2.5 ms in the guest at 100k); the harness's dense E array is much cheaper.
+
+Both fixes are in `INTEGRATION.md` (steps 4 and 6).
+
+**Cold costs** (`results/phase4_load_cost.md`): compiling the 74 KiB demo script takes 27 ms; loading it precompiled takes 0.13 ms. `load_script` with 12 systems is ~26 ms, nearly all of it compiling, so production should cache compiled modules.
+
+**Ergonomics.** Script systems read like native ones (side-by-side in `INTEGRATION.md`). The two differences an author meets:
+
+- `Commands::spawn` returns no `Entity`.
+- Messages arrive one frame later.
+
+## Phase 5: safety gate
+
+All of these run in `cargo test --release -p ugc-host -p ugc-builtin` (34 tests, ~5 s).
+
+| Attack | Where | Result |
+|---|---|---|
+| Module imports a host function | `hostile.rs` | refused at load |
+| `memory64` module | `hostile.rs` | refused at load |
+| Metadata pointer out of bounds, length too large, garbage text, bad layout/kind/name, wrong system name | `hostile.rs` | refused at load with a specific error |
+| Wrong size for an engine component, unknown engine component, conflicting queries | `hostile.rs` | refused at load |
+| Infinite loop in the start function or in metadata | `hostile.rs` | interrupted by epoch, load fails in < 2 s |
+| `ugc_prepare` returns 0, an out-of-bounds table, a wrong row count, out-of-bounds column or dirty pointers | `hostile.rs` | script disabled after one run; world untouched |
+| Entity, data and dirty buffers all aliased, filled with NaN bytes or 1.0f | `hostile.rs` | every NaN write rejected (300/300); finite ones validated and renormalized |
+| Globals or out pointers out of bounds | `hostile.rs` | disabled; world untouched |
+| Command stream over the size cap; valid command followed by garbage | `hostile.rs` | dropped whole, counted, script keeps running |
+| `memory.grow` until refused | `hostile.rs` | capped at 32 MiB |
+| SDK: NaN/Inf/zero-quaternion `Transform` writes | `hostile.rs` | 900/900 rejected; world untouched |
+| SDK: despawn/remove/overwrite entities it doesn't own | `hostile.rs` | 2700/2700 commands refused |
+| SDK: forged and stale entity handles | `hostile.rs` | harmless; no engine entity changed |
+| SDK: spawn spam | `hostile.rs` | 4096 commands per run, live cap 10 000 |
+| SDK: infinite loop next to a well-behaved script | `hostile.rs` | spinner stopped in its first run (≤ 20 ms) and disabled; the other script ran all 5 frames |
+| SDK: shadow-stack overflow, engine call-stack exhaustion, allocation bomb, panic | `hostile.rs` | all trap cleanly and disable only that script |
+| Re-entrancy | by construction | impossible: no imports |
+| Metadata parser, 200k mutated inputs | `fuzz.rs` | no panic; every accepted input is within limits |
+| Command parser, 200k random/structured streams | `fuzz.rs` | no panic; caps respected |
+| 500 random raw guests (random tables, pointers, memory contents, command streams aimed at real entities), run against one live world | `fuzz.rs` | host never panicked; every original entity kept a valid `Transform`; 338 guests disabled themselves |
+| D2 builtin, 60k random `(op, col, row, field, value)` calls over plain, validating and fixed-layout builds, canary-guarded host buffers | `ugc-builtin/tests/fuzz.rs` | no out-of-bounds read or write; ~52 % of calls trapped as they should |
+
+Trusted computing base for B2:
+
+- Wasmtime (the compiler and runtime, epoch interruption, `StoreLimits`).
+- The host copy code in `ugc-host/src/lib.rs`. It only touches guest memory through `range()`-checked slices and never forms a Rust reference into it. Its 9 `unsafe` blocks are all on the Bevy side: typed access to engine components through `Ptr`, copying script-component bytes in and out, registering script components with `ComponentDescriptor`, and `insert_by_id`. None of them takes a pointer from the guest.
+- The `UgcEngineComponent::read` validators.
+
+Not in the TCB: the SDK, the macros, anything in guest memory.
+
+D2 would add the builtin and Wasmtime's compile-time builtins and unsafe intrinsics (`DUAL_PATH.md` section 6).
+
+## Recommendation
+
+1. **Ship B2 + E** through the SDK as prototyped, with per-table staging (`INTEGRATION.md` step 4) before shipping. That brings frame cost from the prototype's 11–24× native to the harness's measured 3.5–6.7×.
+2. Keep `Ref`/`Mut` guard items so script source stays independent of the data path.
+3. Add D2 only for scripts with large, sparse-write queries, per `DUAL_PATH.md` (~3 weeks).
+4. Ask Wasmtime upstream whether epoch checks can be dropped for inlined, loop-free builtin callees. That is what keeps D2 at 16–32× today.
 
 ## Dead ends and notes
 
