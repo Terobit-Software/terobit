@@ -1,5 +1,9 @@
 [package]
 name = "ugc-sdk"
+description = "Guest-side SDK for UGC scripts: Bevy-shaped Query/Res/Commands/Messages over a staged-buffer ABI (design B2 + E)."
 version.workspace = true
 publish.workspace = true
 edition.workspace = true
+
+[dependencies]
+ugc-sdk-macros.workspace = true

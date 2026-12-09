@@ -50,7 +50,10 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         #[doc(hidden)]
         #[unsafe(export_name = #meta_export)]
         pub extern "C" fn #meta() -> u64 {
-            let mut __m = ::ugc_sdk::__private::Meta::begin(#name_str);
+            let mut __m = match ::ugc_sdk::__private::Meta::begin(#name_str) {
+                Ok(m) => m,
+                Err(cached) => return cached,
+            };
             #(#describes)*
             __m.finish()
         }
@@ -58,7 +61,7 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         #[doc(hidden)]
         #[unsafe(export_name = #run_export)]
         pub extern "C" fn #run() {
-            ::ugc_sdk::__private::begin_run();
+            ::ugc_sdk::__private::begin_run(#name_str);
             // SAFETY: the host called `ugc_meta_*` and `ugc_prepare` for this
             // system first; each param is fetched once, in describe order.
             unsafe { #name(#(#fetches),*); }

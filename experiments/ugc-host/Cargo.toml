@@ -1,5 +1,18 @@
 [package]
 name = "ugc-host"
+description = "Host side of the UGC scripting prototype: UgcScriptingPlugin (design B2 + E)."
 version.workspace = true
 publish.workspace = true
 edition.workspace = true
+
+[dependencies]
+wasmtime = { workspace = true, features = ["pooling-allocator"] }
+bevy_ecs.workspace = true
+bevy_app.workspace = true
+bevy_time.workspace = true
+bevy_math.workspace = true
+bevy_transform = { workspace = true, features = ["std", "bevy-support"] }
+anyhow.workspace = true
+
+[dev-dependencies]
+wat.workspace = true

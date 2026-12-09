@@ -1,7 +1,7 @@
 # Guest (Wasm) crates. Build with: cargo build --release --target wasm32-unknown-unknown
 [workspace]
 resolver = "3"
-members = ["bench-guest"]
+members = ["bench-guest", "demo-script", "hostile-sdk"]
 
 [profile.release]
 opt-level = 3

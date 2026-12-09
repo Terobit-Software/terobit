@@ -10,4 +10,8 @@ done
 RUSTFLAGS="-C link-arg=-zstack-size=65536 -C target-feature=+simd128" \
   cargo build -q --release --target wasm32-unknown-unknown -p bench-guest --features mem --target-dir target-simd
 cp target-simd/wasm32-unknown-unknown/release/bench_guest.wasm ../scripting-bench/guest_mem_simd.wasm
-ls -l ../scripting-bench/*.wasm
+# SDK scripts used by ugc-host's tests and benchmark.
+mkdir -p ../ugc-host/tests/wasm
+cargo build -q --release --target wasm32-unknown-unknown -p demo-script -p hostile-sdk
+cp target/wasm32-unknown-unknown/release/{demo_script,hostile_sdk}.wasm ../ugc-host/tests/wasm/
+ls -l ../scripting-bench/*.wasm ../ugc-host/tests/wasm/*.wasm
