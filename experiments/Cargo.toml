@@ -1,0 +1,31 @@
+# Experiments workspace for the UGC scripting research (see /PLAN.md, /RESULTS.md).
+# Kept separate from the production workspace on purpose: nothing here is production code.
+[workspace]
+resolver = "3"
+members = ["scripting-bench"]
+exclude = ["guests"]
+
+[workspace.package]
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[workspace.dependencies]
+# Pinned to the versions the production workspace uses (Cargo.toml at commit 2e48c03).
+wasmtime = { version = "=51.0.1" }
+bevy_ecs = { version = "=0.20.1" }
+bevy_app = { version = "=0.20.1", default-features = false }
+bevy_transform = { version = "=0.20.1", default-features = false }
+bevy_math = { version = "=0.20.1", default-features = false }
+# Same 0.263 line that wasmtime 51 uses, so only one wasmparser is built.
+wit-component = "=0.263.0"
+wit-parser = "=0.263.0"
+wat = "=1.263.0"
+memory-stats = "1.2.0"
+anyhow = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"

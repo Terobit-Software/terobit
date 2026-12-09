@@ -1,0 +1,5 @@
+[target.wasm32-unknown-unknown]
+# Rust's default wasm stack is 1 MiB, which shows up as linear memory per
+# instance. Scripts don't need deep stacks; 64 KiB is plenty and recursion
+# beyond it traps (Phase 5 checks this).
+rustflags = ["-C", "link-arg=-zstack-size=65536"]

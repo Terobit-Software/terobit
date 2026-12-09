@@ -1,0 +1,16 @@
+[package]
+name = "bench-guest"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# Exactly one of these. `calls`: every field access is an import (design A as a
+# core module with Linker host functions, designs C/C2/D/D2 as a component whose
+# imports are satisfied by the compile-time builtin). `mem`: the host stages
+# data into this module's linear memory (designs B, B2, E).
+calls = []
+mem = []

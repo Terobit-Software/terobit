@@ -1,0 +1,24 @@
+package ugc:ecs;
+
+/// Field access used by the benchmark guest. Columns and fields are small
+/// indices; the host maps them to real layouts, so guests never see host
+/// offsets.
+interface data {
+  rows: func(col: u32) -> u32;
+  get-f32: func(col: u32, row: u32, field: u32) -> f32;
+  set-f32: func(col: u32, row: u32, field: u32, v: f32);
+  get-u32: func(col: u32, row: u32, field: u32) -> u32;
+  /// Structural command: op 1 = despawn row `a`, op 2 = spawn at (x, y, z).
+  cmd: func(op: u32, a: u32, x: f32, y: f32, z: f32);
+}
+
+world bench {
+  import data;
+  export w1: func() -> f32;
+  export w2: func(dt: f32);
+  export w3: func(dt: f32, frame: u32);
+  export w4: func(dt: f32);
+  export w5: func(dt: f32);
+  export w6: func(frame: u32);
+  export w8: func(dt: f32, t: f32, input: u32) -> f32;
+}
