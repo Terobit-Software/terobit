@@ -60,13 +60,42 @@ fn same_bits(a: &[Transform], b: &[Transform]) {
     }
 }
 
+#[derive(Component)]
+struct Marker;
+
 fn parity<M>(sys: &str, native: impl IntoScheduleConfigs<bevy_ecs::system::ScheduleSystem, M>, frames: usize, check_health: bool) {
+    parity_with(UgcConfig::default(), false, sys, native, frames, check_health)
+}
+
+/// `fragment`: split entities over two tables and punch holes with despawns,
+/// so table runs are short and interleaved.
+fn parity_with<M>(
+    cfg: UgcConfig,
+    fragment: bool,
+    sys: &str,
+    native: impl IntoScheduleConfigs<bevy_ecs::system::ScheduleSystem, M>,
+    frames: usize,
+    check_health: bool,
+) {
     const N: usize = 2000;
-    let mut s = script_app(UgcConfig::default());
-    let se = populate_script(&mut s, N, "demo");
-    let id = load_script_systems(s.world_mut(), "demo", DEMO, Some(&[sys])).unwrap();
+    let mut s = script_app(cfg);
+    let mut se = populate_script(&mut s, N, "demo");
     let mut n = native_app();
-    let ne = populate_native(&mut n, N);
+    let mut ne = populate_native(&mut n, N);
+    if fragment {
+        for i in (0..N).rev() {
+            if i % 7 == 0 {
+                s.world_mut().despawn(se[i]);
+                n.world_mut().despawn(ne[i]);
+                se.remove(i);
+                ne.remove(i);
+            } else if i % 3 == 0 {
+                s.world_mut().entity_mut(se[i]).insert(Marker);
+                n.world_mut().entity_mut(ne[i]).insert(Marker);
+            }
+        }
+    }
+    let id = load_script_systems(s.world_mut(), "demo", DEMO, Some(&[sys])).unwrap();
     n.add_systems(Update, native);
     for _ in 0..frames {
         step(&mut s);
@@ -88,6 +117,45 @@ fn parity<M>(sys: &str, native: impl IntoScheduleConfigs<bevy_ecs::system::Sched
 #[test]
 fn w2_matches_native() {
     parity("w2_integrate", n_w2, 30, false);
+}
+
+#[test]
+fn w5_matches_native_across_tables() {
+    parity_with(UgcConfig::default(), true, "w5_health", n_w5, 60, true);
+}
+
+/// W4 is order-dependent (each update reads targets earlier rows already
+/// moved), and Bevy's table order across archetypes differs between two
+/// worlds with different histories, so across tables it can't be compared
+/// with a separate native world. Instead: the table path must match the
+/// per-entity path exactly on the same fragmented world.
+#[test]
+fn w4_table_path_matches_per_entity_path_across_tables() {
+    let run = |table_staging: bool| {
+        let mut s = script_app(UgcConfig { table_staging, ..Default::default() });
+        let mut se = populate_script(&mut s, 2000, "demo");
+        for i in (0..2000).rev() {
+            if i % 7 == 0 {
+                s.world_mut().despawn(se[i]);
+                se.remove(i);
+            } else if i % 3 == 0 {
+                s.world_mut().entity_mut(se[i]).insert(Marker);
+            }
+        }
+        load_script_systems(s.world_mut(), "demo", DEMO, Some(&["w4_chase"])).unwrap();
+        for _ in 0..30 {
+            step(&mut s);
+        }
+        transforms(&mut s, &se)
+    };
+    same_bits(&run(true), &run(false));
+}
+
+#[test]
+fn w5_matches_native_per_entity_path() {
+    let cfg = UgcConfig { table_staging: false, ..Default::default() };
+    parity_with(cfg.clone(), false, "w5_health", n_w5, 60, true);
+    parity_with(cfg, true, "w5_health", n_w5, 60, true);
 }
 
 #[test]

@@ -34,6 +34,10 @@ use bevy_ecs::prelude::{Commands, Component, Entity, IntoScheduleConfigs, Query,
 use bevy_ecs::ptr::{OwningPtr, Ptr};
 use bevy_ecs::query::QueryBuilder;
 use bevy_ecs::system::{ParamBuilder, QueryParamBuilder, SystemChangeTick, SystemParamBuilder};
+use bevy_ecs::change_detection::Tick;
+use bevy_ecs::storage::{TableId, TableRow};
+use bevy_ecs::system::{SystemAccess, SystemMeta as BevySystemMeta, SystemParam, SystemParamValidationError};
+use bevy_ecs::world::unsafe_world_cell::UnsafeWorldCell;
 use bevy_ecs::world::{EntityWorldMut, FilteredEntityMut};
 use bevy_math::{Quat, Vec3};
 use bevy_time::Time;
@@ -68,6 +72,10 @@ pub struct UgcConfig {
     /// Engine bounds for `Transform` writes.
     pub max_abs_translation: f32,
     pub max_abs_scale: f32,
+    /// Stage through Bevy's table columns directly (one column lookup per
+    /// table run) instead of `FilteredEntityMut::get_by_id` per entity.
+    /// Queries touching sparse-set components always use the per-entity path.
+    pub table_staging: bool,
 }
 
 impl Default for UgcConfig {
@@ -85,6 +93,7 @@ impl Default for UgcConfig {
             max_msgs_per_channel_frame: 4096,
             max_abs_translation: 1.0e7,
             max_abs_scale: 1.0e4,
+            table_staging: true,
         }
     }
 }
@@ -141,10 +150,22 @@ pub trait UgcEngineComponent: Component<Mutability = Mutable> + Sized {
 }
 
 fn f32s<const N: usize>(b: &[u8]) -> [f32; N] {
-    std::array::from_fn(|i| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap()))
+    let b = &b[..N * 4];
+    if cfg!(target_endian = "little") {
+        // SAFETY: `b` has exactly N*4 bytes; any bit pattern is a valid f32.
+        unsafe { std::ptr::read_unaligned(b.as_ptr().cast::<[f32; N]>()) }
+    } else {
+        std::array::from_fn(|i| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap()))
+    }
 }
 
-fn put_f32s(out: &mut [u8], v: &[f32]) {
+fn put_f32s<const N: usize>(out: &mut [u8], v: &[f32; N]) {
+    let out = &mut out[..N * 4];
+    if cfg!(target_endian = "little") {
+        // SAFETY: `out` has exactly N*4 bytes.
+        unsafe { std::ptr::write_unaligned(out.as_mut_ptr().cast::<[f32; N]>(), *v) };
+        return;
+    }
     for (i, x) in v.iter().enumerate() {
         out[i * 4..i * 4 + 4].copy_from_slice(&x.to_le_bytes());
     }
@@ -169,11 +190,14 @@ impl UgcEngineComponent for Transform {
             return None;
         }
         let q = Quat::from_xyzw(v[3], v[4], v[5], v[6]);
-        let len = q.length();
-        if !(1e-3..=1e3).contains(&len) {
+        let len2 = q.length_squared();
+        if !(1e-6..=1e6).contains(&len2) {
             return None;
         }
-        Some(Transform { translation: t, rotation: q / len, scale: s })
+        // Renormalize only when needed: dividing an already-unit quaternion
+        // by its length would perturb its bits on every write-back.
+        let rotation = if (len2 - 1.0).abs() > 1e-5 { q / len2.sqrt() } else { q };
+        Some(Transform { translation: t, rotation, scale: s })
     }
 }
 
@@ -188,6 +212,8 @@ struct EngineEntry {
     align: usize,
     pack: fn(Ptr<'_>, &mut [u8]),
     unpack: fn(&mut FilteredEntityMut, ComponentId, &[u8], &UgcConfig) -> bool,
+    /// Validate and write in place. Safety: `p` points at a live, writable T.
+    unpack_raw: unsafe fn(*mut u8, &[u8], &UgcConfig) -> bool,
     insert: fn(&mut EntityWorldMut, &[u8], &UgcConfig) -> bool,
     remove: fn(&mut EntityWorldMut),
 }
@@ -201,6 +227,14 @@ fn unpack_t<T: UgcEngineComponent>(e: &mut FilteredEntityMut, id: ComponentId, b
     let Some(m) = e.get_mut_by_id(id) else { return false };
     // SAFETY: `id` is T's component id.
     unsafe { *m.into_inner().deref_mut::<T>() = v };
+    true
+}
+/// # Safety
+/// `p` must point at a live `T` the caller may write.
+unsafe fn unpack_raw_t<T: UgcEngineComponent>(p: *mut u8, b: &[u8], cfg: &UgcConfig) -> bool {
+    let Some(v) = T::read(b, cfg) else { return false };
+    // SAFETY: caller contract.
+    unsafe { *p.cast::<T>() = v };
     true
 }
 fn insert_t<T: UgcEngineComponent>(e: &mut EntityWorldMut, b: &[u8], cfg: &UgcConfig) -> bool {
@@ -233,6 +267,7 @@ pub fn register_engine_component<T: UgcEngineComponent>(world: &mut World) {
         align: T::ALIGN,
         pack: pack_t::<T>,
         unpack: unpack_t::<T>,
+        unpack_raw: unpack_raw_t::<T>,
         insert: insert_t::<T>,
         remove: remove_t::<T>,
     };
@@ -462,8 +497,11 @@ struct QPlan {
     cols: Vec<Col>,
     changed: Vec<ComponentId>,
     has_writes: bool,
+    /// Every term is table-stored: stage through columns directly.
+    fast: bool,
     // per-run scratch
     ents: Vec<Entity>,
+    locs: Vec<(TableId, TableRow)>,
     data_off: Vec<usize>,
     dirty_off: Vec<usize>,
 }
@@ -658,7 +696,21 @@ fn build_system(
         }));
         access.push((reads, writes));
         let has_writes = cols.iter().any(|c| c.writable);
-        plans.push(QPlan { guest_id: q.guest_id, cols, changed, has_writes, ents: vec![], data_off: vec![], dirty_off: vec![] });
+        let table = |id: &ComponentId| {
+            world.components().get_info(*id).is_some_and(|i| i.storage_type() == StorageType::Table)
+        };
+        let fast = cfg.table_staging && cols.iter().all(|c| table(&c.id)) && changed.iter().all(table);
+        plans.push(QPlan {
+            guest_id: q.guest_id,
+            cols,
+            changed,
+            has_writes,
+            fast,
+            ents: vec![],
+            locs: vec![],
+            data_off: vec![],
+            dirty_off: vec![],
+        });
     }
 
     let mut readers = Vec::new();
@@ -699,6 +751,7 @@ fn build_system(
         ParamBuilder::of::<SystemChangeTick>(),
         ParamBuilder::of::<Res<UgcMessages>>(),
         ParamBuilder::of::<Commands>(),
+        ParamBuilder::of::<UgcCells>(),
     )
         .build_state(world)
         .build_system(
@@ -707,8 +760,9 @@ fn build_system(
                   frame: Res<UgcFrame>,
                   ticks: SystemChangeTick,
                   bus: Res<UgcMessages>,
-                  mut commands: Commands| {
-                ctx.run_once(&mut qs, time.as_deref(), frame.0, &ticks, &bus, &mut commands);
+                  mut commands: Commands,
+                  cells: UgcCells| {
+                ctx.run_once(&mut qs, time.as_deref(), frame.0, &ticks, &bus, &mut commands, cells);
             },
         )
         .with_name(format!("ugc:{module}:{}", meta.name));
@@ -724,6 +778,7 @@ impl SysCtx {
         ticks: &SystemChangeTick,
         bus: &UgcMessages,
         commands: &mut Commands,
+        cells: UgcCells,
     ) {
         if self.status.lock().unwrap().disabled.is_some() {
             return;
@@ -731,7 +786,7 @@ impl SysCtx {
         let inst = self.inst.clone();
         let mut g = inst.lock().unwrap();
         let mut stats = RunStats::default();
-        let r = self.stage_run_apply(&mut g, qs, time, frame, ticks, bus, commands, &mut stats);
+        let r = self.stage_run_apply(&mut g, qs, time, frame, ticks, bus, commands, cells, &mut stats);
         let mut s = self.status.lock().unwrap();
         s.runs += 1;
         s.rejected_writes += stats.rejected_writes;
@@ -759,6 +814,7 @@ impl SysCtx {
         ticks: &SystemChangeTick,
         bus: &UgcMessages,
         commands: &mut Commands,
+        cells: UgcCells,
         stats: &mut RunStats,
     ) -> Result<(), Fail> {
         let Inst { store, memory, prepare, prepare_msgs, globals, out } = g;
@@ -783,8 +839,35 @@ impl SysCtx {
             n
         };
         let mut clk = std::time::Instant::now();
+        // SAFETY: see `UgcCells`: only columns this system's queries declared
+        // are touched, for entities those queries matched.
+        let tables = unsafe { &cells.0.storages().tables };
+        let entities = cells.0.entities();
         for (q, p) in qs.iter_mut().zip(self.queries.iter_mut()) {
             p.ents.clear();
+            p.locs.clear();
+            if p.fast {
+                for e in q.iter() {
+                    let id = e.id();
+                    let loc = entities.get_spawned(id).expect("queried entity is spawned");
+                    let t = &tables[loc.table_id];
+                    let keep = p.changed.iter().all(|&c| {
+                        let col = t.get_column(c).expect("table holds queried column");
+                        // SAFETY: the row is in bounds (from the entity's location);
+                        // reading a tick races with nothing (we hold access).
+                        unsafe { (*col.get_changed_tick_unchecked(loc.table_row).get()).is_newer_than(last, this) }
+                    });
+                    if !keep {
+                        continue;
+                    }
+                    if p.ents.len() == self.cfg.max_rows_per_query {
+                        stats.truncated_rows += 1;
+                        continue;
+                    }
+                    p.ents.push(id);
+                    p.locs.push((loc.table_id, loc.table_row));
+                }
+            } else {
             for e in q.iter() {
                 if p.changed.iter().all(|&c| e.get_change_ticks_by_id(c).is_some_and(|t| t.is_changed(last, this))) {
                     if p.ents.len() == self.cfg.max_rows_per_query {
@@ -793,6 +876,7 @@ impl SysCtx {
                     }
                     p.ents.push(e.id());
                 }
+            }
             }
             let n = p.ents.len();
             stats.ns[0] += lap(&mut clk);
@@ -813,6 +897,47 @@ impl SysCtx {
             for (i, c) in p.cols.iter().enumerate() {
                 p.data_off.push(range(data.len(), t(3 + 2 * i), n * c.size)?.start);
                 p.dirty_off.push(if c.writable { range(data.len(), t(4 + 2 * i), n)?.start } else { 0 });
+            }
+            if p.fast {
+                for (r, e) in p.ents.iter().enumerate() {
+                    let o = ents_off + r * 8;
+                    data[o..o + 8].copy_from_slice(&e.to_bits().to_le_bytes());
+                }
+                // Runs of consecutive rows in one table: one column lookup
+                // and (for script components) one memcpy per run.
+                let mut r0 = 0;
+                while r0 < n {
+                    let (tid, row0) = p.locs[r0];
+                    let mut r1 = r0 + 1;
+                    while r1 < n && p.locs[r1].0 == tid && p.locs[r1].1.index() == row0.index() + (r1 - r0) {
+                        r1 += 1;
+                    }
+                    let t = &tables[tid];
+                    for (i, c) in p.cols.iter().enumerate() {
+                        let col = t.get_column(c.id).expect("table holds queried column");
+                        let dst0 = p.data_off[i] + r0 * c.size;
+                        match c.engine {
+                            Some(en) => {
+                                for r in r0..r1 {
+                                    let o = p.data_off[i] + r * c.size;
+                                    // SAFETY: row in bounds; read access held.
+                                    (en.pack)(unsafe { col.get_data_unchecked(p.locs[r].1) }, &mut data[o..o + c.size]);
+                                }
+                            }
+                            None => {
+                                let len = (r1 - r0) * c.size;
+                                // SAFETY: rows row0..row0+(r1-r0) are consecutive
+                                // live rows of this column; a script component
+                                // is `size` initialized bytes with stride `size`.
+                                let src = unsafe { std::slice::from_raw_parts(col.get_data_unchecked(row0).as_ptr(), len) };
+                                data[dst0..dst0 + len].copy_from_slice(src);
+                            }
+                        }
+                    }
+                    r0 = r1;
+                }
+                stats.ns[1] += lap(&mut clk);
+                continue;
             }
             // Same iteration order as above; nothing changed in between.
             let mut row = 0;
@@ -871,6 +996,56 @@ impl SysCtx {
                 continue;
             }
             let n = p.ents.len();
+            if p.fast {
+                for (i, c) in p.cols.iter().enumerate() {
+                    if !c.writable {
+                        continue;
+                    }
+                    let dirty = &data[p.dirty_off[i]..p.dirty_off[i] + n];
+                    let mut cur: Option<(TableId, &bevy_ecs::storage::Column)> = None;
+                    let mut touched = false;
+                    for (r, _) in dirty.iter().enumerate().filter(|(_, d)| **d != 0) {
+                        let (tid, trow) = p.locs[r];
+                        let col = match cur {
+                            Some((t, col)) if t == tid => col,
+                            _ => {
+                                if let Some((_, col)) = cur.filter(|_| touched) {
+                                    bump_summary(col, this);
+                                }
+                                touched = false;
+                                let col = tables[tid].get_column(c.id).expect("table holds queried column");
+                                cur = Some((tid, col));
+                                col
+                            }
+                        };
+                        let o = p.data_off[i] + r * c.size;
+                        let src = &data[o..o + c.size];
+                        // SAFETY: row in bounds; this system holds write access
+                        // to the column, and no Rust reference into it is live.
+                        let dst = unsafe { col.get_data_unchecked(trow).as_ptr().cast_mut() };
+                        let ok = match c.engine {
+                            // SAFETY: `dst` is a live engine component of this type.
+                            Some(en) => unsafe { (en.unpack_raw)(dst, src, &self.cfg) },
+                            None => {
+                                // SAFETY: script components are `size` plain bytes.
+                                unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst, c.size) };
+                                true
+                            }
+                        };
+                        if ok {
+                            // SAFETY: as above, for the row's change tick.
+                            unsafe { *col.get_changed_tick_unchecked(trow).get() = this };
+                            touched = true;
+                        } else {
+                            stats.rejected_writes += 1;
+                        }
+                    }
+                    if let Some((_, col)) = cur.filter(|_| touched) {
+                        bump_summary(col, this);
+                    }
+                }
+                continue;
+            }
             let mut row = 0;
             for mut e in q.iter_mut() {
                 if row == n {
@@ -936,6 +1111,40 @@ impl SysCtx {
         }
         stats.ns[4] += lap(&mut clk);
         Ok(())
+    }
+}
+
+fn bump_summary(col: &bevy_ecs::storage::Column, this: Tick) {
+    if let Some(s) = col.get_summary_tick() {
+        s.set(this);
+    }
+}
+
+/// The world cell, handed to script systems with **no access of its own**.
+///
+/// Safety argument: a script system only uses it to reach the table columns
+/// of components its own `Query<FilteredEntityMut>` params declared (reads
+/// for read terms, writes for write terms), at rows of entities those queries
+/// just matched, and holds no query item while doing so. The scheduler
+/// already guarantees no conflicting system runs at the same time, because
+/// the queries declare that access.
+#[derive(Clone, Copy)]
+pub struct UgcCells<'w>(UnsafeWorldCell<'w>);
+
+// SAFETY: declares no access and reads nothing itself; see the type docs for
+// how the cell is used.
+unsafe impl SystemParam for UgcCells<'_> {
+    type State = ();
+    type Item<'w, 's> = UgcCells<'w>;
+    fn init_state(_: &mut World) {}
+    fn init_access(_: &(), _: &mut BevySystemMeta, _: &mut SystemAccess, _: &mut World) {}
+    unsafe fn get_param<'w, 's>(
+        _: &'s mut (),
+        _: &BevySystemMeta,
+        world: UnsafeWorldCell<'w>,
+        _: Tick,
+    ) -> Result<UgcCells<'w>, SystemParamValidationError> {
+        Ok(UgcCells(world))
     }
 }
 

@@ -42,20 +42,23 @@ knows the codebase.
    Report `load_script` errors to the pack UI: they are specific, for
    example "scripts may not import anything", "engine component
    Transform is 40/4 bytes, script says 12/4", "two queries conflict".
-4. **Fast staging (3–5 days, needed before shipping).** The plugin stages
-   through `FilteredEntityMut::get_by_id`/`get_mut_by_id` per entity per
-   column. That's correct but costs 17–22 ns per entity per column; see
-   "Performance" below. Stage per table instead, so each column is found
-   once per table and copied as a contiguous run, the way the harness's
-   B2 runner does:
-   - **Preferred:** upstream a contiguous iterator for `FilteredEntityMut`
-     to Bevy (0.20 has `contiguous_iter` for static queries only).
-   - **Otherwise:** in a custom `SystemParam` that declares the same access
-     as the built `Query`, walk the query's matched tables through
-     `UnsafeWorldCell::storages()` and copy whole column slices. Set
-     change ticks per dirty row.
-
-   Target: the harness's B2 figures (W2 at 10k: 59 µs versus 454 µs now).
+4. **Fast staging (prototyped; 2–4 more days).** Per-table staging through
+   `UnsafeWorldCell` is in and on by default (`UgcConfig::table_staging`,
+   type `UgcCells`). It took writing workloads from 12–22× to 7–11× native.
+   Before shipping:
+   - **Safety review of `UgcCells`.** It declares no access and relies on
+     the system's own queries for it. Its soundness argument is in its doc
+     comment; have a Bevy-literate reviewer sign it off. If an upstream
+     contiguous iterator for `FilteredEntityMut` lands, switch to it and
+     delete the unsafe code.
+   - **Collection.** The host still walks the `FilteredEntityMut` query per
+     entity to get ids (63 µs for W2 at 10k). It can instead walk each
+     table's `entities()` slice once the query's matched tables are known.
+   - **`Transform`.** Convert and validate in bulk per run, not through a
+     function pointer per row (pack 66 µs, write-back 106 µs for W2 at
+     10k).
+   - The `track_location` (`changed_by`) column isn't updated on
+     write-back. Update it if the game enables that feature.
 5. **Engine components (2–3 days, then ongoing).** For each engine
    component scripts may touch, implement `UgcEngineComponent` (layout,
    `write`, a validating `read`) and register it. Only `Transform` exists
@@ -137,25 +140,28 @@ All twelve demo systems (`guests/demo-script/src/lib.rs`, 161 lines with
 comments) read like their native counterparts, and four of them are
 checked bit for bit against native Bevy (`ugc-host/tests/parity.rs`).
 
-## Performance (prototype, before step 4)
+## Performance (prototype)
 
 `cargo run --release -p ugc-host --example sdk_bench` times whole
-`App::update()` frames; raw output is in
-`experiments/results/phase4_sdk_bench.md`. Times are mean µs per run.
+`App::update()` frames. Set `UGC_TABLE_STAGING=0` to time the per-entity
+path. These are medians of 3 interleaved runs; raw numbers are in
+`experiments/results/phase4_sdk_bench_table.md`.
 
-| Workload | N | native | script | ratio | collect | pack | guest | write-back |
-|---|---|---|---|---|---|---|---|---|
-| W1 read-only | 10k | 8 | 151 | 19.6× | 35 | 108 | 16 | 0 |
-| W2 integrate | 10k | 23 | 454 | 19.9× | 36 | 173 | 31 | 217 |
-| W3 1 % writes | 10k | 15 | 161 | 10.8× | 27 | 89 | 17 | 39 |
-| W5 B2 | 10k | 24 | 582 | 24.0× | 34 | 216 | 42 | 299 |
-| W2 integrate | 100k | 316 | 3684 | 11.7× | 352 | 1514 | 309 | 1826 |
-| W5 E (hash map) | 100k | 415 | 6624 | 15.9× | 374 | 1604 | 2473 | 1991 |
+| Workload | N | native µs | per-entity staging | per-table staging (default) |
+|---|---|---|---|---|
+| W1 read-only | 10k | 8 | 18.6× | 18.9× |
+| W2 integrate | 10k | 23 | 18.6× | 10.6× |
+| W3 1 % writes | 10k | 15 | 12.1× | 7.9× |
+| W5 B2 | 10k | 26 | 22.4× | 10.4× |
+| W2 integrate | 100k | 353 | 12.7× | 7.1× |
+| W5 B2 | 100k | 428 | 13.8× | 7.4× |
+| W5 E (hash map) | 100k | 408 | 16.1× | 12.4× |
 
-The guest column is in line with the harness's B2 (the guest loop runs at
-1–2× native). The gap is host staging through `FilteredEntityMut`, which
-is step 4. The harness shows what per-table staging gets: W2 at 6.7× (10k)
-and 4.6× (100k).
+- The guest loop itself runs at 1–2× native.
+- What remains is collecting entity ids, converting `Transform` (40 guest
+  bytes against 48 in Bevy), and validating every written `Transform`.
+- The harness's 3.5–6.7× copied only `translation` and validated nothing,
+  so it is a lower bound rather than a target.
 
 ## Operational defaults (`UgcConfig`)
 
@@ -169,4 +175,4 @@ and 4.6× (100k).
 | Command stream | 1 MiB, 4096 commands per run | Longer streams are dropped whole; more commands are truncated and counted |
 | Live spawned entities per script | 10 000 | Spawn spam is capped (tested) |
 | Messages per channel per frame | 4096 | Excess messages are dropped and counted |
-| Transform bounds | translation ≤ 1e7, scale ≤ 1e4, finite, quaternion renormalized | NaN/Inf/degenerate writes are rejected (tested) |
+| Transform bounds | translation ≤ 1e7, scale ≤ 1e4, finite, quaternion renormalized when not unit length | NaN/Inf/degenerate writes are rejected (tested) |

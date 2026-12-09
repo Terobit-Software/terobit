@@ -98,7 +98,7 @@ fn main() {
             populate_native(&mut nat, n);
             add_native(&mut nat);
             let (nm, _) = time_frames(&mut nat, frames);
-            let mut s = script_app(UgcConfig::default());
+            let mut s = script_app(UgcConfig { table_staging: std::env::var("UGC_TABLE_STAGING").as_deref() != Ok("0"), ..Default::default() });
             populate_script(&mut s, n, "demo");
             let id = load_script_systems(s.world_mut(), "demo", DEMO, Some(&[sys])).unwrap();
             let (sm, sp) = time_frames(&mut s, frames);
