@@ -56,7 +56,7 @@ pub const ABI_VERSION: u32 = 1;
 pub mod prelude {
     pub use crate::{
         Changed, Commands, Component, Entity, EntityMap, Local, Message, MessageReader, MessageWriter, Mut, Quat,
-        Query, Res, State, Time, Transform, Vec3, With, Without, system,
+        Query, Ref, Res, State, Time, Transform, Vec3, With, Without, system,
     };
 }
 
@@ -508,17 +508,34 @@ pub struct QBufView {
     cols: *const Col,
 }
 
+/// Read access to one component of one row. A guard rather than `&T` so
+/// the same script source also works on the zero-copy path (DUAL_PATH.md),
+/// where the data isn't in guest memory.
+pub struct Ref<'a, T>(&'a T);
+impl<T> Deref for Ref<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.0
+    }
+}
+impl<T: Copy> Ref<'_, T> {
+    /// The value, by copy.
+    pub fn get(&self) -> T {
+        *self.0
+    }
+}
+
 unsafe impl<T: Component> QueryData for &T {
-    type Item<'a> = &'a T;
+    type Item<'a> = Ref<'a, T>;
     fn describe(m: &mut QMeta) {
         m.col::<T>(false);
     }
-    unsafe fn fetch<'a>(q: &'a QBufView, col: &mut usize, row: usize) -> &'a T {
+    unsafe fn fetch<'a>(q: &'a QBufView, col: &mut usize, row: usize) -> Ref<'a, T> {
         // SAFETY: the column holds `rows` values of T (sized at prepare), aligned to 8.
         unsafe {
             let c = &*q.cols.add(*col);
             *col += 1;
-            &*c.data.cast::<T>().add(row)
+            Ref(&*c.data.cast::<T>().add(row))
         }
     }
 }

@@ -119,6 +119,14 @@ pub struct ScriptStatus {
     pub dropped_msgs: u64,
     pub spawned_alive: usize,
     pub last_error: Option<String>,
+    /// Cumulative wall time per phase, in nanoseconds: collecting matching
+    /// entities, packing them into guest memory, the guest call, writing
+    /// dirty rows back, and reading/queueing commands.
+    pub ns_collect: u64,
+    pub ns_pack: u64,
+    pub ns_guest: u64,
+    pub ns_writeback: u64,
+    pub ns_commands: u64,
 }
 
 /// A component type defined by the engine that scripts may read and write.
@@ -729,6 +737,11 @@ impl SysCtx {
         s.rejected_writes += stats.rejected_writes;
         s.rejected_cmds += stats.rejected_cmds;
         s.truncated_rows += stats.truncated_rows;
+        s.ns_collect += stats.ns[0];
+        s.ns_pack += stats.ns[1];
+        s.ns_guest += stats.ns[2];
+        s.ns_writeback += stats.ns[3];
+        s.ns_commands += stats.ns[4];
         if let Err(e) = r {
             let msg = e.to_string();
             s.last_error = Some(msg.clone());
@@ -764,6 +777,12 @@ impl SysCtx {
 
         // Stage queries.
         let (last, this) = (ticks.last_run(), ticks.this_run());
+        let lap = |t: &mut std::time::Instant| {
+            let n = t.elapsed().as_nanos() as u64;
+            *t = std::time::Instant::now();
+            n
+        };
+        let mut clk = std::time::Instant::now();
         for (q, p) in qs.iter_mut().zip(self.queries.iter_mut()) {
             p.ents.clear();
             for e in q.iter() {
@@ -776,6 +795,7 @@ impl SysCtx {
                 }
             }
             let n = p.ents.len();
+            stats.ns[0] += lap(&mut clk);
             let tp = prepare.call(&mut *store, (p.guest_id, n as u32))?;
             if tp == 0 {
                 return Err(Fail::Abi("ugc_prepare refused"));
@@ -817,6 +837,7 @@ impl SysCtx {
                 }
                 row += 1;
             }
+            stats.ns[1] += lap(&mut clk);
         }
 
         // Stage messages.
@@ -838,8 +859,10 @@ impl SysCtx {
             r.cursor = end;
         }
 
+        stats.ns[1] += lap(&mut clk);
         // Run. A trap here discards every write and command of this run.
         self.run.call(&mut *store, ())?;
+        stats.ns[2] += lap(&mut clk);
 
         // Write back dirty rows.
         let data = memory.data(&*store);
@@ -879,6 +902,7 @@ impl SysCtx {
             }
         }
 
+        stats.ns[3] += lap(&mut clk);
         // Commands and messages.
         if self.commands || !self.writers.is_empty() {
             let op = out.call(&mut *store, ())?;
@@ -910,6 +934,7 @@ impl SysCtx {
                 commands.queue(move |world: &mut World| a.apply(world, cmds));
             }
         }
+        stats.ns[4] += lap(&mut clk);
         Ok(())
     }
 }
@@ -919,6 +944,7 @@ struct RunStats {
     rejected_writes: u64,
     rejected_cmds: u64,
     truncated_rows: u64,
+    ns: [u64; 5],
 }
 
 struct ApplyCtx {

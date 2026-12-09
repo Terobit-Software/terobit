@@ -12,3 +12,4 @@ wasmtime.workspace = true
 wit-component.workspace = true
 wit-parser.workspace = true
 anyhow.workspace = true
+wat.workspace = true
