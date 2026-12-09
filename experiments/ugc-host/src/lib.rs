@@ -21,6 +21,7 @@ pub mod cmds;
 pub mod meta;
 
 use std::alloc::Layout;
+use std::cell::UnsafeCell;
 use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,7 +33,7 @@ use bevy_app::{App, First, Plugin, Update};
 use bevy_ecs::component::{ComponentCloneBehavior, ComponentDescriptor, ComponentId, Mutable, StorageType};
 use bevy_ecs::prelude::{Commands, Component, Entity, IntoScheduleConfigs, Query, Res, ResMut, Resource, Schedules, SystemSet, World};
 use bevy_ecs::ptr::{OwningPtr, Ptr};
-use bevy_ecs::query::QueryBuilder;
+use bevy_ecs::query::{QueryBuilder, QueryState};
 use bevy_ecs::system::{ParamBuilder, QueryParamBuilder, SystemChangeTick, SystemParamBuilder};
 use bevy_ecs::change_detection::Tick;
 use bevy_ecs::storage::{TableId, TableRow};
@@ -212,8 +213,10 @@ struct EngineEntry {
     align: usize,
     pack: fn(Ptr<'_>, &mut [u8]),
     unpack: fn(&mut FilteredEntityMut, ComponentId, &[u8], &UgcConfig) -> bool,
-    /// Validate and write in place. Safety: `p` points at a live, writable T.
-    unpack_raw: unsafe fn(*mut u8, &[u8], &UgcConfig) -> bool,
+    /// Per-table-run copy in (see `pack_run_t`).
+    pack_run: unsafe fn(*const u8, usize, &mut [u8]),
+    /// Per-table-run validated write-back (see `unpack_run_t`).
+    unpack_run: unsafe fn(*mut u8, &[UnsafeCell<Tick>], &[u8], &[u8], Tick, &UgcConfig) -> (u64, u64),
     insert: fn(&mut EntityWorldMut, &[u8], &UgcConfig) -> bool,
     remove: fn(&mut EntityWorldMut),
 }
@@ -229,14 +232,53 @@ fn unpack_t<T: UgcEngineComponent>(e: &mut FilteredEntityMut, id: ComponentId, b
     unsafe { *m.into_inner().deref_mut::<T>() = v };
     true
 }
+/// Copy `n` consecutive `T`s from a table column into guest bytes.
+///
 /// # Safety
-/// `p` must point at a live `T` the caller may write.
-unsafe fn unpack_raw_t<T: UgcEngineComponent>(p: *mut u8, b: &[u8], cfg: &UgcConfig) -> bool {
-    let Some(v) = T::read(b, cfg) else { return false };
+/// `base` points at `n` consecutive live `T`s the caller may read.
+unsafe fn pack_run_t<T: UgcEngineComponent>(base: *const u8, n: usize, out: &mut [u8]) {
     // SAFETY: caller contract.
-    unsafe { *p.cast::<T>() = v };
-    true
+    let src = unsafe { std::slice::from_raw_parts(base.cast::<T>(), n) };
+    for (v, o) in src.iter().zip(out.chunks_exact_mut(T::SIZE)) {
+        v.write(o);
+    }
 }
+
+/// Validate and write back the dirty rows of a run of `T`s, stamping each
+/// written row's change tick. Returns (written, rejected).
+///
+/// # Safety
+/// `base` points at `dirty.len()` consecutive live `T`s the caller may
+/// write, `ticks` are their change ticks, and no reference to them is live.
+unsafe fn unpack_run_t<T: UgcEngineComponent>(
+    base: *mut u8,
+    ticks: &[UnsafeCell<Tick>],
+    dirty: &[u8],
+    src: &[u8],
+    this: Tick,
+    cfg: &UgcConfig,
+) -> (u64, u64) {
+    let dst = base.cast::<T>();
+    let (mut w, mut rej) = (0, 0);
+    for (k, &d) in dirty.iter().enumerate() {
+        if d == 0 {
+            continue;
+        }
+        match T::read(&src[k * T::SIZE..(k + 1) * T::SIZE], cfg) {
+            Some(v) => {
+                // SAFETY: caller contract; k < dirty.len().
+                unsafe {
+                    *dst.add(k) = v;
+                    *ticks[k].get() = this;
+                }
+                w += 1;
+            }
+            None => rej += 1,
+        }
+    }
+    (w, rej)
+}
+
 fn insert_t<T: UgcEngineComponent>(e: &mut EntityWorldMut, b: &[u8], cfg: &UgcConfig) -> bool {
     T::read(b, cfg).map(|v| e.insert(v)).is_some()
 }
@@ -267,7 +309,8 @@ pub fn register_engine_component<T: UgcEngineComponent>(world: &mut World) {
         align: T::ALIGN,
         pack: pack_t::<T>,
         unpack: unpack_t::<T>,
-        unpack_raw: unpack_raw_t::<T>,
+        pack_run: pack_run_t::<T>,
+        unpack_run: unpack_run_t::<T>,
         insert: insert_t::<T>,
         remove: remove_t::<T>,
     };
@@ -501,9 +544,26 @@ struct QPlan {
     fast: bool,
     // per-run scratch
     ents: Vec<Entity>,
-    locs: Vec<(TableId, TableRow)>,
+    /// Fast path: the query's own matcher, used only to list matched tables.
+    matcher: Option<QueryState<FilteredEntityMut<'static, 'static>>>,
+    /// Fast path: staged rows as runs of consecutive table rows.
+    runs: Vec<Run>,
     data_off: Vec<usize>,
     dirty_off: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Run {
+    table: TableId,
+    /// First table row.
+    start: usize,
+    len: usize,
+    /// First guest row.
+    row: usize,
+}
+
+fn table_row(i: usize) -> TableRow {
+    TableRow::new(nonmax::NonMaxU32::new(i as u32).expect("table row fits"))
 }
 
 struct RPlan {
@@ -680,6 +740,28 @@ fn build_system(
             ensure!(clash == false, "{}: two queries conflict (one writes a component the other reads or writes)", meta.name);
         }
         let (r, w) = (reads.clone(), writes.clone());
+        let table = |id: &ComponentId| {
+            world.components().get_info(*id).is_some_and(|i| i.storage_type() == StorageType::Table)
+        };
+        // Whole tables match only when every term is table-stored.
+        let fast = cfg.table_staging
+            && reads.iter().chain(&writes).chain(&with).chain(&without).all(table);
+        let matcher = fast.then(|| {
+            let mut b = QueryBuilder::<FilteredEntityMut<'static, 'static>>::new(world);
+            for &c in &r {
+                b.ref_id(c);
+            }
+            for &c in &w {
+                b.mut_id(c);
+            }
+            for &c in &with {
+                b.with_id(c);
+            }
+            for &c in &without {
+                b.without_id(c);
+            }
+            b.build()
+        });
         builders.push(QueryParamBuilder::new_box(move |b: &mut QueryBuilder<FilteredEntityMut<'static, 'static>>| {
             for &c in &r {
                 b.ref_id(c);
@@ -696,10 +778,6 @@ fn build_system(
         }));
         access.push((reads, writes));
         let has_writes = cols.iter().any(|c| c.writable);
-        let table = |id: &ComponentId| {
-            world.components().get_info(*id).is_some_and(|i| i.storage_type() == StorageType::Table)
-        };
-        let fast = cfg.table_staging && cols.iter().all(|c| table(&c.id)) && changed.iter().all(table);
         plans.push(QPlan {
             guest_id: q.guest_id,
             cols,
@@ -707,7 +785,8 @@ fn build_system(
             has_writes,
             fast,
             ents: vec![],
-            locs: vec![],
+            matcher,
+            runs: vec![],
             data_off: vec![],
             dirty_off: vec![],
         });
@@ -842,30 +921,54 @@ impl SysCtx {
         // SAFETY: see `UgcCells`: only columns this system's queries declared
         // are touched, for entities those queries matched.
         let tables = unsafe { &cells.0.storages().tables };
-        let entities = cells.0.entities();
+        let cap = self.cfg.max_rows_per_query;
         for (q, p) in qs.iter_mut().zip(self.queries.iter_mut()) {
             p.ents.clear();
-            p.locs.clear();
-            if p.fast {
-                for e in q.iter() {
-                    let id = e.id();
-                    let loc = entities.get_spawned(id).expect("queried entity is spawned");
-                    let t = &tables[loc.table_id];
-                    let keep = p.changed.iter().all(|&c| {
-                        let col = t.get_column(c).expect("table holds queried column");
-                        // SAFETY: the row is in bounds (from the entity's location);
-                        // reading a tick races with nothing (we hold access).
-                        unsafe { (*col.get_changed_tick_unchecked(loc.table_row).get()).is_newer_than(last, this) }
-                    });
-                    if !keep {
+            p.runs.clear();
+            if let Some(m) = p.matcher.as_mut() {
+                m.update_archetypes_unsafe_world_cell(cells.0);
+                for tid in m.matched_tables() {
+                    let t = &tables[tid];
+                    let len = t.entity_count() as usize;
+                    if len == 0 {
                         continue;
                     }
-                    if p.ents.len() == self.cfg.max_rows_per_query {
-                        stats.truncated_rows += 1;
+                    let ents = t.entities();
+                    if p.changed.is_empty() {
+                        let take = len.min(cap - p.ents.len());
+                        stats.truncated_rows += (len - take) as u64;
+                        if take > 0 {
+                            p.runs.push(Run { table: tid, start: 0, len: take, row: p.ents.len() });
+                            p.ents.extend_from_slice(&ents[..take]);
+                        }
                         continue;
                     }
-                    p.ents.push(id);
-                    p.locs.push((loc.table_id, loc.table_row));
+                    // SAFETY: `len` is the column length; we hold read access.
+                    let tick_cols: Vec<&[UnsafeCell<Tick>]> = p
+                        .changed
+                        .iter()
+                        .map(|&c| unsafe { t.get_column(c).expect("table holds queried column").get_changed_ticks_slice(len) })
+                        .collect();
+                    let mut open: Option<Run> = None;
+                    for (row, &e) in ents.iter().enumerate() {
+                        // SAFETY: plain tick reads under read access.
+                        let keep = tick_cols.iter().all(|tk| unsafe { (*tk[row].get()).is_newer_than(last, this) });
+                        if keep && p.ents.len() < cap {
+                            match open.as_mut() {
+                                Some(r) => r.len += 1,
+                                None => open = Some(Run { table: tid, start: row, len: 1, row: p.ents.len() }),
+                            }
+                            p.ents.push(e);
+                        } else {
+                            stats.truncated_rows += (keep as u64) & 1;
+                            if let Some(r) = open.take() {
+                                p.runs.push(r);
+                            }
+                        }
+                    }
+                    if let Some(r) = open.take() {
+                        p.runs.push(r);
+                    }
                 }
             } else {
             for e in q.iter() {
@@ -903,38 +1006,22 @@ impl SysCtx {
                     let o = ents_off + r * 8;
                     data[o..o + 8].copy_from_slice(&e.to_bits().to_le_bytes());
                 }
-                // Runs of consecutive rows in one table: one column lookup
-                // and (for script components) one memcpy per run.
-                let mut r0 = 0;
-                while r0 < n {
-                    let (tid, row0) = p.locs[r0];
-                    let mut r1 = r0 + 1;
-                    while r1 < n && p.locs[r1].0 == tid && p.locs[r1].1.index() == row0.index() + (r1 - r0) {
-                        r1 += 1;
-                    }
-                    let t = &tables[tid];
+                for run in &p.runs {
+                    let t = &tables[run.table];
                     for (i, c) in p.cols.iter().enumerate() {
                         let col = t.get_column(c.id).expect("table holds queried column");
-                        let dst0 = p.data_off[i] + r0 * c.size;
+                        // SAFETY: `start` is a live row of this table.
+                        let base = unsafe { col.get_data_unchecked(table_row(run.start)).as_ptr() };
+                        let o = p.data_off[i] + run.row * c.size;
+                        let dst = &mut data[o..o + run.len * c.size];
                         match c.engine {
-                            Some(en) => {
-                                for r in r0..r1 {
-                                    let o = p.data_off[i] + r * c.size;
-                                    // SAFETY: row in bounds; read access held.
-                                    (en.pack)(unsafe { col.get_data_unchecked(p.locs[r].1) }, &mut data[o..o + c.size]);
-                                }
-                            }
-                            None => {
-                                let len = (r1 - r0) * c.size;
-                                // SAFETY: rows row0..row0+(r1-r0) are consecutive
-                                // live rows of this column; a script component
-                                // is `size` initialized bytes with stride `size`.
-                                let src = unsafe { std::slice::from_raw_parts(col.get_data_unchecked(row0).as_ptr(), len) };
-                                data[dst0..dst0 + len].copy_from_slice(src);
-                            }
+                            // SAFETY: rows start..start+len are live Ts; read access held.
+                            Some(en) => unsafe { (en.pack_run)(base, run.len, dst) },
+                            // SAFETY: as above; a script component is `size`
+                            // initialized bytes with stride `size`.
+                            None => dst.copy_from_slice(unsafe { std::slice::from_raw_parts(base, run.len * c.size) }),
                         }
                     }
-                    r0 = r1;
                 }
                 stats.ns[1] += lap(&mut clk);
                 continue;
@@ -1001,47 +1088,42 @@ impl SysCtx {
                     if !c.writable {
                         continue;
                     }
-                    let dirty = &data[p.dirty_off[i]..p.dirty_off[i] + n];
-                    let mut cur: Option<(TableId, &bevy_ecs::storage::Column)> = None;
-                    let mut touched = false;
-                    for (r, _) in dirty.iter().enumerate().filter(|(_, d)| **d != 0) {
-                        let (tid, trow) = p.locs[r];
-                        let col = match cur {
-                            Some((t, col)) if t == tid => col,
-                            _ => {
-                                if let Some((_, col)) = cur.filter(|_| touched) {
-                                    bump_summary(col, this);
-                                }
-                                touched = false;
-                                let col = tables[tid].get_column(c.id).expect("table holds queried column");
-                                cur = Some((tid, col));
-                                col
-                            }
-                        };
-                        let o = p.data_off[i] + r * c.size;
-                        let src = &data[o..o + c.size];
-                        // SAFETY: row in bounds; this system holds write access
-                        // to the column, and no Rust reference into it is live.
-                        let dst = unsafe { col.get_data_unchecked(trow).as_ptr().cast_mut() };
-                        let ok = match c.engine {
-                            // SAFETY: `dst` is a live engine component of this type.
-                            Some(en) => unsafe { (en.unpack_raw)(dst, src, &self.cfg) },
-                            None => {
-                                // SAFETY: script components are `size` plain bytes.
-                                unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst, c.size) };
-                                true
-                            }
-                        };
-                        if ok {
-                            // SAFETY: as above, for the row's change tick.
-                            unsafe { *col.get_changed_tick_unchecked(trow).get() = this };
-                            touched = true;
-                        } else {
-                            stats.rejected_writes += 1;
+                    for run in &p.runs {
+                        let dirty = &data[p.dirty_off[i] + run.row..p.dirty_off[i] + run.row + run.len];
+                        if !dirty.iter().any(|&d| d != 0) {
+                            continue;
                         }
-                    }
-                    if let Some((_, col)) = cur.filter(|_| touched) {
-                        bump_summary(col, this);
+                        let t = &tables[run.table];
+                        let col = t.get_column(c.id).expect("table holds queried column");
+                        // SAFETY: `start` is a live row; this system holds write
+                        // access to the column and no reference into it is live.
+                        let base = unsafe { col.get_data_unchecked(table_row(run.start)).as_ptr().cast_mut() };
+                        // SAFETY: the column has entity_count() rows.
+                        let ticks = unsafe { col.get_changed_ticks_slice(t.entity_count() as usize) };
+                        let ticks = &ticks[run.start..run.start + run.len];
+                        let o = p.data_off[i] + run.row * c.size;
+                        let src = &data[o..o + run.len * c.size];
+                        let (written, rejected) = match c.engine {
+                            // SAFETY: rows start..start+len are live engine Ts.
+                            Some(en) => unsafe { (en.unpack_run)(base, ticks, dirty, src, this, &self.cfg) },
+                            None => {
+                                let mut w = 0;
+                                for (k, _) in dirty.iter().enumerate().filter(|(_, d)| **d != 0) {
+                                    // SAFETY: script components are `size` plain
+                                    // bytes; k < len.
+                                    unsafe {
+                                        std::ptr::copy_nonoverlapping(src.as_ptr().add(k * c.size), base.add(k * c.size), c.size);
+                                        *ticks[k].get() = this;
+                                    }
+                                    w += 1;
+                                }
+                                (w, 0)
+                            }
+                        };
+                        stats.rejected_writes += rejected;
+                        if written > 0 {
+                            bump_summary(col, this);
+                        }
                     }
                 }
                 continue;

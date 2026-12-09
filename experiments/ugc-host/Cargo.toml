@@ -13,6 +13,7 @@ bevy_time.workspace = true
 bevy_math.workspace = true
 bevy_transform = { workspace = true, features = ["std", "bevy-support"] }
 anyhow.workspace = true
+nonmax = "0.5"
 
 [dev-dependencies]
 wat.workspace = true

@@ -42,23 +42,24 @@ knows the codebase.
    Report `load_script` errors to the pack UI: they are specific, for
    example "scripts may not import anything", "engine component
    Transform is 40/4 bytes, script says 12/4", "two queries conflict".
-4. **Fast staging (prototyped; 2–4 more days).** Per-table staging through
-   `UnsafeWorldCell` is in and on by default (`UgcConfig::table_staging`,
-   type `UgcCells`). It took writing workloads from 12–22× to 7–11× native.
-   Before shipping:
+4. **Fast staging (done in the prototype; ~1 day left).** Staging reads and
+   writes Bevy's table columns directly (`UgcCells`, on by default via
+   `UgcConfig::table_staging`):
+   - ids are collected from each matched table's `entities()` slice;
+   - `Changed` is evaluated on tick slices;
+   - `Transform` is converted and validated in one monomorphized loop per
+     table run.
+
+   Frames went from 12–28× native to 3.4–5.5×. Before shipping:
    - **Safety review of `UgcCells`.** It declares no access and relies on
      the system's own queries for it. Its soundness argument is in its doc
-     comment; have a Bevy-literate reviewer sign it off. If an upstream
-     contiguous iterator for `FilteredEntityMut` lands, switch to it and
-     delete the unsafe code.
-   - **Collection.** The host still walks the `FilteredEntityMut` query per
-     entity to get ids (63 µs for W2 at 10k). It can instead walk each
-     table's `entities()` slice once the query's matched tables are known.
-   - **`Transform`.** Convert and validate in bulk per run, not through a
-     function pointer per row (pack 66 µs, write-back 106 µs for W2 at
-     10k).
+     comment; have someone who knows Bevy's internals sign it off. If an
+     upstream contiguous iterator for `FilteredEntityMut` lands, switch to
+     it and delete the unsafe code.
    - The `track_location` (`changed_by`) column isn't updated on
      write-back. Update it if the game enables that feature.
+   - Scripts see rows in table-id order. Bevy specifies no order either,
+     but document it for authors.
 5. **Engine components (2–3 days, then ongoing).** For each engine
    component scripts may touch, implement `UgcEngineComponent` (layout,
    `write`, a validating `read`) and register it. Only `Transform` exists
@@ -88,7 +89,7 @@ knows the codebase.
     prototype's ABI has no host calls, so nothing else changes. Expect
     50–100× native on dense loops.
 
-**Total: about 3–4 weeks** to production quality, including step 4. Add
+**Total: about 2–3 weeks** to production quality, including the rest of step 4. Add
 ~3 weeks for the D2 path if it's ever needed (`DUAL_PATH.md`).
 
 ## API breaks (current core modules → SDK ABI v1)
@@ -147,21 +148,20 @@ checked bit for bit against native Bevy (`ugc-host/tests/parity.rs`).
 path. These are medians of 3 interleaved runs; raw numbers are in
 `experiments/results/phase4_sdk_bench_table.md`.
 
-| Workload | N | native µs | per-entity staging | per-table staging (default) |
+| Workload | N | native µs | per-entity staging | table-direct staging (default) |
 |---|---|---|---|---|
-| W1 read-only | 10k | 8 | 18.6× | 18.9× |
-| W2 integrate | 10k | 23 | 18.6× | 10.6× |
-| W3 1 % writes | 10k | 15 | 12.1× | 7.9× |
-| W5 B2 | 10k | 26 | 22.4× | 10.4× |
-| W2 integrate | 100k | 353 | 12.7× | 7.1× |
-| W5 B2 | 100k | 428 | 13.8× | 7.4× |
-| W5 E (hash map) | 100k | 408 | 16.1× | 12.4× |
+| W1 read-only | 10k | 8 | 28.0× | 5.5× |
+| W2 integrate | 10k | 30 | 13.8× | 4.0× |
+| W3 1 % writes | 10k | 16 | 13.6× | 3.4× |
+| W5 B2 | 10k | 39 | 16.4× | 4.5× |
+| W2 integrate | 100k | 324 | 14.5× | 5.1× |
+| W5 B2 | 100k | 431 | 14.4× | 4.8× |
+| W5 E (hash map) | 100k | 432 | 13.8× | 7.0× |
 
 - The guest loop itself runs at 1–2× native.
-- What remains is collecting entity ids, converting `Transform` (40 guest
-  bytes against 48 in Bevy), and validating every written `Transform`.
-- The harness's 3.5–6.7× copied only `translation` and validated nothing,
-  so it is a lower bound rather than a target.
+- What remains is mostly copying the full `Transform` (40 guest bytes
+  against 48 in Bevy) and validating every written one.
+- W5-E's remaining cost is the hash-map `EntityMap` (step 6).
 
 ## Operational defaults (`UgcConfig`)
 

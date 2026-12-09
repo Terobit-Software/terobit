@@ -124,31 +124,53 @@ fn w5_matches_native_across_tables() {
     parity_with(UgcConfig::default(), true, "w5_health", n_w5, 60, true);
 }
 
-/// W4 is order-dependent (each update reads targets earlier rows already
-/// moved), and Bevy's table order across archetypes differs between two
-/// worlds with different histories, so across tables it can't be compared
-/// with a separate native world. Instead: the table path must match the
-/// per-entity path exactly on the same fragmented world.
+/// W4 is order-dependent: each update reads targets that earlier rows may
+/// already have moved. Bevy doesn't specify query order, and the per-table
+/// path stages rows in table-id order, then row order. So across tables
+/// the oracle is a plain-Rust replay of W4 in exactly that order, on the
+/// same world, frame by frame. It must match bit for bit.
 #[test]
-fn w4_table_path_matches_per_entity_path_across_tables() {
-    let run = |table_staging: bool| {
-        let mut s = script_app(UgcConfig { table_staging, ..Default::default() });
-        let mut se = populate_script(&mut s, 2000, "demo");
-        for i in (0..2000).rev() {
-            if i % 7 == 0 {
-                s.world_mut().despawn(se[i]);
-                se.remove(i);
-            } else if i % 3 == 0 {
-                s.world_mut().entity_mut(se[i]).insert(Marker);
-            }
+fn w4_across_tables_matches_ordered_oracle() {
+    use std::collections::HashMap;
+    let mut s = script_app(UgcConfig::default());
+    let mut se = populate_script(&mut s, 2000, "demo");
+    for i in (0..2000).rev() {
+        if i % 7 == 0 {
+            s.world_mut().despawn(se[i]);
+            se.remove(i);
+        } else if i % 3 == 0 {
+            s.world_mut().entity_mut(se[i]).insert(Marker);
         }
-        load_script_systems(s.world_mut(), "demo", DEMO, Some(&["w4_chase"])).unwrap();
-        for _ in 0..30 {
-            step(&mut s);
+    }
+    load_script_systems(s.world_mut(), "demo", DEMO, Some(&["w4_chase"])).unwrap();
+    // Oracle state: positions and (entity, target) in staging order.
+    let mut order: Vec<(u32, usize, Entity)> = se
+        .iter()
+        .map(|&e| {
+            let loc = s.world().entities().get_spawned(e).unwrap();
+            (loc.table_id.as_u32(), loc.table_row.index(), e)
+        })
+        .collect();
+    order.sort();
+    let targets: Vec<(Entity, Entity)> = order
+        .iter()
+        .map(|&(_, _, e)| (e, Entity::from_bits(get_script_component::<Target>(s.world(), e, "demo", "Target").unwrap().0)))
+        .collect();
+    let mut pos: HashMap<Entity, bevy_math::Vec3> =
+        se.iter().map(|&e| (e, s.world().get::<Transform>(e).unwrap().translation)).collect();
+    for _ in 0..30 {
+        step(&mut s);
+        let dt = s.world().resource::<Time>().delta_secs();
+        for &(e, t) in &targets {
+            let Some(&tp) = pos.get(&t) else { continue };
+            let p = pos[&e];
+            pos.insert(e, p + (tp - p) * (dt * 0.1));
         }
-        transforms(&mut s, &se)
-    };
-    same_bits(&run(true), &run(false));
+    }
+    for (i, &e) in se.iter().enumerate() {
+        let got = s.world().get::<Transform>(e).unwrap().translation;
+        assert_eq!(got.to_array().map(f32::to_bits), pos[&e].to_array().map(f32::to_bits), "entity {i}: {got} vs oracle {}", pos[&e]);
+    }
 }
 
 #[test]

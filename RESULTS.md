@@ -8,7 +8,11 @@ Everything lives in `experiments/` on branch `research/find-best-ecs-path`. No p
 - Scripts written against `ugc-sdk` look like native Bevy systems, and four of them produce bit-identical results to native (`ugc-host/tests/parity.rs`).
 - Every hostile guest tried is contained: 20 hand-written attacks, 500 random guests, 400k fuzzed parser inputs, and 60k random calls into the builtin. No crash, no corrupted entity, no effect on other scripts.
 - The guest side is fast (1–2× native inside the guest).
-- Host staging is the main cost. Staging through Bevy's dynamic `FilteredEntityMut` (a component lookup per entity per column) ran at 12–22× native. Staging straight from table columns through `UnsafeWorldCell` (now the default) runs writing workloads at **7–11× native**, about 1.6–1.8× faster. The harness reached 3.5–6.7×, but it copied only `translation` and validated nothing. The plugin copies the whole `Transform` and validates every write, so part of the gap is work the harness skipped.
+- Whole frames through the real plugin run at **3.4–5.5× native** (W5-E 7.0× at 100k), within the harness's 3.5–6.7×. The plugin also copies the whole `Transform` and validates every write, which the harness never did.
+- Getting there took three steps, all measured:
+  - Staging through Bevy's dynamic `FilteredEntityMut`: 12–28× native. That does a component lookup per entity per column.
+  - Per-table column copies through `UnsafeWorldCell`: 7–11×.
+  - Then collecting ids straight from matched tables, and converting and validating `Transform` in one monomorphized loop per table run: 3.4–5.5×.
 
 ## Setup
 
@@ -204,43 +208,44 @@ Design points that came out of building it:
 - W6 keeps 1000 owned entities through 50 frames of churn.
 - W7 delivers exactly 27 messages in 10 frames.
 - All 12 systems load and run together.
-- With entities split over two tables and holes from despawns, W5 still matches native bit for bit on both staging paths. W4 depends on iteration order, and Bevy orders tables differently in two worlds with different histories, so across tables the per-table path is checked against the per-entity path on the same world instead. They match bit for bit.
+- With entities split over two tables and holes from despawns, W5 still matches native bit for bit on both staging paths.
+- W4 depends on iteration order, and Bevy doesn't specify one: two worlds with different histories iterate tables in different orders. The per-table path stages rows in table-id order, then row order. Across tables, W4 is therefore checked against a plain-Rust replay in exactly that order on the same world, and it matches bit for bit.
 
 **Speed through the real plugin** (`ugc-host/examples/sdk_bench.rs`, whole `App::update()`; median of 3 interleaved runs, raw in `results/phase4_sdk_bench_table.md`):
 
-| Workload | N | native µs | per-entity staging | per-table staging (default) | harness B2 |
-|---|---|---|---|---|---|
-| W1 read-only | 10k | 8 | 18.6× | 18.9× | 3.9× |
-| W2 integrate | 10k | 23 | 18.6× | **10.6×** | 6.7× |
-| W3 1 % writes | 10k | 15 | 12.1× | **7.9×** | 3.3× |
-| W5 B2 | 10k | 26 | 22.4× | **10.4×** | 3.6× |
-| W1 read-only | 100k | 215 | 6.7× | 6.5× | 2.5× |
-| W2 integrate | 100k | 353 | 12.7× | **7.1×** | 4.6× |
-| W3 1 % writes | 100k | 145 | 15.8× | **10.4×** | 7.0× |
-| W5 B2 | 100k | 428 | 13.8× | **7.4×** | 3.9× |
-| W5 E | 100k | 408 | 16.1× | 12.4× | 2.9× |
+| Workload | N | native µs | per-entity staging | per-table v1 | **per-table v2 (default)** | harness B2 |
+|---|---|---|---|---|---|---|
+| W1 read-only | 10k | 8 | 28.0× | 18.9× | **5.5×** | 3.9× |
+| W2 integrate | 10k | 30 | 13.8× | 10.6× | **4.0×** | 6.7× |
+| W3 1 % writes | 10k | 16 | 13.6× | 7.9× | **3.4×** | 3.3× |
+| W5 B2 | 10k | 39 | 16.4× | 10.4× | **4.5×** | 3.6× |
+| W5 E | 10k | 38 | 13.3× | 8.2× | **4.8×** | 4.1× |
+| W1 read-only | 100k | 162 | 10.6× | 6.5× | **3.9×** | 2.5× |
+| W2 integrate | 100k | 324 | 14.5× | 7.1× | **5.1×** | 4.6× |
+| W3 1 % writes | 100k | 162 | 13.9× | 10.4× | **4.5×** | 7.0× |
+| W5 B2 | 100k | 431 | 14.4× | 7.4× | **4.8×** | 3.9× |
+| W5 E | 100k | 432 | 13.8× | 12.4× | **7.0×** | 2.9× |
 
-How the per-table path works (`UgcCells` in `ugc-host/src/lib.rs`):
+The per-table v1 column comes from the previous commit's run, a different session on the same machine. Native varies by up to ~30 % between sessions, so compare ratios, not µs.
+
+How the per-table path works (`UgcCells` and `SysCtx::stage_run_apply` in `ugc-host/src/lib.rs`):
 
 - A custom `SystemParam` hands the script system an `UnsafeWorldCell` while declaring no access of its own. The system's `Query<FilteredEntityMut>` params already declare the real access, so the scheduler stays correct.
-- The host uses `q.iter()` only to collect entity ids. It resolves each entity's table and row, and copies runs of consecutive rows with one column lookup per run: one `memcpy` for script components, a converter per row for engine components.
-- Dirty rows are written straight into the column, with the row's change tick and the column's summary tick set by hand.
-- Queries that touch sparse-set components keep the per-entity path.
+- Each script query also keeps a private `QueryState` with the same terms. Each run it is refreshed (`update_archetypes_unsafe_world_cell`) and lists the matched tables. A query takes this path only when every term, filters included, is table-stored, so whole tables match.
+- Entity ids come straight from each table's `entities()` slice. A `Changed` filter is a scan over the column's change-tick slice. Staged rows are kept as runs (table, first row, length).
+- Per run and column, script components are one `memcpy`. Engine components go through one monomorphized function per type (`pack_run_t`/`unpack_run_t`), so the `Transform` converter and validator inline into the loop.
+- Dirty rows are written straight into the column, with the row's change tick and the column's summary tick set.
+- Queries with sparse-set terms keep the per-entity path (`UgcConfig::table_staging = false` forces it everywhere).
+- The guest sees rows in table-id order, then row order. Bevy doesn't specify query order, so scripts mustn't rely on it either way.
 
-Where the remaining time goes, W2 at 10k (µs per run): collect 63, pack 66, guest 35, write-back 106.
+Where the time goes now, W2 at 10k (µs per run): collect 3, pack 29, guest 30, write-back 66. At 100k: 59, 495, 355, 835. Write-back is dominated by validating every written `Transform` (finite, bounds, rotation length) at ~8 ns per row.
 
-- **Collect.** It still walks the `FilteredEntityMut` query once per entity to get ids.
-- **Pack.** `Transform` is converted per row, because Bevy's layout (48 bytes, with an aligned `Quat`) differs from the guest's 40-byte one.
-- **Write-back.** Every written `Transform` is checked for finiteness, bounds and rotation length.
+`EntityMap` as a hash map is now the largest single cost in W5-E: 1.9 ms in the guest at 100k, against ~0.3 ms for the harness's dense array. The fix is `INTEGRATION.md` step 6.
 
-The harness only copied `translation` and validated nothing, so its 59 µs for W2 at 10k isn't an equal comparison.
-
-`EntityMap` as a hash map costs ~25–30 ns per entity in the guest (W5-E: 3.1 ms in the guest at 100k); the harness's dense E array is much cheaper. The fix is `INTEGRATION.md` step 6.
-
-For the record, two micro-fixes went in with this change:
+Two micro-fixes went in along the way:
 
 - `Transform` is decoded with one unaligned array read.
-- Unit quaternions are no longer renormalized on every write-back. That also stops their bits drifting each frame.
+- Unit quaternions are no longer renormalized on every write-back, which also stops their bits drifting each frame.
 
 **Cold costs** (`results/phase4_load_cost.md`): compiling the 74 KiB demo script takes 27 ms; loading it precompiled takes 0.13 ms. `load_script` with 12 systems is ~26 ms, nearly all of it compiling, so production should cache compiled modules.
 
@@ -290,7 +295,7 @@ D2 would add the builtin and Wasmtime's compile-time builtins and unsafe intrins
 
 ## Recommendation
 
-1. **Ship B2 + E** through the SDK as prototyped. Per-table staging is in and brings writing workloads to 7–11× native. The next gains are in `INTEGRATION.md` step 4: id collection without a per-entity query walk, and a cheaper `Transform` path.
+1. **Ship B2 + E** through the SDK as prototyped. Table-direct staging is in, and whole frames run at 3.4–5.5× native. What's left from `INTEGRATION.md` step 4 is reviewing `UgcCells` (unsafe code) and handling `changed_by` tracking.
 2. Keep `Ref`/`Mut` guard items so script source stays independent of the data path.
 3. Add D2 only for scripts with large, sparse-write queries, per `DUAL_PATH.md` (~3 weeks).
 4. Ask Wasmtime upstream whether epoch checks can be dropped for inlined, loop-free builtin callees. That is what keeps D2 at 16–32× today.
