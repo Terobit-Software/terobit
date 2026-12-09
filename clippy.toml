@@ -1,9 +1,0 @@
-# The workspace denies unwrap/expect/panic and warns on indexing so that
-# production code handles failure explicitly. Tests are meant to fail loudly,
-# so those rules are relaxed inside #[cfg(test)] / #[test] code.
-allow-unwrap-in-tests = true
-allow-expect-in-tests = true
-allow-panic-in-tests = true
-allow-indexing-slicing-in-tests = true
-allow-dbg-in-tests = true
-allow-print-in-tests = true

@@ -1,6 +1,0 @@
-[target.aarch64-apple-darwin]
-rustflags = ["-C", "link-arg=-lc++"]
-
-[alias]
-# clippy on the lint profile, see Cargo.toml
-lint = "clippy --workspace --all-targets --profile lint"
