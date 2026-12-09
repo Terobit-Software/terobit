@@ -86,6 +86,7 @@ fn parse_knobs(s: &str) -> Result<Knobs> {
             "typed" => k.typed = true,
             "simd" => k.simd = true,
             "nolimiter" => k.limiter = false,
+            "smallstack" => k.small_stack = true,
             _ => return Err(anyhow!("unknown knob {p}")),
         }
     }

@@ -33,6 +33,8 @@ pub struct Knobs {
     pub simd: bool,
     /// Install the `ResourceLimiter` on every store.
     pub limiter: bool,
+    /// Cap the Wasm stack at 64 KiB (`Config::max_wasm_stack`).
+    pub small_stack: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,7 @@ impl Default for Knobs {
             typed: false,
             simd: false,
             limiter: true,
+            small_stack: false,
         }
     }
 }
@@ -63,8 +66,8 @@ impl Default for Knobs {
 impl Knobs {
     pub fn label(&self) -> String {
         format!(
-            "inl={:?} int={:?} pool={} pulley={} signals={} cow={} fastpack={} fixed_layout={} typed={} simd={} limiter={}",
-            self.inlining, self.interrupt, self.pooling, self.pulley, self.signals, self.cow, self.fastpack, self.fixed_layout, self.typed, self.simd, self.limiter
+            "inl={:?} int={:?} pool={} pulley={} signals={} cow={} fastpack={} fixed_layout={} typed={} simd={} limiter={} small_stack={}",
+            self.inlining, self.interrupt, self.pooling, self.pulley, self.signals, self.cow, self.fastpack, self.fixed_layout, self.typed, self.simd, self.limiter, self.small_stack
         )
     }
 
@@ -87,11 +90,21 @@ impl Knobs {
             // No guard pages / reservation tricks: every access is explicitly
             // bounds checked and nothing relies on signal handlers.
             c.signals_based_traps(false);
-            c.memory_reservation(0);
             c.memory_guard_size(0);
-            c.memory_reservation_for_growth(1 << 20);
+            if self.pooling {
+                // Pooling needs a reservation >= the max memory size; with no
+                // guard region and no signal handlers Wasmtime still emits an
+                // explicit bounds check on every access.
+                c.memory_reservation(64 << 20);
+            } else {
+                c.memory_reservation(0);
+                c.memory_reservation_for_growth(1 << 20);
+            }
         }
         c.memory_init_cow(self.cow);
+        if self.small_stack {
+            c.max_wasm_stack(64 << 10);
+        }
         if self.pooling {
             let mut p = PoolingAllocationConfig::new();
             p.total_core_instances(max_instances.max(1) * 4 + 8);
