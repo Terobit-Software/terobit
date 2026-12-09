@@ -1,0 +1,5 @@
+[package]
+name = "ugc-sdk"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true

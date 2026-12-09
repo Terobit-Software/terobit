@@ -1,7 +1,7 @@
 //! Workloads, native baselines and every candidate design.
 #![allow(clippy::too_many_arguments)]
 
-use crate::builtin::{BuiltinOpts, CMD_SIZE, ColDesc, FIELDS, Layout};
+use ugc_builtin::{BuiltinOpts, CMD_SIZE, ColDesc, FIELDS, Layout};
 use crate::wasm::{self, BuiltinState, Knobs};
 use anyhow::{Result, anyhow, bail};
 use bevy_ecs::entity::Entity;

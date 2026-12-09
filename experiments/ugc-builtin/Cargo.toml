@@ -1,0 +1,14 @@
+[package]
+name = "ugc-builtin"
+description = "Trusted compile-time builtin (D2 data path) and its layout contract. Not used by the B2 path."
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+wasmtime.workspace = true
+wit-component.workspace = true
+wit-parser.workspace = true
+anyhow.workspace = true

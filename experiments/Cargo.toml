@@ -2,7 +2,7 @@
 # Kept separate from the production workspace on purpose: nothing here is production code.
 [workspace]
 resolver = "3"
-members = ["scripting-bench"]
+members = ["scripting-bench", "ugc-builtin", "ugc-sdk", "ugc-sdk-macros", "ugc-host"]
 exclude = ["guests"]
 
 [workspace.package]
@@ -23,6 +23,14 @@ wit-parser = "=0.263.0"
 wat = "=1.263.0"
 memory-stats = "1.2.0"
 anyhow = "1"
+bevy_time = { version = "=0.20.1", default-features = false, features = ["std", "bevy_reflect"] }
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
+ugc-builtin = { path = "ugc-builtin" }
+ugc-sdk = { path = "ugc-sdk" }
+ugc-sdk-macros = { path = "ugc-sdk-macros" }
+ugc-host = { path = "ugc-host" }
 
 [profile.release]
 opt-level = 3

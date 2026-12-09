@@ -13,3 +13,4 @@ anyhow.workspace = true
 bevy_ecs.workspace = true
 bevy_math.workspace = true
 bevy_transform = { workspace = true, features = ["std", "bevy-support"] }
+ugc-builtin.workspace = true

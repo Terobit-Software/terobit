@@ -1,6 +1,6 @@
 //! Engine configuration and guest loading for every design.
 
-use crate::builtin::{self, BuiltinOpts, Header};
+use ugc_builtin::{self, BuiltinOpts, Header};
 use anyhow::{Context, Result};
 use std::time::{Duration, Instant};
 use wasmtime::{
@@ -159,7 +159,7 @@ pub fn compile_builtin_component(
     opts: BuiltinOpts,
 ) -> Result<(wasmtime::component::Component, Duration, usize)> {
     let guest = calls_component_bytes()?;
-    let wat = builtin::builtin_wat(opts);
+    let wat = ugc_builtin::builtin_wat(opts);
     let mut b = CodeBuilder::new(engine);
     // SAFETY: the builtin is first-party trusted code (builtin.rs) and only
     // touches host memory through the bounds-checked intrinsics described by

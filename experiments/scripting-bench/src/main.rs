@@ -8,7 +8,6 @@
 #![allow(clippy::too_many_lines)]
 
 mod bench;
-mod builtin;
 mod wasm;
 
 use anyhow::{Result, anyhow};
