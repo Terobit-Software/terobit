@@ -77,6 +77,12 @@ pub struct UgcConfig {
     /// table run) instead of `FilteredEntityMut::get_by_id` per entity.
     /// Queries touching sparse-set components always use the per-entity path.
     pub table_staging: bool,
+    /// Keep each query's staged rows in guest memory between runs and copy
+    /// only rows whose change tick moved (or whose entity changed) since the
+    /// last staging. Requires table staging. Relies on Bevy change detection:
+    /// a write made with `bypass_change_detection` is not seen by scripts
+    /// until that row changes again.
+    pub delta_staging: bool,
 }
 
 impl Default for UgcConfig {
@@ -95,6 +101,7 @@ impl Default for UgcConfig {
             max_abs_translation: 1.0e7,
             max_abs_scale: 1.0e4,
             table_staging: true,
+            delta_staging: true,
         }
     }
 }
@@ -147,7 +154,11 @@ pub trait UgcEngineComponent: Component<Mutability = Mutable> + Sized {
     const SIZE: usize;
     const ALIGN: usize;
     fn write(&self, out: &mut [u8]);
-    fn read(bytes: &[u8], cfg: &UgcConfig) -> Option<Self>;
+    /// Decode and validate. The flag is true when `write` of the result
+    /// gives back exactly `bytes`, false when `read` adjusted the value (for
+    /// example renormalized a quaternion); the host then refreshes the
+    /// guest's staged copy.
+    fn read(bytes: &[u8], cfg: &UgcConfig) -> Option<(Self, bool)>;
 }
 
 fn f32s<const N: usize>(b: &[u8]) -> [f32; N] {
@@ -180,25 +191,39 @@ impl UgcEngineComponent for Transform {
         let (t, r, s) = (self.translation, self.rotation, self.scale);
         put_f32s(out, &[t.x, t.y, t.z, r.x, r.y, r.z, r.w, s.x, s.y, s.z]);
     }
-    fn read(b: &[u8], cfg: &UgcConfig) -> Option<Self> {
+    #[inline]
+    fn read(b: &[u8], cfg: &UgcConfig) -> Option<(Self, bool)> {
         let v: [f32; 10] = f32s(b);
-        if !v.iter().all(|x| x.is_finite()) {
-            return None;
+        // Range checks on raw bits: for non-negative floats the bit pattern
+        // orders like the value, and NaN and infinities sort above every
+        // finite limit. So `bits & 0x7fff_ffff <= lim.to_bits()` is
+        // "finite and |x| <= lim" in one integer compare, and the ten of
+        // them vectorize. Rotation components are capped at 1e3, implied by
+        // len2 <= 1e6, which is still checked below.
+        let (lt, ls, lr) = (
+            cfg.max_abs_translation.abs().min(f32::MAX).to_bits(),
+            cfg.max_abs_scale.abs().min(f32::MAX).to_bits(),
+            1.0e3f32.to_bits(),
+        );
+        let lim = [lt, lt, lt, lr, lr, lr, lr, ls, ls, ls];
+        let mut bad = 0u32;
+        for i in 0..10 {
+            bad |= ((v[i].to_bits() & 0x7fff_ffff) > lim[i]) as u32;
         }
-        let t = Vec3::new(v[0], v[1], v[2]);
-        let s = Vec3::new(v[7], v[8], v[9]);
-        if t.abs().max_element() > cfg.max_abs_translation || s.abs().max_element() > cfg.max_abs_scale {
+        let len2 = v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6];
+        if (bad != 0) | !(len2 >= 1e-6) | (len2 > 1e6) {
             return None;
         }
         let q = Quat::from_xyzw(v[3], v[4], v[5], v[6]);
-        let len2 = q.length_squared();
-        if !(1e-6..=1e6).contains(&len2) {
-            return None;
-        }
+        let t = Vec3::new(v[0], v[1], v[2]);
+        let s = Vec3::new(v[7], v[8], v[9]);
         // Renormalize only when needed: dividing an already-unit quaternion
         // by its length would perturb its bits on every write-back.
-        let rotation = if (len2 - 1.0).abs() > 1e-5 { q / len2.sqrt() } else { q };
-        Some(Transform { translation: t, rotation, scale: s })
+        if (len2 - 1.0).abs() > 1e-5 {
+            Some((Transform { translation: t, rotation: q / len2.sqrt(), scale: s }, false))
+        } else {
+            Some((Transform { translation: t, rotation: q, scale: s }, true))
+        }
     }
 }
 
@@ -216,7 +241,7 @@ struct EngineEntry {
     /// Per-table-run copy in (see `pack_run_t`).
     pack_run: unsafe fn(*const u8, usize, &mut [u8]),
     /// Per-table-run validated write-back (see `unpack_run_t`).
-    unpack_run: unsafe fn(*mut u8, &[UnsafeCell<Tick>], &[u8], &[u8], Tick, &UgcConfig) -> (u64, u64),
+    unpack_run: unsafe fn(*mut u8, &[UnsafeCell<Tick>], &[u8], &mut [u8], Tick, &UgcConfig) -> (u64, u64),
     insert: fn(&mut EntityWorldMut, &[u8], &UgcConfig) -> bool,
     remove: fn(&mut EntityWorldMut),
 }
@@ -226,7 +251,7 @@ fn pack_t<T: UgcEngineComponent>(p: Ptr<'_>, out: &mut [u8]) {
     unsafe { p.deref::<T>() }.write(out)
 }
 fn unpack_t<T: UgcEngineComponent>(e: &mut FilteredEntityMut, id: ComponentId, b: &[u8], cfg: &UgcConfig) -> bool {
-    let Some(v) = T::read(b, cfg) else { return false };
+    let Some((v, _)) = T::read(b, cfg) else { return false };
     let Some(m) = e.get_mut_by_id(id) else { return false };
     // SAFETY: `id` is T's component id.
     unsafe { *m.into_inner().deref_mut::<T>() = v };
@@ -247,6 +272,10 @@ unsafe fn pack_run_t<T: UgcEngineComponent>(base: *const u8, n: usize, out: &mut
 /// Validate and write back the dirty rows of a run of `T`s, stamping each
 /// written row's change tick. Returns (written, rejected).
 ///
+/// Afterwards the guest's bytes equal the column for every dirty row: a
+/// rejected row gets the column's current value, an adjusted row the
+/// adjusted value. Delta staging relies on that.
+///
 /// # Safety
 /// `base` points at `dirty.len()` consecutive live `T`s the caller may
 /// write, `ticks` are their change ticks, and no reference to them is live.
@@ -254,33 +283,40 @@ unsafe fn unpack_run_t<T: UgcEngineComponent>(
     base: *mut u8,
     ticks: &[UnsafeCell<Tick>],
     dirty: &[u8],
-    src: &[u8],
+    src: &mut [u8],
     this: Tick,
     cfg: &UgcConfig,
 ) -> (u64, u64) {
     let dst = base.cast::<T>();
+    let ticks = &ticks[..dirty.len()];
     let (mut w, mut rej) = (0, 0);
-    for (k, &d) in dirty.iter().enumerate() {
+    for ((k, &d), b) in dirty.iter().enumerate().zip(src.chunks_exact_mut(T::SIZE)) {
         if d == 0 {
             continue;
         }
-        match T::read(&src[k * T::SIZE..(k + 1) * T::SIZE], cfg) {
-            Some(v) => {
-                // SAFETY: caller contract; k < dirty.len().
+        // SAFETY (all blocks): caller contract; k < dirty.len() == ticks.len().
+        match T::read(b, cfg) {
+            Some((v, exact)) => {
+                if !exact {
+                    v.write(b);
+                }
                 unsafe {
                     *dst.add(k) = v;
-                    *ticks[k].get() = this;
+                    *ticks.get_unchecked(k).get() = this;
                 }
                 w += 1;
             }
-            None => rej += 1,
+            None => {
+                unsafe { (*dst.add(k)).write(b) };
+                rej += 1;
+            }
         }
     }
     (w, rej)
 }
 
 fn insert_t<T: UgcEngineComponent>(e: &mut EntityWorldMut, b: &[u8], cfg: &UgcConfig) -> bool {
-    T::read(b, cfg).map(|v| e.insert(v)).is_some()
+    T::read(b, cfg).map(|(v, _)| e.insert(v)).is_some()
 }
 fn remove_t<T: UgcEngineComponent>(e: &mut EntityWorldMut) {
     e.remove::<T>();
@@ -530,8 +566,15 @@ impl std::fmt::Display for Fail {
 #[derive(Clone)]
 struct Col {
     id: ComponentId,
+    /// Guest bytes per row.
     size: usize,
+    /// Bevy's stride for this component in a table column.
+    size_bevy: usize,
     writable: bool,
+    /// Another query of the same system writes this component, so rows
+    /// stamped with this system's last tick may differ from what this query
+    /// staged.
+    shared_write: bool,
     engine: Option<EngineEntry>,
 }
 
@@ -543,7 +586,17 @@ struct QPlan {
     /// Every term is table-stored: stage through columns directly.
     fast: bool,
     // per-run scratch
+    /// Rows staged this run.
+    n: usize,
+    /// Per-entity path only: the staged entities, in guest row order.
     ents: Vec<Entity>,
+    /// Write-back scratch: a copy of one run's dirty bytes.
+    dirty_scratch: Vec<u8>,
+    /// Delta staging: when and where the guest's copy was last staged.
+    staged_tick: Option<Tick>,
+    prev_ents_off: usize,
+    prev_data_off: Vec<usize>,
+    prev_runs: Vec<Run>,
     /// Fast path: the query's own matcher, used only to list matched tables.
     matcher: Option<QueryState<FilteredEntityMut<'static, 'static>>>,
     /// Fast path: staged rows as runs of consecutive table rows.
@@ -552,7 +605,7 @@ struct QPlan {
     dirty_off: Vec<usize>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Run {
     table: TableId,
     /// First table row.
@@ -560,6 +613,66 @@ struct Run {
     len: usize,
     /// First guest row.
     row: usize,
+}
+
+/// Do the table's entities equal the guest's staged entity bits?
+fn ents_match(ents: &[Entity], guest: &[u8]) -> bool {
+    if cfg!(target_endian = "little") {
+        // SAFETY: `Entity` is `repr(C, align(8))` with the layout of its
+        // `to_bits` u64 on little-endian targets (bevy_ecs 0.20); checked by
+        // `entity_repr_is_bits` below.
+        let raw = unsafe { std::slice::from_raw_parts(ents.as_ptr().cast::<u8>(), ents.len() * 8) };
+        return raw == guest;
+    }
+    ents.iter().zip(guest.chunks_exact(8)).all(|(e, g)| e.to_bits().to_le_bytes() == g)
+}
+
+/// Write entity bits for the guest.
+fn write_ents(ents: &[Entity], guest: &mut [u8]) {
+    if cfg!(target_endian = "little") {
+        // SAFETY: as in `ents_match`.
+        let raw = unsafe { std::slice::from_raw_parts(ents.as_ptr().cast::<u8>(), ents.len() * 8) };
+        guest.copy_from_slice(raw);
+        return;
+    }
+    for (e, g) in ents.iter().zip(guest.chunks_exact_mut(8)) {
+        g.copy_from_slice(&e.to_bits().to_le_bytes());
+    }
+}
+
+/// Call `f(first, len)` for each maximal segment of rows whose change tick
+/// is newer than `since` (or equal to it, with `inclusive`), with ages taken
+/// relative to `this` so the comparison survives tick wraparound.
+fn changed_segments(ticks: &[UnsafeCell<Tick>], since: u32, this: u32, inclusive: bool, f: &mut impl FnMut(usize, usize)) {
+    let window = this.wrapping_sub(since) + inclusive as u32;
+    // SAFETY: plain tick reads; the caller holds access to the column.
+    let changed = |t: &UnsafeCell<Tick>| this.wrapping_sub(unsafe { (*t.get()).get() }) < window;
+    let mut open: Option<usize> = None;
+    const C: usize = 32;
+    let mut i = 0;
+    while i < ticks.len() {
+        let end = (i + C).min(ticks.len());
+        let chunk = &ticks[i..end];
+        // Fast skip: most rows usually did not change.
+        if open.is_none() && !chunk.iter().fold(false, |a, t| a | changed(t)) {
+            i = end;
+            continue;
+        }
+        for (k, t) in chunk.iter().enumerate() {
+            match (changed(t), open) {
+                (true, None) => open = Some(i + k),
+                (false, Some(a)) => {
+                    f(a, i + k - a);
+                    open = None;
+                }
+                _ => {}
+            }
+        }
+        i = end;
+    }
+    if let Some(a) = open {
+        f(a, ticks.len() - a);
+    }
 }
 
 fn table_row(i: usize) -> TableRow {
@@ -721,7 +834,9 @@ fn build_system(
             match t.verb {
                 Verb::Read | Verb::Write => {
                     let writable = t.verb == Verb::Write;
-                    cols.push(Col { id, size: t.comp.size, writable, engine });
+                    let size_bevy = world.components().get_info(id).map_or(0, |i| i.layout().size());
+                    ensure!(engine.is_some() || size_bevy == t.comp.size, "{}: {} stride mismatch", meta.name, t.comp.name);
+                    cols.push(Col { id, size: t.comp.size, size_bevy, writable, shared_write: false, engine });
                     if writable { writes.insert(id) } else { reads.insert(id) };
                 }
                 Verb::With => with.push(id),
@@ -784,12 +899,26 @@ fn build_system(
             changed,
             has_writes,
             fast,
+            n: 0,
             ents: vec![],
+            dirty_scratch: vec![],
+            staged_tick: None,
+            prev_ents_off: 0,
+            prev_data_off: vec![],
+            prev_runs: vec![],
             matcher,
             runs: vec![],
             data_off: vec![],
             dirty_off: vec![],
         });
+    }
+
+    // Delta staging: mark columns another query of this system also writes.
+    let all_writes: Vec<HashSet<ComponentId>> = access.iter().map(|(_, w)| w.clone()).collect();
+    for (qi, p) in plans.iter_mut().enumerate() {
+        for c in &mut p.cols {
+            c.shared_write = all_writes.iter().enumerate().any(|(qj, w)| qj != qi && w.contains(&c.id));
+        }
     }
 
     let mut readers = Vec::new();
@@ -926,20 +1055,22 @@ impl SysCtx {
             p.ents.clear();
             p.runs.clear();
             if let Some(m) = p.matcher.as_mut() {
+                // Table path: runs of consecutive table rows; entity ids are
+                // read from the tables when packing.
                 m.update_archetypes_unsafe_world_cell(cells.0);
+                let mut n = 0;
                 for tid in m.matched_tables() {
                     let t = &tables[tid];
                     let len = t.entity_count() as usize;
                     if len == 0 {
                         continue;
                     }
-                    let ents = t.entities();
                     if p.changed.is_empty() {
-                        let take = len.min(cap - p.ents.len());
+                        let take = len.min(cap - n);
                         stats.truncated_rows += (len - take) as u64;
                         if take > 0 {
-                            p.runs.push(Run { table: tid, start: 0, len: take, row: p.ents.len() });
-                            p.ents.extend_from_slice(&ents[..take]);
+                            p.runs.push(Run { table: tid, start: 0, len: take, row: n });
+                            n += take;
                         }
                         continue;
                     }
@@ -950,15 +1081,15 @@ impl SysCtx {
                         .map(|&c| unsafe { t.get_column(c).expect("table holds queried column").get_changed_ticks_slice(len) })
                         .collect();
                     let mut open: Option<Run> = None;
-                    for (row, &e) in ents.iter().enumerate() {
+                    for row in 0..len {
                         // SAFETY: plain tick reads under read access.
                         let keep = tick_cols.iter().all(|tk| unsafe { (*tk[row].get()).is_newer_than(last, this) });
-                        if keep && p.ents.len() < cap {
+                        if keep && n < cap {
                             match open.as_mut() {
                                 Some(r) => r.len += 1,
-                                None => open = Some(Run { table: tid, start: row, len: 1, row: p.ents.len() }),
+                                None => open = Some(Run { table: tid, start: row, len: 1, row: n }),
                             }
-                            p.ents.push(e);
+                            n += 1;
                         } else {
                             stats.truncated_rows += (keep as u64) & 1;
                             if let Some(r) = open.take() {
@@ -970,18 +1101,20 @@ impl SysCtx {
                         p.runs.push(r);
                     }
                 }
+                p.n = n;
             } else {
-            for e in q.iter() {
-                if p.changed.iter().all(|&c| e.get_change_ticks_by_id(c).is_some_and(|t| t.is_changed(last, this))) {
-                    if p.ents.len() == self.cfg.max_rows_per_query {
-                        stats.truncated_rows += 1;
-                        continue;
+                for e in q.iter() {
+                    if p.changed.iter().all(|&c| e.get_change_ticks_by_id(c).is_some_and(|t| t.is_changed(last, this))) {
+                        if p.ents.len() == self.cfg.max_rows_per_query {
+                            stats.truncated_rows += 1;
+                            continue;
+                        }
+                        p.ents.push(e.id());
                     }
-                    p.ents.push(e.id());
                 }
+                p.n = p.ents.len();
             }
-            }
-            let n = p.ents.len();
+            let n = p.n;
             stats.ns[0] += lap(&mut clk);
             let tp = prepare.call(&mut *store, (p.guest_id, n as u32))?;
             if tp == 0 {
@@ -1002,26 +1135,62 @@ impl SysCtx {
                 p.dirty_off.push(if c.writable { range(data.len(), t(4 + 2 * i), n)?.start } else { 0 });
             }
             if p.fast {
-                for (r, e) in p.ents.iter().enumerate() {
-                    let o = ents_off + r * 8;
-                    data[o..o + 8].copy_from_slice(&e.to_bits().to_le_bytes());
-                }
+                // Delta staging: the guest still holds what we staged last
+                // run (same layout, same runs), so only rows that changed
+                // since then need copying. See `UgcConfig::delta_staging`.
+                let delta_ok = self.cfg.delta_staging && p.changed.is_empty();
+                let delta = delta_ok
+                    && p.staged_tick.is_some_and(|st| this.get().wrapping_sub(st.get()) < 1 << 30)
+                    && p.prev_ents_off == ents_off
+                    && p.prev_data_off == p.data_off
+                    && p.prev_runs == p.runs;
+                let since = p.staged_tick.map_or(0, |t| t.get());
                 for run in &p.runs {
                     let t = &tables[run.table];
+                    let ents = &t.entities()[run.start..run.start + run.len];
+                    let eo = ents_off + run.row * 8;
+                    let gents = &mut data[eo..eo + run.len * 8];
+                    let same_ents = delta && ents_match(ents, gents);
+                    if !same_ents {
+                        write_ents(ents, gents);
+                    }
                     for (i, c) in p.cols.iter().enumerate() {
                         let col = t.get_column(c.id).expect("table holds queried column");
                         // SAFETY: `start` is a live row of this table.
                         let base = unsafe { col.get_data_unchecked(table_row(run.start)).as_ptr() };
                         let o = p.data_off[i] + run.row * c.size;
                         let dst = &mut data[o..o + run.len * c.size];
-                        match c.engine {
-                            // SAFETY: rows start..start+len are live Ts; read access held.
-                            Some(en) => unsafe { (en.pack_run)(base, run.len, dst) },
-                            // SAFETY: as above; a script component is `size`
+                        let mut copy = |a: usize, len: usize| {
+                            let dst = &mut dst[a * c.size..(a + len) * c.size];
+                            // SAFETY: rows start+a..start+a+len are live; read
+                            // access held. A script component is `size`
                             // initialized bytes with stride `size`.
-                            None => dst.copy_from_slice(unsafe { std::slice::from_raw_parts(base, run.len * c.size) }),
+                            unsafe {
+                                let base = base.add(a * c.size_bevy);
+                                match c.engine {
+                                    Some(en) => (en.pack_run)(base, len, dst),
+                                    None => dst.copy_from_slice(std::slice::from_raw_parts(base, len * c.size)),
+                                }
+                            }
+                        };
+                        if !same_ents {
+                            copy(0, run.len);
+                            continue;
                         }
+                        // SAFETY: the column has entity_count() rows.
+                        let ticks = unsafe { col.get_changed_ticks_slice(t.entity_count() as usize) };
+                        let ticks = &ticks[run.start..run.start + run.len];
+                        // Rows this system wrote last run carry `since`; they
+                        // are already in the guest unless another query of
+                        // this system writes the same column.
+                        changed_segments(ticks, since, this.get(), c.shared_write, &mut copy);
                     }
+                }
+                if delta_ok {
+                    p.staged_tick = Some(this);
+                    p.prev_ents_off = ents_off;
+                    p.prev_data_off.clone_from(&p.data_off);
+                    p.prev_runs.clone_from(&p.runs);
                 }
                 stats.ns[1] += lap(&mut clk);
                 continue;
@@ -1077,22 +1246,40 @@ impl SysCtx {
         stats.ns[2] += lap(&mut clk);
 
         // Write back dirty rows.
-        let data = memory.data(&*store);
-        for (q, p) in qs.iter_mut().zip(self.queries.iter()) {
-            if !p.has_writes || p.ents.is_empty() {
+        let data = memory.data_mut(&mut *store);
+        for (q, p) in qs.iter_mut().zip(self.queries.iter_mut()) {
+            if !p.has_writes || p.n == 0 {
                 continue;
             }
-            let n = p.ents.len();
+            let n = p.n;
             if p.fast {
                 for (i, c) in p.cols.iter().enumerate() {
                     if !c.writable {
                         continue;
                     }
                     for run in &p.runs {
-                        let dirty = &data[p.dirty_off[i] + run.row..p.dirty_off[i] + run.row + run.len];
-                        if !dirty.iter().any(|&d| d != 0) {
+                        let d0 = p.dirty_off[i] + run.row;
+                        if !data[d0..d0 + run.len].iter().any(|&d| d != 0) {
                             continue;
                         }
+                        let o = p.data_off[i] + run.row * c.size;
+                        let dlen = run.len * c.size;
+                        // A hostile guest may overlap its dirty bytes with
+                        // the data they mark; only then copy them out.
+                        let overlap = d0 < o + dlen && o < d0 + run.len;
+                        if overlap {
+                            p.dirty_scratch.clear();
+                            p.dirty_scratch.extend_from_slice(&data[d0..d0 + run.len]);
+                        }
+                        let (dirty, src): (&[u8], &mut [u8]) = if overlap {
+                            (&p.dirty_scratch[..], &mut data[o..o + dlen])
+                        } else if d0 < o {
+                            let (lo, hi) = data.split_at_mut(o);
+                            (&lo[d0..d0 + run.len], &mut hi[..dlen])
+                        } else {
+                            let (lo, hi) = data.split_at_mut(d0);
+                            (&hi[..run.len], &mut lo[o..o + dlen])
+                        };
                         let t = &tables[run.table];
                         let col = t.get_column(c.id).expect("table holds queried column");
                         // SAFETY: `start` is a live row; this system holds write
@@ -1101,21 +1288,36 @@ impl SysCtx {
                         // SAFETY: the column has entity_count() rows.
                         let ticks = unsafe { col.get_changed_ticks_slice(t.entity_count() as usize) };
                         let ticks = &ticks[run.start..run.start + run.len];
-                        let o = p.data_off[i] + run.row * c.size;
-                        let src = &data[o..o + run.len * c.size];
                         let (written, rejected) = match c.engine {
                             // SAFETY: rows start..start+len are live engine Ts.
                             Some(en) => unsafe { (en.unpack_run)(base, ticks, dirty, src, this, &self.cfg) },
                             None => {
+                                // Copy maximal segments of dirty rows at once.
                                 let mut w = 0;
-                                for (k, _) in dirty.iter().enumerate().filter(|(_, d)| **d != 0) {
-                                    // SAFETY: script components are `size` plain
-                                    // bytes; k < len.
-                                    unsafe {
-                                        std::ptr::copy_nonoverlapping(src.as_ptr().add(k * c.size), base.add(k * c.size), c.size);
-                                        *ticks[k].get() = this;
+                                let mut k = 0;
+                                while k < dirty.len() {
+                                    if dirty[k] == 0 {
+                                        k += 1;
+                                        continue;
                                     }
-                                    w += 1;
+                                    let a = k;
+                                    while k < dirty.len() && dirty[k] != 0 {
+                                        k += 1;
+                                    }
+                                    // SAFETY: script components are `size` plain
+                                    // bytes with stride `size`; a..k < len.
+                                    unsafe {
+                                        std::ptr::copy_nonoverlapping(
+                                            src.as_ptr().add(a * c.size),
+                                            base.add(a * c.size),
+                                            (k - a) * c.size,
+                                        );
+                                    }
+                                    for tk in &ticks[a..k] {
+                                        // SAFETY: write access held.
+                                        unsafe { *tk.get() = this };
+                                    }
+                                    w += (k - a) as u64;
                                 }
                                 (w, 0)
                             }
@@ -1426,3 +1628,107 @@ impl UgcAppExt for App {
     }
 }
 
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    /// `ents_match`/`write_ents` reinterpret `Entity` slices as `to_bits`.
+    #[test]
+    fn entity_repr_is_bits() {
+        assert_eq!(std::mem::size_of::<Entity>(), 8);
+        assert_eq!(std::mem::align_of::<Entity>(), 8);
+        let mut w = World::new();
+        let es: Vec<Entity> = (0..4).map(|_| w.spawn_empty().id()).collect();
+        let mut g = vec![0u8; 32];
+        write_ents(&es, &mut g);
+        for (e, b) in es.iter().zip(g.chunks_exact(8)) {
+            assert_eq!(u64::from_le_bytes(b.try_into().unwrap()), e.to_bits());
+        }
+        assert!(ents_match(&es, &g));
+        g[3] ^= 1;
+        assert!(!ents_match(&es, &g));
+    }
+
+    #[test]
+    fn changed_segments_strict_and_inclusive() {
+        let t = |v: &[u32]| v.iter().map(|&x| UnsafeCell::new(Tick::new(x))).collect::<Vec<_>>();
+        let ticks = t(&[5, 9, 10, 10, 3, 11, 11, 11, 7]);
+        let segs = |inclusive| {
+            let mut v = vec![];
+            changed_segments(&ticks, 10, 12, inclusive, &mut |a, l| v.push((a, l)));
+            v
+        };
+        assert_eq!(segs(false), vec![(5, 3)]);
+        assert_eq!(segs(true), vec![(2, 2), (5, 3)]);
+        // Wraparound: since near u32::MAX, this just past 0.
+        let ticks = t(&[u32::MAX - 1, 1, u32::MAX]);
+        let mut v = vec![];
+        changed_segments(&ticks, u32::MAX - 1, 2, false, &mut |a, l| v.push((a, l)));
+        assert_eq!(v, vec![(1, 2)]);
+        // Long run crossing the chunk size.
+        let ticks = t(&[20; 100]);
+        let mut v = vec![];
+        changed_segments(&ticks, 10, 30, false, &mut |a, l| v.push((a, l)));
+        assert_eq!(v, vec![(0, 100)]);
+    }
+}
+
+#[cfg(test)]
+mod micro {
+    use super::*;
+    use std::time::Instant;
+
+    fn t<R>(label: &str, mut f: impl FnMut() -> R) {
+        for _ in 0..5 {
+            std::hint::black_box(f());
+        }
+        let mut v: Vec<f64> = (0..51)
+            .map(|_| {
+                let s = Instant::now();
+                std::hint::black_box(f());
+                s.elapsed().as_secs_f64() * 1e6
+            })
+            .collect();
+        v.sort_by(f64::total_cmp);
+        println!("{label}: {:.1} µs", v[25]);
+    }
+
+    #[test]
+    #[ignore]
+    fn host_pieces() {
+        for n in [10_000, 100_000] {
+            println!("-- N = {n}");
+            pieces(n);
+        }
+    }
+    #[allow(non_snake_case)]
+    fn pieces(N: usize) {
+        let ticks: Vec<UnsafeCell<Tick>> = (0..N).map(|_| UnsafeCell::new(Tick::new(5))).collect();
+        t("changed_segments (none changed)", || {
+            let mut c = 0;
+            changed_segments(&ticks, 10, 12, false, &mut |_, l| c += l);
+            c
+        });
+        let mut w = World::new();
+        let es: Vec<Entity> = (0..N).map(|_| w.spawn_empty().id()).collect();
+        let mut g = vec![0u8; N * 8];
+        write_ents(&es, &mut g);
+        t("ents_match", || ents_match(std::hint::black_box(&es), std::hint::black_box(&g)));
+        let cfg = UgcConfig::default();
+        let mut col: Vec<Transform> = (0..N).map(|i| Transform::from_xyz(i as f32, 1.0, 2.0)).collect();
+        let mut src = vec![0u8; N * 40];
+        t("pack_run_t<Transform>", || unsafe { pack_run_t::<Transform>(col.as_ptr().cast(), N, &mut src) });
+        let dirty = vec![1u8; N];
+        t("unpack_run_t<Transform> all dirty", || unsafe {
+            unpack_run_t::<Transform>(col.as_mut_ptr().cast(), &ticks, &dirty, &mut src, Tick::new(12), &cfg)
+        });
+        t("Transform::read only", || {
+            src.chunks_exact(40).map(|b| Transform::read(b, &cfg).is_some() as u32).sum::<u32>()
+        });
+        t("memcpy 4.8 MB", || {
+            let d: &mut [u8] = unsafe { std::slice::from_raw_parts_mut(col.as_mut_ptr().cast(), N * 40) };
+            d.copy_from_slice(&src);
+        });
+    }
+}

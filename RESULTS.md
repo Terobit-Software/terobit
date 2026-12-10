@@ -8,11 +8,12 @@ Everything lives in `experiments/` on branch `research/find-best-ecs-path`. No p
 - Scripts written against `ugc-sdk` look like native Bevy systems, and four of them produce bit-identical results to native (`ugc-host/tests/parity.rs`).
 - Every hostile guest tried is contained: 20 hand-written attacks, 500 random guests, 400k fuzzed parser inputs, and 60k random calls into the builtin. No crash, no corrupted entity, no effect on other scripts.
 - The guest side is fast (1–2× native inside the guest).
-- Whole frames through the real plugin run at **3.4–5.5× native** (W5-E 4.2× at 100k with the dense `EntityMap`), within the harness's 3.5–6.7×. The plugin also copies the whole `Transform` and validates every write, which the harness never did.
-- Getting there took three steps, all measured:
+- Whole frames through the real plugin run at **1.5–4.2× native**, below the harness's 3.5–6.7×, even though the plugin also copies the whole `Transform` and validates every write, which the harness never did.
+- Getting there took four steps, all measured:
   - Staging through Bevy's dynamic `FilteredEntityMut`: 12–28× native. That does a component lookup per entity per column.
   - Per-table column copies through `UnsafeWorldCell`: 7–11×.
   - Then collecting ids straight from matched tables, and converting and validating `Transform` in one monomorphized loop per table run: 3.4–5.5×.
+  - Then delta staging: keep staged rows in the guest between frames and copy only rows that changed. Plus branchless validation and hoisted per-query pointers in the SDK: 1.5–4.2×.
 
 ## Setup
 
@@ -228,6 +229,23 @@ Design points that came out of building it:
 
 ¹ With the dense `EntityMap`, from a later run (`results/phase4_sdk_bench_table.md`). The hash-map version measured 4.8× and 7.0×.
 
+**Delta staging (current default)**, against the previous column's code: medians of 6 alternating runs per side in one session (raw in `results/phase4_sdk_bench_table.md`):
+
+| Workload | N | native µs | before | **after** | after, range of 6 runs |
+|---|---|---|---|---|---|
+| W1 read-only | 10k | 8 | 4.8× | **2.6×** | 1.5–2.9× |
+| W2 integrate | 10k | 23 | 5.3× | **3.8×** | 3.7–4.7× |
+| W3 1 % writes | 10k | 15 | 3.3× | **2.2×** | 1.7–3.4× |
+| W5 B2 | 10k | 30 | 5.3× | **3.1×** | 2.2–4.7× |
+| W5 E | 10k | 30 | 4.9× | **4.2×** | 3.5–5.9× |
+| W1 read-only | 100k | 208 | 3.5× | **1.5×** | 1.3–1.9× |
+| W2 integrate | 100k | 354 | 4.7× | **3.0×** | 2.8–3.9× |
+| W3 1 % writes | 100k | 157 | 5.3× | **2.8×** | 2.4–3.6× |
+| W5 B2 | 100k | 428 | 5.7× | **3.2×** | 2.5–3.8× |
+| W5 E | 100k | 416 | 4.8× | **3.5×** | 3.3–4.6× |
+
+The before column differs from the table above because this session's native times differ; that's why both sides ran in the same session.
+
 The per-table v1 column comes from the previous commit's run, a different session on the same machine. Native varies by up to ~30 % between sessions, so compare ratios, not µs.
 
 How the per-table path works (`UgcCells` and `SysCtx::stage_run_apply` in `ugc-host/src/lib.rs`):
@@ -240,7 +258,32 @@ How the per-table path works (`UgcCells` and `SysCtx::stage_run_apply` in `ugc-h
 - Queries with sparse-set terms keep the per-entity path (`UgcConfig::table_staging = false` forces it everywhere).
 - The guest sees rows in table-id order, then row order. Bevy doesn't specify query order, so scripts mustn't rely on it either way.
 
-Where the time goes now, W2 at 10k (µs per run): collect 3, pack 29, guest 30, write-back 66. At 100k: 59, 495, 355, 835. Write-back is dominated by validating every written `Transform` (finite, bounds, rotation length) at ~8 ns per row.
+**Delta staging** (`UgcConfig::delta_staging`, on by default):
+
+- The guest's staging buffers survive between runs, as long as the row count, the buffer addresses and the table runs stay the same.
+- Each run, pack compares each table run's entities with the guest's copy, as raw bytes. If they differ, the run is copied in full. Otherwise only rows whose change tick is newer than the last staging are copied, found by a chunked scan of the tick slice.
+- Rows the script itself wrote last run carry exactly that tick, and the guest already has them, so they're skipped. If the host adjusted or rejected a write during validation, it writes the column's value back into the guest at write-back. That keeps the guest's copy exact.
+- If another query in the same system writes the same component, rows carrying that tick are recopied too. Today's conflict check rules that case out, but the code handles it anyway.
+- `Changed` queries and the per-entity path always stage in full.
+- The one semantic cost: a write made with Bevy's `bypass_change_detection` isn't seen by scripts until that row changes again. Turn the flag off if the game relies on that.
+- `tests/delta.rs` runs W2, W5 and W5-E with delta staging on and off and requires bit-identical results. Meanwhile native systems write engine and script components before and after the script, despawn and spawn (including same-count churn that keeps table lengths and swaps rows), move entities between tables, and set non-unit rotations. Breaking the entity comparison, the tick scan or the tick window each makes it fail.
+
+Other changes in the same step:
+- `Transform` validation is one integer compare per float on the bits with the sign masked off. NaN and infinities sort above any finite limit, so that covers "finite and in bounds", and the ten checks vectorize. `unpack_run_t` at 10k rows went from ~51 to ~41 µs.
+- Dirty script-component rows are copied in maximal segments.
+- The SDK resolves column pointers once per query (`QueryData::state`), as Bevy's fetch state does. The `u8` dirty-flag stores may alias anything, so per-row reloads could not be hoisted out of the loop.
+
+Where the time goes now, W2 (µs per run, medians):
+- At 10k: pack 8, guest 28, write-back 54.
+- At 100k: pack 146, guest 320, write-back 714.
+
+At 100k it's memory bandwidth: a plain 4.8 MB `memcpy` takes ~300 µs on this VM. Pack is mostly reading the entity and tick arrays back from DRAM, and write-back moves ~14 MB.
+
+Two side effects:
+- W5-E's guest time rose ~20 % at 100k: its staging buffers are no longer hot in cache when it runs, because pack no longer rewrites them.
+- W3's write-back at 100k rose from ~90 to ~120 µs, for the same reason.
+
+The pack savings are larger in both cases. Going further means moving fewer bytes, which is the zero-copy D2 path (`DUAL_PATH.md`).
 
 `EntityMap` is now a dense array indexed by entity index, with the generation stored beside each value; it was a hash map. W5-E's guest time at 100k fell from 1.9 ms to 0.66 ms (median of 3), against ~0.3 ms for the harness's plain dense array, which had no generation check and no `Option` per slot.
 
@@ -301,7 +344,7 @@ D2 would add the builtin and Wasmtime's compile-time builtins and unsafe intrins
 
 ## Recommendation
 
-1. **Ship B2 + E** through the SDK as prototyped. Table-direct staging is in, and whole frames run at 3.4–5.5× native. What's left from `INTEGRATION.md` step 4 is reviewing `UgcCells` (unsafe code) and handling `changed_by` tracking.
+1. **Ship B2 + E** through the SDK as prototyped. Table-direct and delta staging are in, and whole frames run at 1.5–4.2× native. What's left from `INTEGRATION.md` step 4 is reviewing `UgcCells` (unsafe code) and handling `changed_by` tracking.
 2. Keep `Ref`/`Mut` guard items so script source stays independent of the data path.
 3. Add D2 only for scripts with large, sparse-write queries, per `DUAL_PATH.md` (~3 weeks).
 4. Ask Wasmtime upstream whether epoch checks can be dropped for inlined, loop-free builtin callees. That is what keeps D2 at 16–32× today.

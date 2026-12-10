@@ -50,7 +50,11 @@ knows the codebase.
    - `Transform` is converted and validated in one monomorphized loop per
      table run.
 
-   Frames went from 12–28× native to 3.4–5.5×. Before shipping:
+   - delta staging keeps staged rows in the guest between frames and
+     copies only rows that changed (`UgcConfig::delta_staging`, default
+     on).
+
+   Frames went from 12–28× native to 1.5–4.2×. Before shipping:
    - **Safety review of `UgcCells`.** It declares no access and relies on
      the system's own queries for it. Its soundness argument is in its doc
      comment; have someone who knows Bevy's internals sign it off. If an
@@ -60,6 +64,10 @@ knows the codebase.
      write-back. Update it if the game enables that feature.
    - Scripts see rows in table-id order. Bevy specifies no order either,
      but document it for authors.
+   - Delta staging misses writes made with `bypass_change_detection`
+     until the row changes again. Check whether any engine system does
+     that to a component scripts read; if so, turn delta staging off or
+     mark those writes changed.
 5. **Engine components (2–3 days, then ongoing).** For each engine
    component scripts may touch, implement `UgcEngineComponent` (layout,
    `write`, a validating `read`) and register it. Only `Transform` exists
@@ -152,22 +160,27 @@ checked bit for bit against native Bevy (`ugc-host/tests/parity.rs`).
 
 `cargo run --release -p ugc-host --example sdk_bench` times whole
 `App::update()` frames. Set `UGC_TABLE_STAGING=0` to time the per-entity
-path. These are medians of 3 interleaved runs; raw numbers are in
+path, and `UGC_DELTA=0` to turn delta staging off. Per-entity numbers are
+from an earlier session. The default column is the median of 6 runs
+alternated with the previous commit in one session. Raw numbers are in
 `experiments/results/phase4_sdk_bench_table.md`.
 
-| Workload | N | native µs | per-entity staging | table-direct staging (default) |
-|---|---|---|---|---|
-| W1 read-only | 10k | 8 | 28.0× | 5.5× |
-| W2 integrate | 10k | 30 | 13.8× | 4.0× |
-| W3 1 % writes | 10k | 16 | 13.6× | 3.4× |
-| W5 B2 | 10k | 39 | 16.4× | 4.5× |
-| W2 integrate | 100k | 324 | 14.5× | 5.1× |
-| W5 B2 | 100k | 431 | 14.4× | 4.8× |
-| W5 E (dense `EntityMap`) | 100k | 432 | 13.8× | 4.2× |
+| Workload | N | per-entity staging | default (table-direct + delta) |
+|---|---|---|---|
+| W1 read-only | 10k | 28.0× | 2.6× |
+| W2 integrate | 10k | 13.8× | 3.8× |
+| W3 1 % writes | 10k | 13.6× | 2.2× |
+| W5 B2 | 10k | 16.4× | 3.1× |
+| W1 read-only | 100k | 10.6× | 1.5× |
+| W2 integrate | 100k | 14.5× | 3.0× |
+| W5 B2 | 100k | 14.4× | 3.2× |
+| W5 E (dense `EntityMap`) | 100k | 13.8× | 3.5× |
 
-- The guest loop itself runs at 1–2× native.
-- What remains is mostly copying the full `Transform` (40 guest bytes
-  against 48 in Bevy) and validating every written one.
+- The guest loop itself runs at about 1× native.
+- At 100k entities, what remains is memory bandwidth: copying and
+  validating every written `Transform` (40 guest bytes against 48 in
+  Bevy). Doing better means moving fewer bytes, which is the D2 path
+  (`DUAL_PATH.md`).
 
 ## Operational defaults (`UgcConfig`)
 
@@ -182,3 +195,4 @@ path. These are medians of 3 interleaved runs; raw numbers are in
 | Live spawned entities per script | 10 000 | Spawn spam is capped (tested) |
 | Messages per channel per frame | 4096 | Excess messages are dropped and counted |
 | Transform bounds | translation ≤ 1e7, scale ≤ 1e4, finite, quaternion renormalized when not unit length | NaN/Inf/degenerate writes are rejected (tested) |
+| Table staging / delta staging | on / on | Fast paths. Delta staging trusts Bevy change detection (see step 4); `tests/delta.rs` checks it bit for bit against full staging under churn |

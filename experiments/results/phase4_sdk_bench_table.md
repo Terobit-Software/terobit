@@ -21,3 +21,31 @@ Three staging paths. Median of 3 interleaved runs of `sdk_bench 200` each; nativ
 |---|---|---|---|---|---|---|
 | 10000 | 38 / 37 / 39 | 150 / 132 / 230 | 3.9× / 3.6× / 5.9× → **3.9×** | 56 / 50 / 76 → **56** | 4.8× | 91 |
 | 100000 | 419 / 407 / 419 | 1768 / 2526 / 1663 | 4.2× / 6.2× / 4.0× → **4.2×** | 656 / 785 / 519 → **656** | 7.0× | 1865 |
+
+## Delta staging, branchless validation, hoisted guest fetch
+
+Before = the previous commit (dense `EntityMap`), after = this one. Both binaries ran in the same session, alternating, 6 runs of `sdk_bench 200` each. Ratios are medians over the 6 runs, and native is the median over all 12. Phase columns are mean µs per run, median over the runs.
+
+| workload | N | native µs | before µs | after µs | before | **after** | after, range of 6 | pack µs | guest µs | write-back µs |
+|---|---|---|---|---|---|---|---|---|---|---|
+| W1 read-only scan | 10000 | 8 | 38 | 20 | 4.8× | **2.6×** | 1.5–2.9× | 22 → 4 | 16 → 16 | 0 → 0 |
+| W2 dense integrate | 10000 | 23 | 122 | 86 | 5.3× | **3.8×** | 3.7–4.7× | 30 → 8 | 30 → 28 | 67 → 54 |
+| W3 sparse 1% writes | 10000 | 15 | 50 | 34 | 3.3× | **2.2×** | 1.7–3.4× | 24 → 5 | 22 → 22 | 6 → 8 |
+| W5 B2 (script component) | 10000 | 30 | 159 | 94 | 5.3× | **3.1×** | 2.2–4.7× | 32 → 10 | 40 → 34 | 90 → 56 |
+| W5 E (guest-memory map) | 10000 | 30 | 147 | 126 | 4.9× | **4.2×** | 3.5–5.9× | 30 → 9 | 57 → 66 | 64 → 56 |
+| W1 read-only scan | 100000 | 208 | 727 | 308 | 3.5× | **1.5×** | 1.3–1.9× | 474 → 105 | 240 → 214 | 1 → 0 |
+| W2 dense integrate | 100000 | 354 | 1661 | 1076 | 4.7× | **3.0×** | 2.8–3.9× | 559 → 146 | 348 → 320 | 743 → 714 |
+| W3 sparse 1% writes | 100000 | 157 | 836 | 444 | 5.3× | **2.8×** | 2.4–3.6× | 476 → 96 | 223 → 236 | 88 → 122 |
+| W5 B2 (script component) | 100000 | 428 | 2449 | 1362 | 5.7× | **3.2×** | 2.5–3.8× | 660 → 182 | 603 → 438 | 1246 → 794 |
+| W5 E (guest-memory map) | 100000 | 416 | 1976 | 1440 | 4.8× | **3.5×** | 3.3–4.6× | 587 → 148 | 622 → 748 | 759 → 706 |
+
+What changed:
+- **Delta staging** (`UgcConfig::delta_staging`, on by default). Each query's staging buffers survive between runs. Pack copies only rows whose change tick moved since the last staging, or whose entity changed; the script's own accepted writes are already in the guest.
+- **Branchless `Transform` validation**: one integer compare per float covers both finiteness and bounds.
+- **Hoisted column pointers in the SDK**: `QueryData::state` resolves them once per query instead of once per row.
+- **Bulk copies for script-component write-back.**
+
+Where the time goes after (at 100k entities):
+- Pack is now mostly reading the entity and change-tick arrays from DRAM.
+- Write-back is bound by memory traffic: a 4.8 MB `memcpy` alone takes ~300 µs on this VM.
+- The W5 E guest is slower than before: its staging buffers are no longer hot in cache when it runs, because pack no longer rewrites them.

@@ -502,15 +502,32 @@ impl QMeta {
 
 /// What a query fetches per row.
 ///
+/// Like Bevy's `WorldQuery` fetch state: `state` resolves the column base
+/// pointers once per run, and `at` only offsets them by the row. Keeping
+/// the pointers in locals matters: the dirty-flag stores are `u8` writes,
+/// which may alias anything, so pointers re-read from memory on every row
+/// could not be hoisted out of the loop.
+///
 /// # Safety
-/// `fetch` must consume exactly the columns `describe` declared, in order.
+/// `state` must consume exactly the columns `describe` declared, in order.
 pub unsafe trait QueryData {
     type Item<'a>;
+    type State: Copy;
     fn describe(m: &mut QMeta);
+    /// # Safety
+    /// `q` is a prepared view and `col` the index of this item's first column.
+    unsafe fn state(q: &QBufView, col: &mut usize) -> Self::State;
     /// # Safety
     /// `row < rows`, and no other live item refers to the same row's
     /// writable columns.
-    unsafe fn fetch<'a>(q: &'a QBufView, col: &mut usize, row: usize) -> Self::Item<'a>;
+    unsafe fn at<'a>(s: Self::State, row: usize) -> Self::Item<'a>;
+    /// # Safety
+    /// As for `state` and `at`.
+    #[inline(always)]
+    unsafe fn fetch<'a>(q: &'a QBufView, col: &mut usize, row: usize) -> Self::Item<'a> {
+        // SAFETY: forwarded.
+        unsafe { Self::at(Self::state(q, col), row) }
+    }
 }
 
 /// Query data that only reads.
@@ -544,41 +561,57 @@ impl<T: Copy> Ref<'_, T> {
 
 unsafe impl<T: Component> QueryData for &T {
     type Item<'a> = Ref<'a, T>;
+    type State = *const T;
     fn describe(m: &mut QMeta) {
         m.col::<T>(false);
     }
-    unsafe fn fetch<'a>(q: &'a QBufView, col: &mut usize, row: usize) -> Ref<'a, T> {
+    #[inline(always)]
+    unsafe fn state(q: &QBufView, col: &mut usize) -> *const T {
+        // SAFETY: caller contract.
+        let c = unsafe { &*q.cols.add(*col) };
+        *col += 1;
+        c.data.cast::<T>()
+    }
+    #[inline(always)]
+    unsafe fn at<'a>(s: *const T, row: usize) -> Ref<'a, T> {
         // SAFETY: the column holds `rows` values of T (sized at prepare), aligned to 8.
-        unsafe {
-            let c = &*q.cols.add(*col);
-            *col += 1;
-            Ref(&*c.data.cast::<T>().add(row))
-        }
+        Ref(unsafe { &*s.add(row) })
     }
 }
 unsafe impl<T: Component> ReadOnlyQueryData for &T {}
 
 unsafe impl<T: Component> QueryData for &mut T {
     type Item<'a> = Mut<'a, T>;
+    type State = (*mut T, *mut u8);
     fn describe(m: &mut QMeta) {
         m.col::<T>(true);
     }
-    unsafe fn fetch<'a>(q: &'a QBufView, col: &mut usize, row: usize) -> Mut<'a, T> {
+    #[inline(always)]
+    unsafe fn state(q: &QBufView, col: &mut usize) -> (*mut T, *mut u8) {
+        // SAFETY: caller contract.
+        let c = unsafe { &*q.cols.add(*col) };
+        *col += 1;
+        (c.data.cast::<T>(), c.dirty.as_ptr().cast_mut())
+    }
+    #[inline(always)]
+    unsafe fn at<'a>(s: (*mut T, *mut u8), row: usize) -> Mut<'a, T> {
         // SAFETY: as for &T; distinct rows never alias (caller contract).
-        unsafe {
-            let c = &*q.cols.add(*col);
-            *col += 1;
-            Mut { v: &mut *c.data.cast::<T>().add(row), dirty: &mut *c.dirty.as_ptr().cast_mut().add(row) }
-        }
+        unsafe { Mut { v: &mut *s.0.add(row), dirty: &mut *s.1.add(row) } }
     }
 }
 
 unsafe impl QueryData for Entity {
     type Item<'a> = Entity;
+    type State = *const u64;
     fn describe(_: &mut QMeta) {}
-    unsafe fn fetch<'a>(q: &'a QBufView, _: &mut usize, row: usize) -> Entity {
+    #[inline(always)]
+    unsafe fn state(q: &QBufView, _: &mut usize) -> *const u64 {
+        q.ents
+    }
+    #[inline(always)]
+    unsafe fn at<'a>(s: *const u64, row: usize) -> Self::Item<'a> {
         // SAFETY: `ents` holds `rows` entries.
-        Entity(unsafe { *q.ents.add(row) })
+        Entity(unsafe { *s.add(row) })
     }
 }
 unsafe impl ReadOnlyQueryData for Entity {}
@@ -587,11 +620,19 @@ macro_rules! tuple_data {
     ($($t:ident),*) => {
         unsafe impl<$($t: QueryData),*> QueryData for ($($t,)*) {
             type Item<'a> = ($($t::Item<'a>,)*);
+            type State = ($($t::State,)*);
             fn describe(m: &mut QMeta) { $($t::describe(m);)* }
-            #[allow(unused_variables)]
-            unsafe fn fetch<'a>(q: &'a QBufView, col: &mut usize, row: usize) -> Self::Item<'a> {
+            #[inline(always)]
+            unsafe fn state(q: &QBufView, col: &mut usize) -> Self::State {
+                // SAFETY: forwarded, in declaration order.
+                unsafe { ($($t::state(q, col),)*) }
+            }
+            #[inline(always)]
+            #[allow(non_snake_case)]
+            unsafe fn at<'a>(s: Self::State, row: usize) -> Self::Item<'a> {
+                let ($($t,)*) = s;
                 // SAFETY: forwarded.
-                unsafe { ($($t::fetch(q, col, row),)*) }
+                unsafe { ($($t::at($t, row),)*) }
             }
         }
         unsafe impl<$($t: ReadOnlyQueryData),*> ReadOnlyQueryData for ($($t,)*) {}
@@ -730,15 +771,16 @@ impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
     where
         D: ReadOnlyQueryData,
     {
-        // SAFETY: read-only items may alias.
-        (0..self.q.rows).map(move |r| unsafe { D::fetch(&self.view, &mut 0, r) })
+        // SAFETY: read-only items may alias; the view is prepared.
+        let s = unsafe { D::state(&self.view, &mut 0) };
+        (0..self.q.rows).map(move |r| unsafe { D::at(s, r) })
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = D::Item<'_>> {
-        let view = &self.view;
         // SAFETY: every row is yielded once, so writable items never alias;
         // `&mut self` keeps `get_mut` from overlapping.
-        (0..self.q.rows).map(move |r| unsafe { D::fetch(view, &mut 0, r) })
+        let s = unsafe { D::state(&self.view, &mut 0) };
+        (0..self.q.rows).map(move |r| unsafe { D::at(s, r) })
     }
 
     fn row_of(&mut self, e: Entity) -> Option<usize> {
