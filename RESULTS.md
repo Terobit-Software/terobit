@@ -8,7 +8,7 @@ Everything lives in `experiments/` on branch `research/find-best-ecs-path`. No p
 - Scripts written against `ugc-sdk` look like native Bevy systems, and four of them produce bit-identical results to native (`ugc-host/tests/parity.rs`).
 - Every hostile guest tried is contained: 20 hand-written attacks, 500 random guests, 400k fuzzed parser inputs, and 60k random calls into the builtin. No crash, no corrupted entity, no effect on other scripts.
 - The guest side is fast (1–2× native inside the guest).
-- Whole frames through the real plugin run at **3.4–5.5× native** (W5-E 7.0× at 100k), within the harness's 3.5–6.7×. The plugin also copies the whole `Transform` and validates every write, which the harness never did.
+- Whole frames through the real plugin run at **3.4–5.5× native** (W5-E 4.2× at 100k with the dense `EntityMap`), within the harness's 3.5–6.7×. The plugin also copies the whole `Transform` and validates every write, which the harness never did.
 - Getting there took three steps, all measured:
   - Staging through Bevy's dynamic `FilteredEntityMut`: 12–28× native. That does a component lookup per entity per column.
   - Per-table column copies through `UnsafeWorldCell`: 7–11×.
@@ -177,7 +177,7 @@ Phase 3 contradicted the plan's expected winner (C2 + E), so I stopped and asked
 
 | Crate | What it is | Lines |
 |---|---|---|
-| `ugc-sdk` | Guest SDK: `Query` with `iter`/`iter_mut`/`get`/`get_mut`, `Ref`/`Mut` items, `With`/`Without`/`Changed`, `Res<Time>`, `Commands`, `MessageWriter`/`MessageReader`, `Local`, script-wide `State`, `EntityMap` (E), `Transform`/`Vec3`/`Quat` mirrors | 1074 |
+| `ugc-sdk` | Guest SDK: `Query` with `iter`/`iter_mut`/`get`/`get_mut`, `Ref`/`Mut` items, `With`/`Without`/`Changed`, `Res<Time>`, `Commands`, `MessageWriter`/`MessageReader`, `Local`, script-wide `State`, `EntityMap` (E, dense), `Transform`/`Vec3`/`Quat` mirrors | 1272 |
 | `ugc-sdk-macros` | `#[system]` (generates the metadata and run exports), `#[derive(Component)]`, `#[derive(Message)]` (compile-time checks for `repr(C)`, all-`Pod` fields, no padding) | 149 |
 | `ugc-host` | `UgcScriptingPlugin`; `meta.rs` and `cmds.rs` parsers; one real Bevy system per script system via `QueryParamBuilder` + `FilteredEntityMut` | 1513 |
 | `ugc-builtin` | The D2 builtin (unchanged from Phase 2) and its layout contract; used only by the bench and its fuzz test | — |
@@ -201,7 +201,7 @@ Design points that came out of building it:
 - **Access is real.** Each script system declares its true reads and writes to Bevy's scheduler, so different scripts run in parallel with each other and with engine systems where access allows. Conflicting queries are rejected at load (Bevy would panic).
 - **Query items are guards** (`Ref<T>`, `Mut<T>`), so the same script source can later run on the zero-copy path (`DUAL_PATH.md`).
 
-**Parity** (`cargo test -p ugc-host --test parity`, 11 tests):
+**Parity** (`cargo test -p ugc-host --test parity`, 12 tests):
 
 - W2, W4 and W5 match native Bevy bit for bit after 30–120 frames, including `Health` as a script component. W5-E matches on `Transform`.
 - W3 + W9 shows change detection is exact: only the 1 % of rows the script wrote, plus rows the host edited, read as `Changed`.
@@ -219,12 +219,14 @@ Design points that came out of building it:
 | W2 integrate | 10k | 30 | 13.8× | 10.6× | **4.0×** | 6.7× |
 | W3 1 % writes | 10k | 16 | 13.6× | 7.9× | **3.4×** | 3.3× |
 | W5 B2 | 10k | 39 | 16.4× | 10.4× | **4.5×** | 3.6× |
-| W5 E | 10k | 38 | 13.3× | 8.2× | **4.8×** | 4.1× |
+| W5 E | 10k | 38 | 13.3× | 8.2× | **3.9×**¹ | 4.1× |
 | W1 read-only | 100k | 162 | 10.6× | 6.5× | **3.9×** | 2.5× |
 | W2 integrate | 100k | 324 | 14.5× | 7.1× | **5.1×** | 4.6× |
 | W3 1 % writes | 100k | 162 | 13.9× | 10.4× | **4.5×** | 7.0× |
 | W5 B2 | 100k | 431 | 14.4× | 7.4× | **4.8×** | 3.9× |
-| W5 E | 100k | 432 | 13.8× | 12.4× | **7.0×** | 2.9× |
+| W5 E | 100k | 432 | 13.8× | 12.4× | **4.2×**¹ | 2.9× |
+
+¹ With the dense `EntityMap`, from a later run (`results/phase4_sdk_bench_table.md`). The hash-map version measured 4.8× and 7.0×.
 
 The per-table v1 column comes from the previous commit's run, a different session on the same machine. Native varies by up to ~30 % between sessions, so compare ratios, not µs.
 
@@ -240,7 +242,11 @@ How the per-table path works (`UgcCells` and `SysCtx::stage_run_apply` in `ugc-h
 
 Where the time goes now, W2 at 10k (µs per run): collect 3, pack 29, guest 30, write-back 66. At 100k: 59, 495, 355, 835. Write-back is dominated by validating every written `Transform` (finite, bounds, rotation length) at ~8 ns per row.
 
-`EntityMap` as a hash map is now the largest single cost in W5-E: 1.9 ms in the guest at 100k, against ~0.3 ms for the harness's dense array. The fix is `INTEGRATION.md` step 6.
+`EntityMap` is now a dense array indexed by entity index, with the generation stored beside each value; it was a hash map. W5-E's guest time at 100k fell from 1.9 ms to 0.66 ms (median of 3), against ~0.3 ms for the harness's plain dense array, which had no generation check and no `Option` per slot.
+
+- A despawned entity's slot is never returned, because its generation no longer matches.
+- Its value stays until Bevy reuses the index. Bevy 0.20 hands freed indices back 128 at a time and reuses them before minting new ones, so the array stays bounded by peak live entities plus ~128.
+- A parity test pins both Bevy's bit layout and that reuse behaviour.
 
 Two micro-fixes went in along the way:
 

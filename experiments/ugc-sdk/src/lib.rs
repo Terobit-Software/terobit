@@ -109,6 +109,23 @@ pub trait Message: Pod {
 #[repr(transparent)]
 pub struct Entity(pub u64);
 unsafe impl Pod for Entity {}
+impl Entity {
+    /// The index part. Bevy's `Entity::to_bits` keeps it in the low 32 bits,
+    /// bit-inverted (it is a `NonMaxU32`), so index 0 is `0xffff_ffff`.
+    #[inline]
+    pub const fn index(self) -> u32 {
+        !(self.0 as u32)
+    }
+    /// The generation part (high 32 bits).
+    #[inline]
+    pub const fn generation(self) -> u32 {
+        (self.0 >> 32) as u32
+    }
+    #[inline]
+    pub const fn from_parts(index: u32, generation: u32) -> Self {
+        Entity((!index) as u64 | (generation as u64) << 32)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Engine math and components (layouts mirrored by the host)
@@ -898,23 +915,204 @@ impl Hasher for FastHasher {
 }
 pub type FastHash = BuildHasherDefault<FastHasher>;
 
-/// Script-private per-entity data (design E). Entries are not removed when an
-/// entity despawns; prune with [`EntityMap::retain`] against a query.
-pub struct EntityMap<T>(HashMap<Entity, T, FastHash>);
+/// Script-private per-entity data (design E): a dense array indexed by the
+/// entity's index, with the generation stored beside each value.
+///
+/// - Lookups and inserts are one bounds check, one generation compare and
+///   one array access, with no hashing.
+/// - A slot whose entity has despawned is never returned: the stored
+///   generation no longer matches. Its value is replaced when Bevy reuses the
+///   index, so it lingers only until then. Bevy (0.20) returns freed indices
+///   to its free list in batches of 128 and reuses them before minting new
+///   ones, so the array stays bounded by the peak number of live entities
+///   plus about 128.
+/// - To drop stale values sooner, call [`EntityMap::retain`] with a liveness
+///   test, for example `|e, _| q.contains(e)`.
+/// - Indices come from the host, so the array grows to the largest index
+///   seen. A forged `Entity` with a huge index only grows this array until
+///   the store's memory limit traps the script.
+pub struct EntityMap<T> {
+    gens: Vec<u32>,
+    vals: Vec<Option<T>>,
+    len: usize,
+}
 impl<T> Default for EntityMap<T> {
     fn default() -> Self {
-        EntityMap(HashMap::default())
+        EntityMap { gens: Vec::new(), vals: Vec::new(), len: 0 }
     }
 }
-impl<T> Deref for EntityMap<T> {
-    type Target = HashMap<Entity, T, FastHash>;
-    fn deref(&self) -> &Self::Target {
-        &self.0
+
+impl<T> EntityMap<T> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Number of live entries (stale entries of despawned entities whose
+    /// index has not been reused yet are counted until replaced or retained
+    /// away).
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    #[inline]
+    fn slot(&self, e: Entity) -> Option<usize> {
+        let i = e.index() as usize;
+        match self.vals.get(i) {
+            Some(Some(_)) if self.gens[i] == e.generation() => Some(i),
+            _ => None,
+        }
+    }
+    #[inline]
+    pub fn contains_key(&self, e: Entity) -> bool {
+        self.slot(e).is_some()
+    }
+    #[inline]
+    pub fn get(&self, e: Entity) -> Option<&T> {
+        let i = self.slot(e)?;
+        self.vals[i].as_ref()
+    }
+    #[inline]
+    pub fn get_mut(&mut self, e: Entity) -> Option<&mut T> {
+        let i = self.slot(e)?;
+        self.vals[i].as_mut()
+    }
+    /// Make room for index `i`; returns it.
+    #[inline]
+    fn grow(&mut self, i: usize) -> usize {
+        if i >= self.vals.len() {
+            let n = (i + 1).max(self.vals.len() * 2).max(16);
+            self.gens.resize(n, 0);
+            self.vals.resize_with(n, || None);
+        }
+        i
+    }
+    /// Insert, returning the previous value for this same entity. A stale
+    /// value left by a despawned entity with the same index is dropped.
+    pub fn insert(&mut self, e: Entity, v: T) -> Option<T> {
+        let i = self.grow(e.index() as usize);
+        let same = self.gens[i] == e.generation();
+        self.gens[i] = e.generation();
+        let old = self.vals[i].replace(v);
+        match old {
+            Some(o) if same => Some(o),
+            Some(_) => None,
+            None => {
+                self.len += 1;
+                None
+            }
+        }
+    }
+    pub fn remove(&mut self, e: Entity) -> Option<T> {
+        let i = self.slot(e)?;
+        self.len -= 1;
+        self.vals[i].take()
+    }
+    /// The value for `e`, inserting `f()` first if there is none.
+    #[inline]
+    pub fn get_or_insert_with(&mut self, e: Entity, f: impl FnOnce() -> T) -> &mut T {
+        let i = self.grow(e.index() as usize);
+        let g = e.generation();
+        let live = self.vals[i].is_some();
+        if !live || self.gens[i] != g {
+            if !live {
+                self.len += 1;
+            }
+            self.gens[i] = g;
+            self.vals[i] = Some(f());
+        }
+        // The slot was just filled if it was empty.
+        self.vals[i].as_mut().unwrap()
+    }
+    /// `HashMap`-style entry: `map.entry(e).or_insert(v)`.
+    #[inline]
+    pub fn entry(&mut self, e: Entity) -> EntityMapEntry<'_, T> {
+        EntityMapEntry { map: self, e }
+    }
+    /// Keep only the entries for which `f` returns true.
+    pub fn retain(&mut self, mut f: impl FnMut(Entity, &mut T) -> bool) {
+        for i in 0..self.vals.len() {
+            if let Some(v) = &mut self.vals[i] {
+                if !f(Entity::from_parts(i as u32, self.gens[i]), v) {
+                    self.vals[i] = None;
+                    self.len -= 1;
+                }
+            }
+        }
+    }
+    pub fn clear(&mut self) {
+        self.vals.iter_mut().for_each(|v| *v = None);
+        self.len = 0;
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (Entity, &T)> {
+        let gens = &self.gens;
+        self.vals
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, v)| v.as_ref().map(|v| (Entity::from_parts(i as u32, gens[i]), v)))
+    }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (Entity, &mut T)> {
+        let gens = &self.gens;
+        self.vals
+            .iter_mut()
+            .enumerate()
+            .filter_map(move |(i, v)| v.as_mut().map(|v| (Entity::from_parts(i as u32, gens[i]), v)))
+    }
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.vals.iter().filter_map(Option::as_ref)
     }
 }
-impl<T> DerefMut for EntityMap<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
+
+/// See [`EntityMap::entry`].
+pub struct EntityMapEntry<'a, T> {
+    map: &'a mut EntityMap<T>,
+    e: Entity,
+}
+impl<'a, T> EntityMapEntry<'a, T> {
+    #[inline]
+    pub fn or_insert(self, v: T) -> &'a mut T {
+        self.map.get_or_insert_with(self.e, || v)
+    }
+    #[inline]
+    pub fn or_insert_with(self, f: impl FnOnce() -> T) -> &'a mut T {
+        self.map.get_or_insert_with(self.e, f)
+    }
+    #[inline]
+    pub fn or_default(self) -> &'a mut T
+    where
+        T: Default,
+    {
+        self.map.get_or_insert_with(self.e, T::default)
+    }
+}
+
+#[cfg(test)]
+mod entity_map_tests {
+    use super::*;
+
+    #[test]
+    fn generation_check_and_reuse() {
+        // Bevy's bits for index 1, generation 0 (checked against bevy_ecs 0.20.1).
+        assert_eq!(Entity(0xffff_fffe).index(), 1);
+        assert_eq!(Entity::from_parts(1, 0).0, 0xffff_fffe);
+        let mut m = EntityMap::new();
+        let a = Entity::from_parts(3, 0);
+        let a2 = Entity::from_parts(3, 1);
+        assert_eq!(m.insert(a, 1.0f32), None);
+        assert_eq!(m.get(a), Some(&1.0));
+        assert_eq!(m.get(a2), None, "stale generation must not be visible");
+        assert_eq!(m.insert(a2, 2.0), None, "replacing a stale value is not an update");
+        assert_eq!(m.len(), 1);
+        assert_eq!(m.get(a), None);
+        *m.entry(a2).or_insert(9.0) += 1.0;
+        assert_eq!(m.get(a2), Some(&3.0));
+        let b = Entity::from_parts(100, 7);
+        *m.entry(b).or_default() += 5.0;
+        assert_eq!(m.len(), 2);
+        assert_eq!(m.remove(a), None);
+        assert_eq!(m.remove(a2), Some(3.0));
+        m.retain(|e, _| e != b);
+        assert!(m.is_empty() && m.iter().next().is_none());
     }
 }
 

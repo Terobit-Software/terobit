@@ -277,3 +277,32 @@ fn all_demo_systems_load_together() {
     assert!(st.disabled.is_none(), "{st:?}");
     assert_eq!(st.systems.len(), 12, "{:?}", st.systems);
 }
+
+/// `ugc_sdk::Entity::index` decodes Bevy's `to_bits` layout (low 32 bits,
+/// bit-inverted index; high 32 bits generation), and `EntityMap` relies on
+/// Bevy reusing freed indices so its dense array stays bounded. Fail loudly
+/// if either changes.
+#[test]
+fn entity_bits_layout_and_reuse_match_sdk() {
+    let mut w = bevy_ecs::world::World::new();
+    let mut live: Vec<_> = (0..1000).map(|_| w.spawn_empty().id()).collect();
+    let mut seen = live.clone();
+    // Churn: despawn and respawn 100 entities per "frame" for 100 frames.
+    for f in 0..100 {
+        for k in 0..100 {
+            let j = (f * 37 + k * 11) % live.len();
+            w.despawn(live[j]);
+            live[j] = w.spawn_empty().id();
+            seen.push(live[j]);
+        }
+    }
+    for e in &seen {
+        let bits = e.to_bits();
+        assert_eq!(!(bits as u32), e.index_u32(), "{e:?}");
+        assert_eq!((bits >> 32) as u32, e.generation().to_bits(), "{e:?}");
+    }
+    // Bevy frees indices in batches of 128, then reuses them: 10k spawns
+    // over a steady 1000 live must stay near 1000 + 128 indices.
+    let max = seen.iter().map(|e| e.index_u32()).max().unwrap();
+    assert!(max < 1000 + 2 * 128 + 8, "max index {max}");
+}

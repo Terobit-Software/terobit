@@ -65,12 +65,19 @@ knows the codebase.
    `write`, a validating `read`) and register it. Only `Transform` exists
    today. Start with the components the first UGC packs need. Each one is
    part of the safety review: `read` decides what reaches the ECS.
-6. **Dense `EntityMap` (1 day).** The prototype's `EntityMap` is a hash
-   map. W5-E spends 2.5 ms in the guest at 100k entities, against 0.3 ms
-   for the harness's dense E. Switch to a sparse set keyed by entity index
-   with a generation check, and add an automatic despawn sweep. Simplest:
-   the host passes despawned script-visible entities once per frame
-   through an `ugc_despawned` export.
+6. **Dense `EntityMap` (done in the prototype).** It's an array indexed
+   by entity index with a generation check. W5-E's guest time at 100k fell
+   from 1.9 ms to 0.66 ms, and the frame from 7.0× to 4.2× native.
+   - Stale entries are invisible and get replaced when Bevy reuses the
+     index, so there's no despawn sweep.
+   - Add one only if scripts store values that must be dropped promptly,
+     such as handles. The host would pass the frame's despawned entities
+     through an `ugc_despawned` export, and the SDK would clear them from
+     every map.
+   - `EntityMap::retain` covers manual pruning today.
+   - `ugc_sdk::Entity::index` decodes Bevy's bit-inverted `to_bits`
+     layout. `entity_bits_layout_and_reuse_match_sdk` fails if a Bevy
+     upgrade changes it.
 7. **Lifecycle (2 days).**
    - Unload and hot reload: `remove_systems_in_set(UgcSystemSet(id, _))`,
      then despawn `ScriptOwned(id)` entities, drop the store, and reload.
@@ -156,12 +163,11 @@ path. These are medians of 3 interleaved runs; raw numbers are in
 | W5 B2 | 10k | 39 | 16.4× | 4.5× |
 | W2 integrate | 100k | 324 | 14.5× | 5.1× |
 | W5 B2 | 100k | 431 | 14.4× | 4.8× |
-| W5 E (hash map) | 100k | 432 | 13.8× | 7.0× |
+| W5 E (dense `EntityMap`) | 100k | 432 | 13.8× | 4.2× |
 
 - The guest loop itself runs at 1–2× native.
 - What remains is mostly copying the full `Transform` (40 guest bytes
   against 48 in Bevy) and validating every written one.
-- W5-E's remaining cost is the hash-map `EntityMap` (step 6).
 
 ## Operational defaults (`UgcConfig`)
 
