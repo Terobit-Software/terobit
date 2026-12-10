@@ -1,6 +1,7 @@
 //! Proc macros for `ugc-sdk`.
 //!
-//! `#[system]` keeps the user's function as written and adds two exports:
+//! `#[system]` keeps the user's function as written and adds two exports
+//! (kebab-case `ugc-meta-<name>`/`ugc-run-<name>` under `backend-direct`):
 //! - `ugc_meta_<name>`: describes every parameter (queries, resources,
 //!   commands, locals, messages) so the host can build a real Bevy system;
 //! - `ugc_run_<name>`: fetches each parameter from the staged buffers and
@@ -40,16 +41,20 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
     let meta = format_ident!("__ugc_meta_{}", name);
     let run = format_ident!("__ugc_run_{}", name);
+    let meta_w = format_ident!("__ugc_meta_export_{}", name);
+    let run_w = format_ident!("__ugc_run_export_{}", name);
+    let kebab = name_str.replace('_', "-");
     let meta_export = LitStr::new(&format!("ugc_meta_{name_str}"), name.span());
     let run_export = LitStr::new(&format!("ugc_run_{name_str}"), name.span());
+    let meta_kebab = LitStr::new(&format!("ugc-meta-{kebab}"), name.span());
+    let run_kebab = LitStr::new(&format!("ugc-run-{kebab}"), name.span());
     let describes = tys.iter().map(|t| quote! { <#t as ::ugc_sdk::SystemParam>::describe(&mut __m); });
     let fetches = tys.iter().map(|t| quote! { <#t as ::ugc_sdk::SystemParam>::fetch() });
     quote! {
         #f
 
         #[doc(hidden)]
-        #[unsafe(export_name = #meta_export)]
-        pub extern "C" fn #meta() -> u64 {
+        fn #meta() -> u64 {
             let mut __m = match ::ugc_sdk::__private::Meta::begin(#name_str) {
                 Ok(m) => m,
                 Err(cached) => return cached,
@@ -59,14 +64,16 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
 
         #[doc(hidden)]
-        #[unsafe(export_name = #run_export)]
-        pub extern "C" fn #run() {
+        fn #run() {
             ::ugc_sdk::__private::begin_run(#name_str);
-            // SAFETY: the host called `ugc_meta_*` and `ugc_prepare` for this
-            // system first; each param is fetched once, in describe order.
+            // SAFETY: the host called the meta export (and, when staging,
+            // `ugc_prepare`) for this system first; each param is fetched
+            // once, in describe order.
             unsafe { #name(#(#fetches),*); }
             ::ugc_sdk::__private::end_run();
         }
+
+        ::ugc_sdk::__export_system!(#meta_export, #meta_kebab, #run_export, #run_kebab, #meta, #run, #meta_w, #run_w);
     }
     .into()
 }

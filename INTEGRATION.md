@@ -181,6 +181,10 @@ alternated with the previous commit in one session. Raw numbers are in
   validating every written `Transform` (40 guest bytes against 48 in
   Bevy). Doing better means moving fewer bytes, which is the D2 path
   (`DUAL_PATH.md`).
+- D2 has since been built and measured on branch `research/d2-zero-copy`
+  (RESULTS.md, Phase 6). It runs at 9–30× native, because each builtin
+  call keeps Wasmtime's epoch and instance-flag checks. It is not part of
+  this integration plan; nothing here depends on it.
 
 ## Operational defaults (`UgcConfig`)
 

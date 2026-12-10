@@ -96,7 +96,7 @@ fn run(delta: bool, sys: &str, frames: usize) -> (Vec<(u64, [u32; 10])>, Vec<(u6
     let cfg = UgcConfig { delta_staging: delta, ..Default::default() };
     let mut app: App = script_app(cfg);
     populate_script(&mut app, 3000, "demo");
-    let id = load_script_systems(app.world_mut(), "demo", DEMO, Some(&[sys])).unwrap();
+    let id = load_script_systems(app.world_mut(), "demo", demo(), Some(&[sys])).unwrap();
     app.add_systems(Update, (perturb_before.before(UgcSet), perturb_after.after(UgcSet)));
     for _ in 0..frames {
         step(&mut app);

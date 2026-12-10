@@ -1,3 +1,4 @@
 target/
 guests/target/
 guests/target-simd/
+guests/target-direct/

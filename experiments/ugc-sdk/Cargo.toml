@@ -7,3 +7,7 @@ edition.workspace = true
 
 [dependencies]
 ugc-sdk-macros.workspace = true
+
+[features]
+# Zero-copy D2 path: query items go through the `ugc:ecs/data` builtin.
+backend-direct = []

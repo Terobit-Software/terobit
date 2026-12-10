@@ -3,6 +3,7 @@
 //! versus the same systems written natively, each timed as a whole
 //! `App::update()`. Run with:
 //!   cargo run --release -p ugc-host --example sdk_bench -- [frames]
+//! Set `UGC_TEST_BACKEND=direct` to run the D2 (zero-copy) build of the guest.
 
 #[path = "../tests/common/mod.rs"]
 mod common;
@@ -98,9 +99,9 @@ fn main() {
             populate_native(&mut nat, n);
             add_native(&mut nat);
             let (nm, _) = time_frames(&mut nat, frames);
-            let mut s = script_app(UgcConfig { table_staging: std::env::var("UGC_TABLE_STAGING").as_deref() != Ok("0"), delta_staging: std::env::var("UGC_DELTA").as_deref() != Ok("0"), ..Default::default() });
+            let mut s = script_app(UgcConfig { table_staging: std::env::var("UGC_TABLE_STAGING").as_deref() != Ok("0"), delta_staging: std::env::var("UGC_DELTA").as_deref() != Ok("0"), run_budget_ticks: 200, ..Default::default() });
             populate_script(&mut s, n, "demo");
-            let id = load_script_systems(s.world_mut(), "demo", DEMO, Some(&[sys])).unwrap();
+            let id = load_script_systems(s.world_mut(), "demo", demo(), Some(&[sys])).unwrap();
             let (sm, sp) = time_frames(&mut s, frames);
             let st = s.world().resource::<UgcScripts>().status(id);
             assert!(st.disabled.is_none(), "{st:?}");

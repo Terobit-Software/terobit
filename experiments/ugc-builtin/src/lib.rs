@@ -5,6 +5,8 @@
 //! sandbox. The builtin WAT is generated from the Rust layout below with
 //! `offset_of!`, so the offsets it uses can't drift from the host struct.
 
+pub mod direct;
+
 use std::mem::{offset_of, size_of};
 
 /// Number of column slots. Column indices from the guest are masked with

@@ -7,7 +7,7 @@ mod common;
 use std::time::Instant;
 
 use common::*;
-use ugc_host::{UgcConfig, UgcEngine, load_script};
+use ugc_host::{UgcConfig, UgcEngine, load_script, load_script_systems};
 use wasmtime::Module;
 
 fn med(mut v: Vec<f64>) -> f64 {
@@ -27,4 +27,12 @@ fn main() {
     println!("| compile (Module::new) | {compile:.1} ms |");
     println!("| precompiled load (Module::deserialize) | {deser:.2} ms |");
     println!("| load_script total (compile + instantiate + 12 systems) | {load:.1} ms |");
+    // B2 vs D2 on the same four systems (D2 refuses message readers and
+    // `Changed`, so not all 12 load there). D2's load adds componentizing
+    // the core module and compiling it together with the builtin.
+    let four: &[&str] = &["w1_sum", "w2_integrate", "w3_sparse", "w5_health"];
+    for (name, wasm) in [("B2", DEMO), ("D2", DEMO_DIRECT)] {
+        let t = med((0..10).map(|i| { let t = Instant::now(); load_script_systems(app.world_mut(), &format!("{name}{i}"), wasm, Some(four)).unwrap(); t.elapsed().as_secs_f64() * 1e3 }).collect());
+        println!("| {name} load_script_systems (4 systems, {} KiB) | {t:.1} ms |", wasm.len() / 1024);
+    }
 }

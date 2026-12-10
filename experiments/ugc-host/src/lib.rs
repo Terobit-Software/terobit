@@ -18,6 +18,7 @@
 //! corrupt its own memory or have its writes rejected.
 
 pub mod cmds;
+mod direct;
 pub mod meta;
 
 use std::alloc::Layout;
@@ -159,6 +160,23 @@ pub trait UgcEngineComponent: Component<Mutability = Mutable> + Sized {
     /// example renormalized a quaternion); the host then refreshes the
     /// guest's staged copy.
     fn read(bytes: &[u8], cfg: &UgcConfig) -> Option<(Self, bool)>;
+    /// D2 only. Byte offsets in `Self` of the guest mirror's 4-byte words,
+    /// in order; unused slots must still name an initialized word. `None`
+    /// keeps the component off the direct path.
+    fn direct_words() -> Option<[u32; 16]> {
+        None
+    }
+    /// D2 only: the guest wrote this value in place (every word a finite
+    /// f32; the builtin enforces that). Repair it to satisfy `read`'s
+    /// invariants. Returns true if anything changed.
+    fn fix(&mut self, _cfg: &UgcConfig) -> bool {
+        false
+    }
+}
+
+/// Non-finite to 0 (defensive; the D2 builtin already rejects them).
+fn fin(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
 }
 
 fn f32s<const N: usize>(b: &[u8]) -> [f32; N] {
@@ -184,6 +202,29 @@ fn put_f32s<const N: usize>(out: &mut [u8], v: &[f32; N]) {
 }
 
 impl UgcEngineComponent for Transform {
+    fn direct_words() -> Option<[u32; 16]> {
+        Some(direct::transform_words())
+    }
+    fn fix(&mut self, cfg: &UgcConfig) -> bool {
+        let (lt, ls) = (cfg.max_abs_translation, cfg.max_abs_scale);
+        let clamp = |v: Vec3, l: f32| {
+            let c = Vec3::new(fin(v.x).clamp(-l, l), fin(v.y).clamp(-l, l), fin(v.z).clamp(-l, l));
+            (c, c.to_array().map(f32::to_bits) != v.to_array().map(f32::to_bits))
+        };
+        let (t, ct) = clamp(self.translation, lt);
+        let (s, cs) = clamp(self.scale, ls);
+        let q = self.rotation;
+        let len2 = q.length_squared();
+        let (r, cr) = if !(1e-6..=1e6).contains(&len2) {
+            (Quat::IDENTITY, true)
+        } else if (len2 - 1.0).abs() > 1e-5 {
+            (q / len2.sqrt(), true)
+        } else {
+            (q, false)
+        };
+        *self = Transform { translation: t, rotation: r, scale: s };
+        ct | cs | cr
+    }
     const NAME: &'static str = "Transform";
     const SIZE: usize = 40;
     const ALIGN: usize = 4;
@@ -244,6 +285,10 @@ struct EngineEntry {
     unpack_run: unsafe fn(*mut u8, &[UnsafeCell<Tick>], &[u8], &mut [u8], Tick, &UgcConfig) -> (u64, u64),
     insert: fn(&mut EntityWorldMut, &[u8], &UgcConfig) -> bool,
     remove: fn(&mut EntityWorldMut),
+    /// D2: word offsets (see `UgcEngineComponent::direct_words`).
+    direct_words: Option<[u32; 16]>,
+    /// D2: repair dirty rows in place and stamp their ticks; (written, repaired).
+    fix_run: unsafe fn(*mut u8, &[UnsafeCell<Tick>], &[u8], Tick, &UgcConfig) -> (u64, u64),
 }
 
 fn pack_t<T: UgcEngineComponent>(p: Ptr<'_>, out: &mut [u8]) {
@@ -315,6 +360,35 @@ unsafe fn unpack_run_t<T: UgcEngineComponent>(
     (w, rej)
 }
 
+/// D2 write-back: the guest already wrote dirty rows in place. Repair each
+/// and stamp its change tick.
+///
+/// # Safety
+/// As for `unpack_run_t`.
+unsafe fn fix_run_t<T: UgcEngineComponent>(
+    base: *mut u8,
+    ticks: &[UnsafeCell<Tick>],
+    dirty: &[u8],
+    this: Tick,
+    cfg: &UgcConfig,
+) -> (u64, u64) {
+    let dst = base.cast::<T>();
+    let ticks = &ticks[..dirty.len()];
+    let (mut w, mut fixed) = (0, 0);
+    for (k, &d) in dirty.iter().enumerate() {
+        if d == 0 {
+            continue;
+        }
+        // SAFETY: caller contract; k < dirty.len() == ticks.len().
+        unsafe {
+            fixed += (*dst.add(k)).fix(cfg) as u64;
+            *ticks.get_unchecked(k).get() = this;
+        }
+        w += 1;
+    }
+    (w, fixed)
+}
+
 fn insert_t<T: UgcEngineComponent>(e: &mut EntityWorldMut, b: &[u8], cfg: &UgcConfig) -> bool {
     T::read(b, cfg).map(|(v, _)| e.insert(v)).is_some()
 }
@@ -349,6 +423,8 @@ pub fn register_engine_component<T: UgcEngineComponent>(world: &mut World) {
         unpack_run: unpack_run_t::<T>,
         insert: insert_t::<T>,
         remove: remove_t::<T>,
+        direct_words: T::direct_words(),
+        fix_run: fix_run_t::<T>,
     };
     world.get_resource_or_init::<UgcRegistry>().engine.insert(T::NAME.to_owned(), e);
 }
@@ -444,6 +520,9 @@ pub struct UgcFrame(pub u32);
 #[derive(Resource)]
 pub struct UgcEngine {
     pub engine: Engine,
+    /// For the D2 path: cross-module inlining on, so builtin calls inline
+    /// into the guest. Kept separate so B2 code is compiled as before.
+    engine_direct: Engine,
     pub config: UgcConfig,
     stop: Arc<AtomicBool>,
 }
@@ -462,15 +541,18 @@ impl UgcEngine {
         c.wasm_memory64(false);
         c.wasm_threads(false);
         let engine = Engine::new(&c)?;
+        c.compiler_inlining(wasmtime::Inlining::Yes);
+        let engine_direct = Engine::new(&c)?;
         let stop = Arc::new(AtomicBool::new(false));
-        let (e, s, tick) = (engine.clone(), stop.clone(), config.epoch_tick);
+        let (e, ed, s, tick) = (engine.clone(), engine_direct.clone(), stop.clone(), config.epoch_tick);
         std::thread::Builder::new().name("ugc-epoch".into()).spawn(move || {
             while !s.load(Ordering::Relaxed) {
                 std::thread::sleep(tick);
                 e.increment_epoch();
+                ed.increment_epoch();
             }
         })?;
-        Ok(UgcEngine { engine, config, stop })
+        Ok(UgcEngine { engine, engine_direct, config, stop })
     }
 }
 
@@ -499,7 +581,17 @@ struct HostState {
     limits: StoreLimits,
 }
 
-struct Inst {
+enum Inst {
+    Staged(StagedInst),
+    Direct(direct::DirectInst),
+}
+
+enum RunFn {
+    Staged(TypedFunc<(), ()>),
+    Direct(direct::DirectRun),
+}
+
+struct StagedInst {
     store: Store<HostState>,
     memory: Memory,
     prepare: TypedFunc<(u32, u32), u32>,
@@ -576,6 +668,8 @@ struct Col {
     /// staged.
     shared_write: bool,
     engine: Option<EngineEntry>,
+    /// D2: byte offset in Bevy's layout of each guest word.
+    doffs: [u32; 16],
 }
 
 struct QPlan {
@@ -691,7 +785,7 @@ struct SysCtx {
     module: Arc<str>,
     inst: Arc<Mutex<Inst>>,
     status: Arc<Mutex<ScriptStatus>>,
-    run: TypedFunc<(), ()>,
+    run: RunFn,
     queries: Vec<QPlan>,
     readers: Vec<RPlan>,
     writers: Arc<HashMap<String, usize>>,
@@ -714,6 +808,35 @@ pub fn load_script_systems(world: &mut World, module: &str, wasm: &[u8], only: O
         let e = world.resource::<UgcEngine>();
         (e.engine.clone(), e.config.clone())
     };
+    let limits = StoreLimitsBuilder::new()
+        .memory_size(cfg.max_memory_bytes)
+        .memories(if direct::wants_direct(wasm) { 2 } else { 1 }) // direct: guest + builtin
+        .tables(4)
+        .table_elements(64 * 1024)
+        .instances(if direct::wants_direct(wasm) { 16 } else { 1 })
+        .build();
+    if direct::wants_direct(wasm) {
+        let engine = world.resource::<UgcEngine>().engine_direct.clone();
+        let (component, names) = direct::componentize(wasm)?;
+        let c = direct::compile(&engine, &component)?;
+        let (mut store, inst) = direct::instantiate(&engine, &c, limits, cfg.load_budget_ticks)?;
+        let abi = inst.get_typed_func::<(), (u32,)>(&mut store, "ugc-abi")?.call(&mut store, ())?.0;
+        ensure!(abi == ugc_abi_version(), "script ABI {abi}, host supports {}", ugc_abi_version());
+        let out = inst.get_typed_func::<(), (Vec<u8>,)>(&mut store, "ugc-out")?;
+        let mut metas = Vec::new();
+        for k in &names {
+            let snake = k.replace('-', "_");
+            ensure!(meta::valid_name(&snake), "bad system name {snake:?}");
+            let f = inst.get_typed_func::<(), (Vec<u8>,)>(&mut store, &format!("ugc-meta-{k}"))?;
+            let (text,) = f.call(&mut store, ())?;
+            ensure!(text.len() <= meta::MAX_META_BYTES, "metadata for {snake} too large");
+            let text = std::str::from_utf8(&text).context("metadata isn't UTF-8")?;
+            let run = inst.get_typed_func::<(f64, f32, u32), ()>(&mut store, &format!("ugc-run-{k}"))?;
+            metas.push((meta::parse(text, &snake)?, RunFn::Direct(run)));
+        }
+        let sys_names = names.iter().map(|k| k.replace('-', "_")).collect();
+        return add_script(world, module, sys_names, Inst::Direct(direct::DirectInst { store, out }), metas, &cfg, only);
+    }
     let m = Module::new(&engine, wasm).map_err(|e| anyhow!("compiling script: {e:#}"))?;
     let imports: Vec<String> = m.imports().map(|i| format!("{}::{}", i.module(), i.name())).collect();
     ensure!(imports.is_empty(), "scripts may not import anything, this one imports {imports:?}");
@@ -724,13 +847,6 @@ pub fn load_script_systems(world: &mut World, module: &str, wasm: &[u8], only: O
     sys_names.sort_by_key(|n| m.exports().position(|e| e.name() == format!("ugc_meta_{n}")));
     ensure!(!sys_names.is_empty(), "script exports no systems");
 
-    let limits = StoreLimitsBuilder::new()
-        .memory_size(cfg.max_memory_bytes)
-        .memories(1)
-        .tables(4)
-        .table_elements(64 * 1024)
-        .instances(1)
-        .build();
     let mut store = Store::new(&engine, HostState { limits });
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(cfg.load_budget_ticks);
@@ -745,7 +861,6 @@ pub fn load_script_systems(world: &mut World, module: &str, wasm: &[u8], only: O
 
     // Metadata for every system first, so a bad one fails the whole load.
     let mut metas = Vec::new();
-    let mut runs = Vec::new();
     for name in &sys_names {
         ensure!(meta::valid_name(name), "bad system name {name:?}");
         let f = instance.get_typed_func::<(), u64>(&mut store, &format!("ugc_meta_{name}"))?;
@@ -755,17 +870,30 @@ pub fn load_script_systems(world: &mut World, module: &str, wasm: &[u8], only: O
         let data = memory.data(&store);
         let r = range(data.len(), ptr, len).map_err(|e| anyhow!("{e}"))?;
         let text = std::str::from_utf8(&data[r]).context("metadata isn't UTF-8")?;
-        metas.push(meta::parse(text, name)?);
-        runs.push(instance.get_typed_func::<(), ()>(&mut store, &format!("ugc_run_{name}"))?);
+        let p = meta::parse(text, name)?;
+        metas.push((p, RunFn::Staged(instance.get_typed_func::<(), ()>(&mut store, &format!("ugc_run_{name}"))?)));
     }
+    let inst = Inst::Staged(StagedInst { store, memory, prepare, prepare_msgs, globals, out });
+    add_script(world, module, sys_names, inst, metas, &cfg, only)
+}
 
+fn add_script(
+    world: &mut World,
+    module: &str,
+    sys_names: Vec<String>,
+    inst: Inst,
+    metas: Vec<(SystemMeta, RunFn)>,
+    cfg: &UgcConfig,
+    only: Option<&[&str]>,
+) -> anyhow::Result<ScriptId> {
+    let cfg = cfg.clone();
     let id = ScriptId(world.resource::<UgcScripts>().scripts.len() as u32);
     let module: Arc<str> = module.into();
     let status = Arc::new(Mutex::new(ScriptStatus { name: module.to_string(), systems: sys_names.clone(), ..Default::default() }));
-    let inst = Arc::new(Mutex::new(Inst { store, memory, prepare, prepare_msgs, globals, out }));
+    let inst = Arc::new(Mutex::new(inst));
 
     let mut systems = Vec::new();
-    for (meta, run) in metas.into_iter().zip(runs) {
+    for (meta, run) in metas {
         if only.is_some_and(|o| !o.contains(&meta.name.as_str())) {
             continue;
         }
@@ -798,7 +926,7 @@ fn build_system(
     status: &Arc<Mutex<ScriptStatus>>,
     cfg: &UgcConfig,
     meta: SystemMeta,
-    run: TypedFunc<(), ()>,
+    run: RunFn,
 ) -> anyhow::Result<bevy_ecs::system::ScheduleSystem> {
     // Resolve every component and check access before touching the world's
     // schedule: Bevy panics on conflicting access, we return an error.
@@ -836,7 +964,13 @@ fn build_system(
                     let writable = t.verb == Verb::Write;
                     let size_bevy = world.components().get_info(id).map_or(0, |i| i.layout().size());
                     ensure!(engine.is_some() || size_bevy == t.comp.size, "{}: {} stride mismatch", meta.name, t.comp.name);
-                    cols.push(Col { id, size: t.comp.size, size_bevy, writable, shared_write: false, engine });
+                    // D2 word map: engine components declare theirs; script
+                    // components are plain bytes, word i at 4 * i.
+                    let doffs = match engine {
+                        Some(e) => e.direct_words.unwrap_or([0; 16]),
+                        None => std::array::from_fn(|i| if 4 * i + 4 <= t.comp.size { 4 * i as u32 } else { 0 }),
+                    };
+                    cols.push(Col { id, size: t.comp.size, size_bevy, writable, shared_write: false, engine, doffs });
                     if writable { writes.insert(id) } else { reads.insert(id) };
                 }
                 Verb::With => with.push(id),
@@ -940,6 +1074,23 @@ fn build_system(
         }
     }
 
+    if matches!(run, RunFn::Direct(_)) {
+        // What the D2 prototype supports; the rest stays on B2.
+        ensure!(readers.is_empty(), "{}: message readers aren't supported on the direct path", meta.name);
+        for p in &plans {
+            ensure!(p.guest_id < 128, "{}: too many queries for the direct path", meta.name);
+            ensure!(p.matcher.is_some(), "{}: the direct path needs table-stored components", meta.name);
+            ensure!(p.changed.is_empty(), "{}: Changed filters aren't supported on the direct path", meta.name);
+            for c in &p.cols {
+                ensure!(c.size % 4 == 0 && c.size <= 64, "{}: direct components must be whole words, at most 16", meta.name);
+                ensure!(
+                    c.engine.is_none_or(|e| e.direct_words.is_some()),
+                    "{}: an engine component has no direct layout",
+                    meta.name
+                );
+            }
+        }
+    }
     let mut ctx = SysCtx {
         script,
         module: module.clone(),
@@ -994,7 +1145,10 @@ impl SysCtx {
         let inst = self.inst.clone();
         let mut g = inst.lock().unwrap();
         let mut stats = RunStats::default();
-        let r = self.stage_run_apply(&mut g, qs, time, frame, ticks, bus, commands, cells, &mut stats);
+        let r = match &mut *g {
+            Inst::Staged(g) => self.stage_run_apply(g, qs, time, frame, ticks, bus, commands, cells, &mut stats),
+            Inst::Direct(g) => self.direct_run_apply(g, time, frame, ticks, commands, cells, &mut stats),
+        };
         let mut s = self.status.lock().unwrap();
         s.runs += 1;
         s.rejected_writes += stats.rejected_writes;
@@ -1015,7 +1169,7 @@ impl SysCtx {
     #[allow(clippy::too_many_arguments)]
     fn stage_run_apply(
         &mut self,
-        g: &mut Inst,
+        g: &mut StagedInst,
         qs: &mut [Query<FilteredEntityMut>],
         time: Option<&Time>,
         frame: u32,
@@ -1025,7 +1179,8 @@ impl SysCtx {
         cells: UgcCells,
         stats: &mut RunStats,
     ) -> Result<(), Fail> {
-        let Inst { store, memory, prepare, prepare_msgs, globals, out } = g;
+        let StagedInst { store, memory, prepare, prepare_msgs, globals, out } = g;
+        let RunFn::Staged(run) = &self.run else { unreachable!("staged instance with a direct run") };
         store.set_epoch_deadline(self.cfg.run_budget_ticks);
 
         // Globals.
@@ -1242,7 +1397,7 @@ impl SysCtx {
 
         stats.ns[1] += lap(&mut clk);
         // Run. A trap here discards every write and command of this run.
-        self.run.call(&mut *store, ())?;
+        run.call(&mut *store, ())?;
         stats.ns[2] += lap(&mut clk);
 
         // Write back dirty rows.
@@ -1373,28 +1528,182 @@ impl SysCtx {
                 return Ok(());
             }
             let bytes = &data[range(data.len(), ptr, len)?];
-            let (cmds, err) = cmds::parse(bytes, self.cfg.max_cmds_per_run);
-            if let Some(e) = err {
-                stats.rejected_cmds += 1;
-                if matches!(e, cmds::CmdError::Malformed(_)) {
-                    // Don't apply half of a corrupt stream.
-                    return Ok(());
+            self.queue_commands(bytes, commands, stats);
+        }
+        stats.ns[4] += lap(&mut clk);
+        Ok(())
+    }
+}
+
+impl SysCtx {
+    /// One run on the D2 path: the builtin reads and writes Bevy's columns
+    /// in place, so there is no staging. Before the call, one descriptor per
+    /// (table, column) and the query directory; after it, change ticks and
+    /// in-place repair for every row the guest wrote.
+    #[allow(clippy::too_many_arguments)]
+    fn direct_run_apply(
+        &mut self,
+        g: &mut direct::DirectInst,
+        time: Option<&Time>,
+        frame: u32,
+        ticks: &SystemChangeTick,
+        commands: &mut Commands,
+        cells: UgcCells,
+        stats: &mut RunStats,
+    ) -> Result<(), Fail> {
+        use ugc_builtin::direct::{Col as DCol, SLOTS};
+        let RunFn::Direct(run) = &self.run else { unreachable!("direct instance with a staged run") };
+        let this = ticks.this_run();
+        let lap = |t: &mut std::time::Instant| {
+            let n = t.elapsed().as_nanos() as u64;
+            *t = std::time::Instant::now();
+            n
+        };
+        let mut clk = std::time::Instant::now();
+        // SAFETY: see `UgcCells`. Descriptors cover only columns this
+        // system's queries declared (writable only for write terms), for the
+        // tables those queries matched, and are cleared before returning.
+        let tables = unsafe { &cells.0.storages().tables };
+        let cap = self.cfg.max_rows_per_query;
+        let mut ent_offs = [0u32; 16];
+        ent_offs[1] = 4;
+        {
+            let h = &mut g.store.data_mut().h;
+            let mut slot = 0usize;
+            for p in self.queries.iter_mut() {
+                p.runs.clear();
+                let m = p.matcher.as_mut().expect("checked at load");
+                m.update_archetypes_unsafe_world_cell(cells.0);
+                let first = slot;
+                let mut n = 0;
+                for tid in m.matched_tables() {
+                    let len = tables[tid].entity_count() as usize;
+                    let take = len.min(cap - n);
+                    stats.truncated_rows += (len - take) as u64;
+                    if take == 0 {
+                        continue;
+                    }
+                    if slot + 1 + p.cols.len() > SLOTS {
+                        return Err(Fail::Abi("too many tables for the direct path"));
+                    }
+                    // `row` holds the table's first slot here.
+                    p.runs.push(Run { table: tid, start: 0, len: take, row: slot });
+                    slot += 1 + p.cols.len();
+                    n += take;
+                }
+                p.n = n;
+                h.info[2 * p.guest_id as usize] = first as u32;
+                h.info[2 * p.guest_id as usize + 1] = p.runs.len() as u32;
+                let nw = p.cols.iter().filter(|c| c.writable).count();
+                p.dirty_scratch.clear();
+                p.dirty_scratch.resize(n * nw, 0);
+                let mut rest: &mut [u8] = &mut p.dirty_scratch;
+                for run in &p.runs {
+                    let t = &tables[run.table];
+                    // SAFETY (both): the entity slice and columns hold `len`
+                    // live rows; access is declared by this system's queries.
+                    h.cols[run.row] = unsafe { DCol::set(t.entities().as_ptr().cast(), 8, run.len, false, false, ent_offs, None) };
+                    for (i, c) in p.cols.iter().enumerate() {
+                        let col = t.get_column(c.id).expect("table holds queried column");
+                        let base = unsafe { col.get_data_unchecked(table_row(0)).as_ptr() };
+                        let dirty = if c.writable {
+                            let (d, r) = std::mem::take(&mut rest).split_at_mut(run.len);
+                            rest = r;
+                            Some(d)
+                        } else {
+                            None
+                        };
+                        h.cols[run.row + 1 + i] =
+                            unsafe { DCol::set(base, c.size_bevy, run.len, c.writable, c.engine.is_some(), c.doffs, dirty) };
+                    }
                 }
             }
-            if !cmds.is_empty() {
-                let a = ApplyCtx {
-                    script: self.script,
-                    module: self.module.clone(),
-                    status: self.status.clone(),
-                    writers: self.writers.clone(),
-                    commands: self.commands,
-                    cfg: self.cfg.clone(),
-                };
-                commands.queue(move |world: &mut World| a.apply(world, cmds));
+        }
+        stats.ns[1] += lap(&mut clk);
+
+        let (el, dt) = time.map_or((0.0, 0.0), |t| (t.elapsed_secs_f64(), t.delta_secs()));
+        g.store.set_epoch_deadline(self.cfg.run_budget_ticks);
+        let r = run.call(&mut g.store, (el, dt, frame));
+        // No descriptor may outlive this call, trap or not.
+        g.store.data_mut().h.clear();
+        stats.ns[2] += lap(&mut clk);
+
+        // Writes already landed, even if the guest trapped: stamp and repair
+        // every dirty row either way.
+        for p in &self.queries {
+            let mut d0 = 0;
+            for run in &p.runs {
+                let t = &tables[run.table];
+                for c in p.cols.iter().filter(|c| c.writable) {
+                    let dirty = &p.dirty_scratch[d0..d0 + run.len];
+                    d0 += run.len;
+                    if !dirty.iter().any(|&d| d != 0) {
+                        continue;
+                    }
+                    let col = t.get_column(c.id).expect("table holds queried column");
+                    // SAFETY: write access held; no reference into the column is live.
+                    let base = unsafe { col.get_data_unchecked(table_row(0)).as_ptr().cast_mut() };
+                    let ticks = unsafe { col.get_changed_ticks_slice(t.entity_count() as usize) };
+                    let ticks = &ticks[..run.len];
+                    let written = match c.engine {
+                        Some(en) => {
+                            // SAFETY: rows 0..len are live engine Ts.
+                            let (w, fixed) = unsafe { (en.fix_run)(base, ticks, dirty, this, &self.cfg) };
+                            stats.rejected_writes += fixed;
+                            w
+                        }
+                        None => {
+                            let mut w = 0;
+                            for (tk, _) in ticks.iter().zip(dirty).filter(|(_, d)| **d != 0) {
+                                // SAFETY: write access held.
+                                unsafe { *tk.get() = this };
+                                w += 1;
+                            }
+                            w
+                        }
+                    };
+                    if written > 0 {
+                        bump_summary(col, this);
+                    }
+                }
+            }
+        }
+        stats.ns[3] += lap(&mut clk);
+        r?;
+
+        if self.commands || !self.writers.is_empty() {
+            let (bytes,) = g.out.call(&mut g.store, ())?;
+            if bytes.len() > self.cfg.max_cmd_bytes {
+                stats.rejected_cmds += 1;
+            } else {
+                self.queue_commands(&bytes, commands, stats);
             }
         }
         stats.ns[4] += lap(&mut clk);
         Ok(())
+    }
+
+    /// Parse a run's command stream and queue it for the next sync point.
+    fn queue_commands(&self, bytes: &[u8], commands: &mut Commands, stats: &mut RunStats) {
+        let (cmds, err) = cmds::parse(bytes, self.cfg.max_cmds_per_run);
+        if let Some(e) = err {
+            stats.rejected_cmds += 1;
+            if matches!(e, cmds::CmdError::Malformed(_)) {
+                // Don't apply half of a corrupt stream.
+                return;
+            }
+        }
+        if !cmds.is_empty() {
+            let a = ApplyCtx {
+                script: self.script,
+                module: self.module.clone(),
+                status: self.status.clone(),
+                writers: self.writers.clone(),
+                commands: self.commands,
+                cfg: self.cfg.clone(),
+            };
+            commands.queue(move |world: &mut World| a.apply(world, cmds));
+        }
     }
 }
 

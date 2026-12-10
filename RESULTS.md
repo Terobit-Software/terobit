@@ -1,7 +1,7 @@
 # RESULTS: Wasm scripting data paths for a Bevy ECS
 
 Status: **done.** The data path chosen after Phase 3 was **B2 + E**, with a writeup on also running D2 behind the same SDK (`DUAL_PATH.md`). Prototypes and the safety gate are built and pass; integration steps are in `INTEGRATION.md`.
-Everything lives in `experiments/` on branch `research/find-best-ecs-path`. No production code was touched.
+Everything lives in `experiments/` on branch `research/find-best-ecs-path`. No production code was touched. Branch `research/d2-zero-copy` adds a working D2 backend behind the same SDK (Phase 6): it is safe and passes the same tests, but runs at 9–30× native against B2's 1.2–4.7×.
 
 **Bottom line**
 
@@ -342,12 +342,67 @@ Not in the TCB: the SDK, the macros, anything in guest memory.
 
 D2 would add the builtin and Wasmtime's compile-time builtins and unsafe intrinsics (`DUAL_PATH.md` section 6).
 
+## Phase 6: D2 zero-copy through the SDK (branch `research/d2-zero-copy`)
+
+`DUAL_PATH.md` is now built. The same `demo-script` source compiles to either backend (`--features ugc-sdk/backend-direct` selects D2). The host detects a D2 module by its `ugc:ecs/data` imports, wraps it into a component (`wit-component`), and compiles it together with the trusted builtin. Each run points descriptors at Bevy's table columns, then stamps change ticks for dirty rows and repairs out-of-range engine values after the run.
+
+| Piece | Where |
+|---|---|
+| Builtin (`rows`, `info`, `get-u32`, `get-row`, `set-u32`) and descriptor layout | `ugc-builtin/src/direct.rs` |
+| SDK backend: `Ref`/`Mut` as local copies, writes of changed words on `Mut` drop | `ugc-sdk/src/direct.rs` |
+| Host: componentize, compile, descriptors per table, ticks and fix-up even on trap | `ugc-host/src/direct.rs`, `direct_run_apply` in `ugc-host/src/lib.rs` |
+| D2-only raw-guest safety tests | `ugc-host/tests/direct.rs` |
+
+**Tests.** `UGC_TEST_BACKEND=direct` runs parity, delta and hostile against the D2 build. Every check passes: parity 12, delta 3, hostile 20. The parity tests that use features D2 refuses (message readers, `Changed`, per-entity staging) check for a clear load error instead. `tests/direct.rs` adds 12 raw-guest cases:
+- NaN or Inf traps before landing.
+- Writes before a trap stay and get change ticks.
+- A huge translation or a zero quaternion is repaired and counted.
+- Out-of-range rows, empty or masked slots, and stores to read-only columns trap.
+- A `get-row` return area past the end of guest memory traps.
+- A second guest memory and foreign imports are refused at load.
+
+Mutation checks (no tick stamping, no repair, no NaN check in the builtin) each fail at least one test.
+
+**Performance** (`experiments/results/phase6_d2_sdk_bench.md`, two alternated runs each, × native):
+
+| W | N | B2 | D2 |
+|---|---|---|---|
+| W1 read-only | 10k | 1.4–3.1× | 30× |
+| W2 integrate | 10k | 3.7–4.4× | 33–37× |
+| W3 1 % writes | 10k | 1.8–2.3× | 32–35× |
+| W5 B2 | 10k | 3.0× | 24–28× |
+| W1 read-only | 100k | 1.2–1.8× | 8.8–9.0× |
+| W2 integrate | 100k | 3.0–3.1× | 24–25× |
+| W3 1 % writes | 100k | 1.6–2.8× | 24–30× |
+| W5 B2 | 100k | 3.2–3.7× | 23–26× |
+| W5 E | 100k | 2.9–4.7× | 24–28× |
+
+Host-side time is now near zero (descriptors: ≤ 9 µs; fix-up and ticks: about 1 ms for 100k dirty `Transform`s). All the time moved into the guest:
+
+- **Each builtin call costs about 4–5 ns.** After inlining, every call keeps the epoch check and the component adapter's instance-flag check and restore (Phase 2), plus about 5 descriptor loads. B2 does the same read as one plain load.
+- **The SDK API makes it worse.** `&T` and `&mut T` give the author a whole value, so the SDK copies every word of the component. W1 reads 3 `Transform` fields but loads 10 words. The Phase 2 harness's D read single fields, which is why it measured W1 at 8× and the SDK path first measured about 25×.
+- **Batching helps, but not enough.** `get-row` returns all 16 words of a row in one call: one bounds check, unchecked loads, then a copy through the lift adapter. That brought W1 from 5.2 ms to 2.4 ms. It still costs about 24 ns, the price of five `get-u32` calls, so the SDK uses it only for components of 6 or more words. W2 went from 11.9 to 8.6 ms.
+- **D2 no longer wins at sparse writes.** In the harness, D won W3 (6.4× vs 7.0×) because B2 copied every row in and out. B2's delta staging removed that cost, and D2 still reads every row through the builtin.
+
+**Load cost.** D2 load takes 87.5 ms against B2's 28.1 ms for the same four systems. The extra time goes to componentizing and compiling with the builtin.
+
+**Semantics and limits** (all refused at load with a clear message):
+- No message readers.
+- No `Changed` filters: rows are visited in place, so the dirty bits B2 uses for `Changed` don't exist.
+- Components must be whole 4-byte words, at most 64 bytes.
+- At most 64 descriptor slots per system, 256 directory words, and 128 queries.
+- Table storage only.
+- Engine components need a word map (`direct_words`).
+- Writes land in place, so a trap leaves the writes made before it (with ticks and repairs). B2 drops the whole run.
+
+**Verdict.** D2 works and is contained, but it is 5–15× slower than B2 on every workload measured. It is only worth reconsidering if Wasmtime drops the per-call epoch and flag checks for inlined, loop-free builtins. Without those checks, Phase 2 measured D/W2/10k in-guest at 83 µs instead of 253 µs. Its one remaining advantage is no staging memory.
+
 ## Recommendation
 
 1. **Ship B2 + E** through the SDK as prototyped. Table-direct and delta staging are in, and whole frames run at 1.5–4.2× native. What's left from `INTEGRATION.md` step 4 is reviewing `UgcCells` (unsafe code) and handling `changed_by` tracking.
 2. Keep `Ref`/`Mut` guard items so script source stays independent of the data path.
-3. Add D2 only for scripts with large, sparse-write queries, per `DUAL_PATH.md` (~3 weeks).
-4. Ask Wasmtime upstream whether epoch checks can be dropped for inlined, loop-free builtin callees. That is what keeps D2 at 16–32× today.
+3. Don't ship D2 now. Phase 6 built it behind the SDK (`research/d2-zero-copy`): it is safe but 9–30× native, and delta staging took away the sparse-write case it used to win. Keep the branch for when item 4 lands.
+4. Ask Wasmtime upstream whether epoch checks can be dropped for inlined, loop-free builtin callees. That is what keeps D2 at 9–30× today.
 
 ## Dead ends and notes
 

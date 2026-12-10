@@ -95,7 +95,7 @@ fn parity_with<M>(
             }
         }
     }
-    let id = load_script_systems(s.world_mut(), "demo", DEMO, Some(&[sys])).unwrap();
+    let id = load_script_systems(s.world_mut(), "demo", demo(), Some(&[sys])).unwrap();
     n.add_systems(Update, native);
     for _ in 0..frames {
         step(&mut s);
@@ -142,7 +142,7 @@ fn w4_across_tables_matches_ordered_oracle() {
             s.world_mut().entity_mut(se[i]).insert(Marker);
         }
     }
-    load_script_systems(s.world_mut(), "demo", DEMO, Some(&["w4_chase"])).unwrap();
+    load_script_systems(s.world_mut(), "demo", demo(), Some(&["w4_chase"])).unwrap();
     // Oracle state: positions and (entity, target) in staging order.
     let mut order: Vec<(u32, usize, Entity)> = se
         .iter()
@@ -173,9 +173,27 @@ fn w4_across_tables_matches_ordered_oracle() {
     }
 }
 
+
+/// On the D2 path, a feature the prototype doesn't support must be refused
+/// at load with a clear error, never run wrongly.
+fn refused_on_direct(cfg: UgcConfig, systems: &[&str], why: &str) -> bool {
+    if !direct() {
+        return false;
+    }
+    let mut s = script_app(cfg);
+    populate_script(&mut s, 10, "demo");
+    let only = if systems.is_empty() { None } else { Some(systems) };
+    let e = load_script_systems(s.world_mut(), "demo", demo(), only).unwrap_err().to_string();
+    assert!(e.contains(why), "{e}");
+    true
+}
+
 #[test]
 fn w5_matches_native_per_entity_path() {
     let cfg = UgcConfig { table_staging: false, ..Default::default() };
+    if refused_on_direct(cfg.clone(), &["w5_health"], "needs table-stored") {
+        return;
+    }
     parity_with(cfg.clone(), false, "w5_health", n_w5, 60, true);
     parity_with(cfg, true, "w5_health", n_w5, 60, true);
 }
@@ -198,10 +216,13 @@ fn w5e_matches_native_transforms() {
 #[test]
 fn w3_writes_back_only_dirty_rows() {
     let _ = n_w3;
+    if refused_on_direct(UgcConfig::default(), &["w3_sparse", "w9_mark_changed"], "Changed filters") {
+        return;
+    }
     const N: usize = 1000;
     let mut s = script_app(UgcConfig::default());
     let ents = populate_script(&mut s, N, "demo");
-    let id = load_script_systems(s.world_mut(), "demo", DEMO, Some(&["w3_sparse", "w9_mark_changed"])).unwrap();
+    let id = load_script_systems(s.world_mut(), "demo", demo(), Some(&["w3_sparse", "w9_mark_changed"])).unwrap();
     // Frame 1: everything is new, so everything reads as changed.
     step(&mut s);
     let seen = |s: &bevy_app::App, e| get_script_component::<u32>(s.world(), e, "demo", "Seen");
@@ -232,7 +253,7 @@ fn w3_writes_back_only_dirty_rows() {
 #[test]
 fn w6_churn_keeps_population_and_ownership() {
     let mut s = script_app(UgcConfig::default());
-    let id = load_script_systems(s.world_mut(), "demo", DEMO, Some(&["w6_seed", "w6_churn"])).unwrap();
+    let id = load_script_systems(s.world_mut(), "demo", demo(), Some(&["w6_seed", "w6_churn"])).unwrap();
     for _ in 0..50 {
         step(&mut s);
     }
@@ -247,10 +268,13 @@ fn w6_churn_keeps_population_and_ownership() {
 
 #[test]
 fn w7_messages_flow_between_systems() {
+    if refused_on_direct(UgcConfig::default(), &["w7_emit", "w7_apply"], "message readers") {
+        return;
+    }
     const N: usize = 3000;
     let mut s = script_app(UgcConfig::default());
     let ents = populate_script(&mut s, N, "demo");
-    let id = load_script_systems(s.world_mut(), "demo", DEMO, Some(&["w7_emit", "w7_apply"])).unwrap();
+    let id = load_script_systems(s.world_mut(), "demo", demo(), Some(&["w7_emit", "w7_apply"])).unwrap();
     for _ in 0..10 {
         step(&mut s);
     }
@@ -267,9 +291,12 @@ fn w7_messages_flow_between_systems() {
 
 #[test]
 fn all_demo_systems_load_together() {
+    if refused_on_direct(UgcConfig::default(), &[], "message readers") {
+        return;
+    }
     let mut s = script_app(UgcConfig::default());
     populate_script(&mut s, 500, "demo");
-    let id = ugc_host::load_script(s.world_mut(), "demo", DEMO).unwrap();
+    let id = ugc_host::load_script(s.world_mut(), "demo", demo()).unwrap();
     for _ in 0..20 {
         step(&mut s);
     }

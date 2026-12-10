@@ -40,6 +40,8 @@
 //! convenience, not part of the trusted computing base.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+// Staging-only fields and helpers are unused by the direct backend.
+#![cfg_attr(feature = "backend-direct", allow(dead_code))]
 
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
@@ -52,6 +54,11 @@ use std::hash::{BuildHasherDefault, Hasher};
 pub use ugc_sdk_macros::{Component, Message, system};
 
 pub const ABI_VERSION: u32 = 1;
+
+#[cfg(feature = "backend-direct")]
+mod direct;
+#[cfg(feature = "backend-direct")]
+pub use direct::{QBufView, Ref, Mut};
 
 pub mod prelude {
     pub use crate::{
@@ -264,6 +271,9 @@ struct QBuf {
     cols: Vec<Col>,
     table: Vec<u32>,
     index: Option<HashMap<u64, u32, FastHash>>,
+    /// Direct backend: entity bits -> (entity slot, row).
+    #[cfg(feature = "backend-direct")]
+    dindex: Option<HashMap<u64, (u32, u32), FastHash>>,
     /// Set by `ugc_prepare`, cleared by the run that consumes it, so a
     /// query the host didn't stage this frame reads as empty, never stale.
     prepared: bool,
@@ -292,6 +302,8 @@ struct Rt {
     states: HashMap<TypeId, Box<dyn Any>>,
     out: Vec<u8>,
     out_desc: [u32; 2],
+    #[cfg(feature = "backend-direct")]
+    meta_ret: [u32; 2],
     cur_sys: usize,
     cur_slot: usize,
 }
@@ -310,23 +322,27 @@ unsafe fn rt() -> &'static mut Rt {
 /// Upper bound on rows per query: keeps `rows * size` far from overflow.
 const MAX_ROWS: usize = 1 << 22;
 
+#[cfg(not(feature = "backend-direct"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn ugc_abi() -> u32 {
     ABI_VERSION
 }
 
+#[cfg(not(feature = "backend-direct"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn ugc_globals() -> u32 {
     // SAFETY: single-threaded.
     unsafe { &raw mut rt().globals as u32 }
 }
 
+#[cfg(not(feature = "backend-direct"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn ugc_out() -> u32 {
     // SAFETY: single-threaded.
     unsafe { rt().out_desc.as_mut_ptr() as u32 }
 }
 
+#[cfg(not(feature = "backend-direct"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn ugc_prepare(query: u32, rows: u32) -> u32 {
     // SAFETY: single-threaded.
@@ -357,6 +373,7 @@ pub extern "C" fn ugc_prepare(query: u32, rows: u32) -> u32 {
     q.table.as_ptr() as u32
 }
 
+#[cfg(not(feature = "backend-direct"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn ugc_prepare_msgs(reader: u32, count: u32) -> u32 {
     // SAFETY: single-threaded.
@@ -371,6 +388,49 @@ pub extern "C" fn ugc_prepare_msgs(reader: u32, count: u32) -> u32 {
     r.buf.resize((count * r.size).div_ceil(8).max(1), 0);
     r.buf.as_mut_ptr() as u32
 }
+
+/// Exports for one system; called by `#[system]`.
+#[cfg(not(feature = "backend-direct"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __export_system {
+    ($meta_s:literal, $meta_k:literal, $run_s:literal, $run_k:literal, $meta:ident, $run:ident, $meta_w:ident, $run_w:ident) => {
+        #[doc(hidden)]
+        #[unsafe(export_name = $meta_s)]
+        pub extern "C" fn $meta_w() -> u64 {
+            $meta()
+        }
+        #[doc(hidden)]
+        #[unsafe(export_name = $run_s)]
+        pub extern "C" fn $run_w() {
+            $run()
+        }
+    };
+}
+
+/// Exports for one system; called by `#[system]`. Component exports are
+/// kebab-case and take the globals as parameters.
+#[cfg(feature = "backend-direct")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __export_system {
+    ($meta_s:literal, $meta_k:literal, $run_s:literal, $run_k:literal, $meta:ident, $run:ident, $meta_w:ident, $run_w:ident) => {
+        #[doc(hidden)]
+        #[unsafe(export_name = $meta_k)]
+        pub extern "C" fn $meta_w() -> u32 {
+            $crate::__direct_meta_ret($meta())
+        }
+        #[doc(hidden)]
+        #[unsafe(export_name = $run_k)]
+        pub extern "C" fn $run_w(elapsed: f64, dt: f32, frame: u32) {
+            $crate::__direct_set_globals(elapsed, dt, frame);
+            $run()
+        }
+    };
+}
+#[cfg(feature = "backend-direct")]
+#[doc(hidden)]
+pub use direct::{meta_ret as __direct_meta_ret, set_globals as __direct_set_globals};
 
 #[doc(hidden)]
 pub mod __private {
@@ -536,6 +596,7 @@ pub unsafe trait QueryData {
 /// Implementors must never hand out `&mut`.
 pub unsafe trait ReadOnlyQueryData: QueryData {}
 
+#[cfg(not(feature = "backend-direct"))]
 #[doc(hidden)]
 pub struct QBufView {
     ents: *const u64,
@@ -545,13 +606,16 @@ pub struct QBufView {
 /// Read access to one component of one row. A guard rather than `&T` so
 /// the same script source also works on the zero-copy path (DUAL_PATH.md),
 /// where the data isn't in guest memory.
+#[cfg(not(feature = "backend-direct"))]
 pub struct Ref<'a, T>(&'a T);
+#[cfg(not(feature = "backend-direct"))]
 impl<T> Deref for Ref<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
         self.0
     }
 }
+#[cfg(not(feature = "backend-direct"))]
 impl<T: Copy> Ref<'_, T> {
     /// The value, by copy.
     pub fn get(&self) -> T {
@@ -559,6 +623,7 @@ impl<T: Copy> Ref<'_, T> {
     }
 }
 
+#[cfg(not(feature = "backend-direct"))]
 unsafe impl<T: Component> QueryData for &T {
     type Item<'a> = Ref<'a, T>;
     type State = *const T;
@@ -580,6 +645,7 @@ unsafe impl<T: Component> QueryData for &T {
 }
 unsafe impl<T: Component> ReadOnlyQueryData for &T {}
 
+#[cfg(not(feature = "backend-direct"))]
 unsafe impl<T: Component> QueryData for &mut T {
     type Item<'a> = Mut<'a, T>;
     type State = (*mut T, *mut u8);
@@ -600,6 +666,7 @@ unsafe impl<T: Component> QueryData for &mut T {
     }
 }
 
+#[cfg(not(feature = "backend-direct"))]
 unsafe impl QueryData for Entity {
     type Item<'a> = Entity;
     type State = *const u64;
@@ -687,22 +754,26 @@ tuple_filter!(A, B, C, D);
 
 /// Mutable access to one component of one row. Writing through it marks the
 /// row dirty, and only dirty rows are copied back (and flagged `Changed`).
+#[cfg(not(feature = "backend-direct"))]
 pub struct Mut<'a, T> {
     v: &'a mut T,
     dirty: &'a mut u8,
 }
+#[cfg(not(feature = "backend-direct"))]
 impl<T> Deref for Mut<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
         self.v
     }
 }
+#[cfg(not(feature = "backend-direct"))]
 impl<T> DerefMut for Mut<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         *self.dirty = 1;
         self.v
     }
 }
+#[cfg(not(feature = "backend-direct"))]
 impl<T> Mut<'_, T> {
     /// Read-modify-write without marking dirty unless the value changed.
     pub fn set_if_neq(&mut self, v: T)
@@ -723,8 +794,26 @@ pub struct Query<'w, D: QueryData, F: QueryFilter = ()> {
     _p: PhantomData<(D, F)>,
 }
 
+#[cfg(not(feature = "backend-direct"))]
 unsafe impl<D: QueryData, F: QueryFilter> SystemParam for Query<'_, D, F> {
     fn describe(m: &mut Meta) {
+        describe_query::<D, F>(m);
+    }
+    unsafe fn fetch() -> Self {
+        let id = next_slot();
+        // SAFETY: single-threaded; each query slot is fetched once per run.
+        let q = unsafe { &mut rt().queries[id] };
+        if !core::mem::take(&mut q.prepared) {
+            // Host didn't stage this query this frame: present it empty.
+            q.rows = 0;
+        }
+        let view = QBufView { ents: q.ents.as_ptr(), cols: q.cols.as_ptr() };
+        Query { q, view, _p: PhantomData }
+    }
+}
+
+fn describe_query<D: QueryData, F: QueryFilter>(m: &mut Meta) {
+    {
         let mut qm = QMeta { lines: String::new(), cols: vec![], names: vec![] };
         D::describe(&mut qm);
         F::describe(&mut qm);
@@ -741,24 +830,16 @@ unsafe impl<D: QueryData, F: QueryFilter> SystemParam for Query<'_, D, F> {
                 .collect(),
             table: vec![],
             index: None,
+            #[cfg(feature = "backend-direct")]
+            dindex: None,
             prepared: false,
         });
         m.line(&format!("query {id}\n  entity\n{}endquery", qm.lines));
         m.slot(id as u32);
     }
-    unsafe fn fetch() -> Self {
-        let id = next_slot();
-        // SAFETY: single-threaded; each query slot is fetched once per run.
-        let q = unsafe { &mut rt().queries[id] };
-        if !core::mem::take(&mut q.prepared) {
-            // Host didn't stage this query this frame: present it empty.
-            q.rows = 0;
-        }
-        let view = QBufView { ents: q.ents.as_ptr(), cols: q.cols.as_ptr() };
-        Query { q, view, _p: PhantomData }
-    }
 }
 
+#[cfg(not(feature = "backend-direct"))]
 impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
     pub fn len(&self) -> usize {
         self.q.rows

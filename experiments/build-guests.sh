@@ -14,4 +14,8 @@ cp target-simd/wasm32-unknown-unknown/release/bench_guest.wasm ../scripting-benc
 mkdir -p ../ugc-host/tests/wasm
 cargo build -q --release --target wasm32-unknown-unknown -p demo-script -p hostile-sdk
 cp target/wasm32-unknown-unknown/release/{demo_script,hostile_sdk}.wasm ../ugc-host/tests/wasm/
+# The same demo script built for the zero-copy D2 path (imports ugc:ecs/data).
+cargo build -q --release --target wasm32-unknown-unknown -p demo-script -p hostile-sdk --features ugc-sdk/backend-direct --target-dir target-direct
+cp target-direct/wasm32-unknown-unknown/release/demo_script.wasm ../ugc-host/tests/wasm/demo_script_direct.wasm
+cp target-direct/wasm32-unknown-unknown/release/hostile_sdk.wasm ../ugc-host/tests/wasm/hostile_sdk_direct.wasm
 ls -l ../scripting-bench/*.wasm ../ugc-host/tests/wasm/*.wasm

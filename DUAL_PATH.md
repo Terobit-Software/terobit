@@ -2,16 +2,20 @@
 
 This explains how to add the zero-copy builtin path (D2) next to the
 staged path (B2) that `experiments/ugc-sdk` and `experiments/ugc-host`
-already implement, without changing what script authors write. It is a
-design and an effort estimate; only B2 is built. The numbers come from
-`RESULTS.md`.
+already implement, without changing what script authors write. It started
+as a design and an effort estimate. **D2 is now built on branch
+`research/d2-zero-copy`** (RESULTS.md, Phase 6): it works and is contained,
+but measured through the SDK it runs at 9–30× native against B2's
+1.2–4.7×. Section 5 has both the harness numbers this design was based on
+and the measured ones. Where the build differs from the design, a "Built:"
+note says how.
 
 ## What changes for whom
 
 | | Script author | SDK (guest) | Host |
 |---|---|---|---|
 | B2 (built) | writes `#[system] fn ...(q: Query<...>)` | queries read guest buffers the host filled | stages rows in, runs, copies dirty rows out |
-| D2 (to add) | **the same source** | queries call `ugc:ecs/data` imports that the trusted builtin satisfies | points the builtin at Bevy's table columns, runs, sets change ticks for dirty rows |
+| D2 (built on `research/d2-zero-copy`) | **the same source** | queries call `ugc:ecs/data` imports that the trusted builtin satisfies | points the builtin at Bevy's table columns, runs, sets change ticks for dirty rows |
 
 Authors pick nothing. A script is built twice from the same crate, once
 per backend, and the host loads whichever artifact suits it. In practice
@@ -71,6 +75,22 @@ Building: `cargo build --target wasm32-unknown-unknown` for staged, and
 `wasm-tools component new` (or `wit-component` from a build tool) for
 direct. One `cargo ugc build` wrapper should produce both artifacts.
 
+Built (`ugc-sdk/src/direct.rs`):
+- The guest stays a **core module**, and the host wraps it into a
+  component at load time (`ugc-host/src/direct.rs`, `componentize`). A
+  separate build step isn't needed: the host generates the WIT world from
+  the module's `ugc-meta-*` exports.
+- Imports are `rows`, `info`, `get-u32`, `get-row` and `set-u32`, all on
+  u32 words; floats travel as bits.
+- `get-row` returns all 16 words of a row in one call. The SDK uses it for
+  components of 6 or more words.
+- The field table is 16 words (64 bytes).
+- Entities are read from Bevy's table entity column (stride 8). The
+  directory `info` lists, per query, one slot per (table, column), with
+  the entity column first.
+- Exports are `ugc-meta-<sys>() -> u32` (pointer to `[ptr, len]`) and
+  `ugc-run-<sys>(elapsed, dt, frame)`; globals are passed as arguments.
+
 ## 3. Host side: one plugin, two runners
 
 Everything up to "build the Bevy system" is shared and already written:
@@ -102,6 +122,9 @@ struct DirectRunner { store: Store<BuiltinState>, run: component::TypedFunc<(), 
 to `DirectRunner`, compiled with `CodeBuilder::compile_time_builtins_*`
 exactly as `experiments/scripting-bench/src/wasm.rs` does.
 
+Built: an `enum` (`Inst::Staged` / `Inst::Direct`, with `RunFn` to match)
+instead of a trait object. The direct body is `SysCtx::direct_run_apply`.
+
 ### DirectRunner, per run
 
 1. **Point descriptors at columns.** For each query and each column term,
@@ -127,6 +150,13 @@ exactly as `experiments/scripting-bench/src/wasm.rs` does.
      or `get_mut_by_id` on the row).
    - Run the engine-component validator over dirty rows.
 
+Built: option 2. The host already collects matched tables for B2's
+table-direct staging. D2 fills one descriptor per (table, column) and
+calls the guest **once** per run. The guest walks the tables through the
+directory, so a query spanning several archetypes doesn't need one guest
+call per table. The host clears the header after every run, traps
+included. Ticks and `fix` run after the call even when it trapped.
+
 ### The semantic difference: writes land in place
 
 In B2 nothing reaches the ECS until the host validates it. Those are the
@@ -151,6 +181,12 @@ So D2 needs two things B2 doesn't:
   (relationships, handles, anything with hooks) must not be written
   through D2.
 
+Built as described: `UgcEngineComponent::fix(&mut self, cfg) -> bool`.
+For `Transform` it clamps translation and scale and renormalizes the
+rotation, or sets it to identity if it is degenerate. Repairs count as
+`rejected_writes`. `tests/direct.rs` checks the trap and repair rows of the
+table above.
+
 ## 4. Per-column hybrid (recommended shape)
 
 The per-query choice can go one level finer. In one query, columns that
@@ -169,6 +205,10 @@ supports). The guest SDK does not need to know which: under
 `backend-direct` every column goes through the builtin, and the host
 chooses what the descriptor points at.
 
+Not built. Given the Phase 6 numbers, it is not worth building now: a
+staged column read through the builtin costs the same per-call overhead
+as a direct one.
+
 ## 5. When each path wins (from RESULTS.md, N = 100k)
 
 | Workload | B2 | D2 | Notes |
@@ -180,10 +220,28 @@ chooses what the descriptor points at.
 | Staging memory at 100k | ~2.5 MiB guest linear | **~0** | |
 | 1000 tiny scripts (W7) | **0.5 ms** | 1.1 ms | component calls ~10× core calls |
 
-Policy that follows: B2 by default; D2 (hybrid) only for a script whose
+**Measured through the SDK** (Phase 6, N = 100k, × native, two runs):
+
+| Workload | B2 (delta staging) | D2 as built |
+|---|---|---|
+| W1 read-only | **1.2–1.8×** | 8.8–9.0× |
+| Dense read/write (W2) | **3.0–3.1×** | 24–25× |
+| Three components (W5) | **3.2–3.7×**, E **2.9–4.7×** | 23–28× |
+| Sparse 1 % writes (W3) | **1.6–2.8×** | 24–30× |
+| Load (4 systems) | **28 ms** | 88 ms |
+
+Two things changed since the table above was drawn. Delta staging made B2's
+sparse case cheap, and the SDK's `Ref`/`Mut` copy whole components. The
+harness's D read single fields, but the SDK reads every word of the
+component (or one `get-row` call for components of 6+ words). So D2 loses
+everywhere except staging memory.
+
+Original policy (kept for the record): B2 by default; D2 (hybrid) only for a script whose
 queries are large and write sparsely, or where guest memory is the
 binding constraint. Revisit D2 for dense loops if Wasmtime stops emitting
 epoch checks for inlined, loop-free builtin callees (raise upstream).
+**Revised:** B2 only. Revisit D2 only if that upstream change lands, and
+measure the sparse case again then.
 
 ## 6. Safety: what D2 adds to the trusted base
 
@@ -208,6 +266,12 @@ Two more checks are required before shipping D2:
   Keep it that way. Any future exclusive-world script API must use B2.
 
 ## 7. Testing both paths
+
+Built: set `UGC_TEST_BACKEND=direct` to run `parity.rs`, `delta.rs` and
+`hostile.rs` against the D2 build (`experiments/build-guests.sh` builds
+both). Tests that use features D2 refuses check for the load error
+instead. The D2-only cases below are in `ugc-host/tests/direct.rs`, as
+raw WAT guests. The live-column fuzzer is not built.
 
 - **Differential parity.** Build `demo-script` twice and run every test in
   `ugc-host/tests/parity.rs` against both artifacts. B2 and D2 must give

@@ -12,6 +12,20 @@ use ugc_host::{UgcConfig, UgcScriptingPlugin, insert_script_component};
 
 pub const DEMO: &[u8] = include_bytes!("../wasm/demo_script.wasm");
 pub const HOSTILE: &[u8] = include_bytes!("../wasm/hostile_sdk.wasm");
+/// The demo script built with `ugc-sdk/backend-direct` (zero-copy D2 path).
+pub const DEMO_DIRECT: &[u8] = include_bytes!("../wasm/demo_script_direct.wasm");
+
+/// `UGC_TEST_BACKEND=direct` runs the parity and delta suites on D2.
+pub fn direct() -> bool {
+    std::env::var("UGC_TEST_BACKEND").as_deref() == Ok("direct")
+}
+pub const HOSTILE_DIRECT: &[u8] = include_bytes!("../wasm/hostile_sdk_direct.wasm");
+pub fn hostile() -> &'static [u8] {
+    if direct() { HOSTILE_DIRECT } else { HOSTILE }
+}
+pub fn demo() -> &'static [u8] {
+    if direct() { DEMO_DIRECT } else { DEMO }
+}
 pub const DT: f32 = 1.0 / 60.0;
 
 /// Plain-data mirrors of the demo script's components.

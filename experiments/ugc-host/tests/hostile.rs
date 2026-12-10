@@ -217,7 +217,7 @@ fn memory_growth_is_capped() {
 
 fn run_sdk(sys: &str, frames: usize) -> (App, Vec<Entity>, Vec<Transform>, ScriptStatus, f32) {
     let (mut app, ents, ts) = host_world(300);
-    let id = load_script_systems(app.world_mut(), "evil", HOSTILE, Some(&[sys])).unwrap();
+    let id = load_script_systems(app.world_mut(), "evil", hostile(), Some(&[sys])).unwrap();
     let t = Instant::now();
     for _ in 0..frames {
         step(&mut app);
@@ -230,6 +230,13 @@ fn run_sdk(sys: &str, frames: usize) -> (App, Vec<Entity>, Vec<Transform>, Scrip
 #[test]
 fn nan_and_degenerate_transforms_are_rejected() {
     let (app, ents, ts, st, _) = run_sdk("nan_writer", 3);
+    if direct() {
+        // D2: the first write is a NaN, and the builtin traps on it before
+        // it lands. (Partial writes before a trap: tests/direct.rs.)
+        assert!(st.disabled.as_deref().unwrap_or("").contains("unreachable"), "{st:?}");
+        assert_untouched(&app, &ents, &ts);
+        return;
+    }
     assert!(st.disabled.is_none(), "{st:?}");
     assert_eq!(st.rejected_writes, 900);
     assert_untouched(&app, &ents, &ts);
@@ -273,8 +280,8 @@ fn infinite_loop_is_interrupted_and_others_keep_running() {
     for (i, &e) in ents.iter().enumerate() {
         ugc_host::insert_script_component(app.world_mut(), e, "demo", "Vel", Vel(vel(i))).unwrap();
     }
-    let bad = load_script_systems(app.world_mut(), "evil", HOSTILE, Some(&["spin"])).unwrap();
-    let good = load_script_systems(app.world_mut(), "demo", DEMO, Some(&["w2_integrate"])).unwrap();
+    let bad = load_script_systems(app.world_mut(), "evil", hostile(), Some(&["spin"])).unwrap();
+    let good = load_script_systems(app.world_mut(), "demo", demo(), Some(&["w2_integrate"])).unwrap();
     let t = Instant::now();
     for _ in 0..5 {
         step(&mut app);
