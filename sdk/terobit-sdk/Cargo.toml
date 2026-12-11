@@ -5,6 +5,7 @@ publish.workspace = true
 edition.workspace = true
 
 [dependencies]
+terobit-sdk-macros.workspace = true
 
 [lints]
 workspace = true

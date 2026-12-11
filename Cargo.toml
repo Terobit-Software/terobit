@@ -16,7 +16,7 @@ members = [
     "crates/client/client-dev",
     "test/manifest-sources/basic1/modules/mod1",
     "test/manifest-sources/basic1/modules/mod2",
-    "sdk/terobit-sdk",
+    "sdk/terobit-sdk", "sdk/terobit-sdk-macros",
 ]
 
 [workspace.package]
@@ -48,6 +48,8 @@ runtime-window = { path = "crates/runtime/runtime-window" }
 runtime-logging = { path = "crates/runtime/runtime-logging" }
 runtime-sandbox = { path = "crates/runtime/runtime-sandbox" }
 client-dev = { path = "crates/client/client-dev" }
+terobit-sdk = { path = "sdk/terobit-sdk" }
+terobit-sdk-macros = { path = "sdk/terobit-sdk-macros" }
 
 
 # Final release builds: slow to compile, maximum speed and minimum size.

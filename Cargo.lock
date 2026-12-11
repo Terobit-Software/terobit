@@ -4420,6 +4420,18 @@ version = "0.1.0"
 [[package]]
 name = "terobit-sdk"
 version = "0.1.0"
+dependencies = [
+ "terobit-sdk-macros",
+]
+
+[[package]]
+name = "terobit-sdk-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "terobit-server"
