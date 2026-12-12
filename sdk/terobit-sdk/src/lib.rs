@@ -1,14 +1,15 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+#![allow(unsafe_code)]
+//! The developer SDK for the Terobit Platform. Helps developers have an easy
+//! way to access the host engine.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The major version that this module requests. Should match `Cargo.toml`.
+#[unsafe(no_mangle)]
+pub static VERSION_MAJOR: u16 = 0;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+/// The minor version that this module requests. Should match `Cargo.toml`.
+#[unsafe(no_mangle)]
+pub static VERSION_MINOR: u16 = 1;
+
+/// The patch version that this module requests. Should match `Cargo.toml`.
+#[unsafe(no_mangle)]
+pub static VERSION_PATCH: u16 = 0;
