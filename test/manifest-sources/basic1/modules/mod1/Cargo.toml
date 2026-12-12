@@ -8,6 +8,7 @@ edition.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+terobit-sdk.workspace = true
 
 [lints]
 workspace = true
