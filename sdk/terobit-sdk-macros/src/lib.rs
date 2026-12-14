@@ -21,7 +21,7 @@
 //! system move_cubes
 //! ```
 //!
-//! ## `query <query_id> ...[contents]... endquery`
+//! ## Query Definition: `query <query_id> ...[contents]... endquery`
 //! - A query that this system requests.
 //! - Starts with `query <query_id>` and ends with `endquery`.
 //! - An integer between 0 and 15, inclusive.
@@ -38,6 +38,63 @@
 //!     [contents]
 //! endquery
 //! ```
+//!
+//! ## Component Defintion: `component <Name> <size> <alignment>`
+//! - `<Name>` is the identifier of the component, starting with an uppercase
+//!   letter.
+//! - `<size>` is the length of the component in bytes.
+//! - `<alignment>` is the size of the alignment in bytes.
+//! - Only custom components are defined here, builtin components are known.
+//!
+//! Example:
+//! ```ignore
+//! abiv 1
+//! system move_cubes
+//! component Health 4 4
+//! query 0
+//!     [contents]
+//! endquery
+//! ```
+//!
+//! ## Entity Ref: `entity`
+//! - Placed inside of a query definition.
+//! - Take no arguments.
+//! - Host discards, this is for SDK side only, since Entity IDs are already
+//!   filled by the host.
+//!
+//! Example:
+//! ```ignore
+//! abiv 1
+//! system move_cubes
+//! component Health 4 4
+//! query 0
+//!     entity
+//!     ...[contents]
+//! endquery
+//! ```
+//!
+//! ## Query Parameter: `<read|write> <builtin|custom> <Name>`
+//! - `<read|write>` is what access this query requests, either immutable
+//!   (`read`) or mutable (`write`) access.
+//! - `<builtin|custom>` defines whether the component is from the host
+//!   (`builtin`) or defined by the guest (`custom`).
+//! - `<Name>` is the identifier of the component, starting with an uppercase
+//!   letter.
+//!
+//! Example:
+//! ```ignore
+//! abiv 1
+//! system move_cubes
+//! component Health 4 4
+//! query 0
+//!     entity
+//!     write builtin Transform
+//!     read custom Health
+//!     ...[contents]
+//! endquery
+//! ```
+//!
+//! ## Query Filters: `<with|without|changed> <Id>`
 
 use proc_macro::TokenStream;
 use quote::quote;
