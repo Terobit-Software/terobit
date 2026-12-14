@@ -2,6 +2,7 @@
 //! The developer SDK for the Terobit Platform. Helps developers have an easy
 //! way to access the host engine.
 
+pub mod ecs;
 pub mod prelude;
 
 /// The major version that this module requests. Should match `Cargo.toml`.
