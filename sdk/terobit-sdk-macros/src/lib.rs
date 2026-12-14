@@ -115,6 +115,44 @@
 //!     with builtin Parent
 //! endquery
 //! ```
+//!
+//! ## Resources: `res <builtin|custom> <Name>`
+//! - Adds a request for a resource (`<Name>`).
+//! - `<builtin|custom>` defines whether the resource is host-defined
+//!   (`builtin`) or guest-defined (`custom`).
+//!
+//! Example:
+//! ```ignore
+//! abiv 1
+//! system move_cubes
+//! component Health 4 4
+//! query 0
+//!     entity
+//!     write builtin Transform
+//!     read custom Health
+//!     with builtin Parent
+//! endquery
+//! res builtin Time
+//! ```
+//!
+//! ## Commands: `commands`
+//! - Opts-in to commands for this system.
+//! - Takes no arguments and is not required.
+//!
+//! Example:
+//! ```ignore
+//! abiv 1
+//! system move_cubes
+//! component Health 4 4
+//! query 0
+//!     entity
+//!     write builtin Transform
+//!     read custom Health
+//!     with builtin Parent
+//! endquery
+//! res builtin Time
+//! commands
+//! ```
 
 use proc_macro::TokenStream;
 use quote::quote;
