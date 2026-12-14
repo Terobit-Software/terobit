@@ -1,6 +1,4 @@
 use terobit_sdk::prelude::*;
 
 #[system]
-fn example(query: ) {
-
-}
+fn example() {}

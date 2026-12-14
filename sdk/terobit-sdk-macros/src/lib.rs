@@ -224,9 +224,7 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
     // 3. Generate the replacement function
     quote! {
         #fn_vis #fn_sig {
-            println!("[{}] Entering function: {}", #tag, stringify!(#fn_name));
             let result = (|| #fn_block)();
-            println!("[{}] Exiting function: {}", #tag, stringify!(#fn_name));
             result
         }
     }
