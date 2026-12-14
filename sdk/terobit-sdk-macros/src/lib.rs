@@ -44,7 +44,8 @@
 //!   letter.
 //! - `<size>` is the length of the component in bytes.
 //! - `<alignment>` is the size of the alignment in bytes.
-//! - Only custom components are defined here, builtin components are known.
+//! - Only custom components are defined here, builtin components are known and
+//!   are not defined.
 //!
 //! Example:
 //! ```ignore
@@ -154,11 +155,11 @@
 //! commands
 //! ```
 //!
-//! ## Message Reader/Writer: `<msgr|msgw> <builtin|custom> <ChannelName> <msgr_id>`
+//! ## Message Reader/Writer: `<msgr|msgw> <builtin|custom> <ChannelName/EventName> <msgr_id>`
 //! - Adds access to a message reader or writer for events.
 //! - `msgr_id` is a u8 integer for ONLY `msgr`.
-//! - `<ChannelName>` is the name of the channel or "event" that this reader or
-//!   writer subscribes to.
+//! - `<ChannelName/EventName>` is the name of the channel or event that this
+//!   reader or writer subscribes to.
 //!
 //! Example:
 //! ```ignore
@@ -174,6 +175,32 @@
 //! res builtin Time
 //! commands
 //! msgr builtin PhysicsCollide 0
+//! ```
+//!
+//! ## Event: `event <Name> <size> <alignment>`
+//! - `<Name>` is the identifier of the event, starting with an uppercase
+//!   letter.
+//! - `<size>` is the length of the event in bytes.
+//! - `<alignment>` is the size of the event in bytes.
+//! - Only custom event are defined here, builtin events are known and are not
+//!   defined.
+//!
+//! Example:
+//! ```ignore
+//! abiv 1
+//! system move_cubes
+//! component Health 4 4
+//! event PlayerHit 4 4
+//! query 0
+//!     entity
+//!     write builtin Transform
+//!     read custom Health
+//!     with builtin Parent
+//! endquery
+//! res builtin Time
+//! commands
+//! msgr builtin PhysicsCollide 0
+//! msgw custom PlayerHit 0
 //! ```
 
 use proc_macro::TokenStream;
