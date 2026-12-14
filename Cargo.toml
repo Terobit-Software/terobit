@@ -37,6 +37,10 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # for finding the python executable
 which = { version = "8.0.7" }
 wasmtime = { version = "51.0.1"}
+# proc-macro deps for terobit-sdk-macros
+syn = { version = "3.0.10", features = ["full"] }
+quote = { version = "1.0.47" }
+proc-macro2 = { version = "1.0.107" }
 
 # local deps
 runtime-assets = { path = "crates/runtime/runtime-assets" }

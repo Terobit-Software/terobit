@@ -8,9 +8,9 @@ edition.workspace = true
 proc-macro = true
 
 [dependencies]
-syn = { version = "3.0.10", features = ["full"] }
-quote = "1.0.47"
-proc-macro2 = "1.0.107"
+syn.workspace = true
+quote.workspace = true
+proc-macro2.workspace = true
 
 [lints]
 workspace = true
