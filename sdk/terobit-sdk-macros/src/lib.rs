@@ -94,7 +94,27 @@
 //! endquery
 //! ```
 //!
-//! ## Query Filters: `<with|without|changed> <Id>`
+//! ## Query Filters: `<with|without|changed> <builtin|custom> <Name>`
+//! - `<with|without|changed>` is the filter, with their names denoting what
+//!   they do. For example, `with builtin Transform` only checks if a component
+//!   has it, but does not get read or write access.
+//! - `<builtin|custom>` defines whether the component is from the host
+//!   (`builtin`) or defined by the guest (`custom`).
+//! - `<Name>` is the identifier of the component, starting with an uppercase
+//!   letter.
+//!
+//! Example:
+//! ```ignore
+//! abiv 1
+//! system move_cubes
+//! component Health 4 4
+//! query 0
+//!     entity
+//!     write builtin Transform
+//!     read custom Health
+//!     with builtin Parent
+//! endquery
+//! ```
 
 use proc_macro::TokenStream;
 use quote::quote;
