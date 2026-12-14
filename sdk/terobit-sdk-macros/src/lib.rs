@@ -2,7 +2,7 @@
 //!
 //! # Root definitions:
 //!
-//! ## `abiv`
+//! ## ABI Version: `abiv <version_number>` (required)
 //! - Has one value after it, the version of ABI that this module or sdk uses.
 //! - Currently only is `1`.
 //!
@@ -11,14 +11,32 @@
 //! abiv 1
 //! ```
 //!
-//! ## `system`
+//! ## System Definition: `system <system_id>` (required)
 //! - The name of th system, only one unbroken string of characters.
-//! - Must be at least 1 character, but not more than 30.
+//! - Must be at least 1 character, but not more than 64.
 //!
 //! Example:
 //! ```ignore
 //! abiv 1
-//! system everyframemove
+//! system move_cubes
+//! ```
+//!
+//! ## `query <query_id> ...[contents]... endquery`
+//! - A query that this system requests.
+//! - Starts with `query <query_id>` and ends with `endquery`.
+//! - An integer between 0 and 15, inclusive.
+//!    * If you need more than 16 queries, please revise your queries and
+//!      markers to be more precise.
+//! - `[contents]` includes any query parameters.
+//! - `endquery` marks the end of the query definition.
+//!
+//! Example:
+//! ```ignore
+//! abiv 1
+//! system move_cubes
+//! query 0
+//!     [contents]
+//! endquery
 //! ```
 
 use proc_macro::TokenStream;
