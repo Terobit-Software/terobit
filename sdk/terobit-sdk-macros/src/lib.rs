@@ -204,8 +204,8 @@
 //! ```
 
 use proc_macro::TokenStream;
-use quote::quote;
-use syn::{parse_macro_input, ItemFn, LitStr};
+use quote::{quote, ToTokens};
+use syn::{parse_macro_input, DeriveInput, ItemFn, LitStr};
 
 /// System macro
 #[proc_macro_attribute]
@@ -226,6 +226,26 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         #fn_vis #fn_sig {
             let result = (|| #fn_block)();
             result
+        }
+    }
+    .into()
+}
+
+/// Implements `Component` for a struct, using its identifier as the ABI name.
+#[proc_macro_derive(Component)]
+pub fn derive_component(item: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(item as DeriveInput);
+
+    // The type being derived on, e.g. `Health`.
+    let ident = &input.ident;
+
+    let name = LitStr::new(&ident.to_string(), proc_macro2::Span::call_site());
+
+    quote! {
+        impl ::terobit_sdk::ecs::Component for #ident {
+            fn name() -> &'static str {
+                #name
+            }
         }
     }
     .into()

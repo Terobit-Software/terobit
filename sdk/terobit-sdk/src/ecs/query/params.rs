@@ -1,4 +1,5 @@
-use crate::ecs::Component;
+use terobit_sdk_macros::Component;
+extern crate self as terobit_sdk;
 
 pub struct ParameterDefinition {
     pub is_mut: bool,
@@ -9,7 +10,7 @@ pub trait QueryParam {
     fn get_components() -> Vec<ParameterDefinition>;
 }
 
-impl<A: Component> QueryParam for &A {
+impl<A: crate::ecs::Component> QueryParam for &A {
     fn get_components() -> Vec<ParameterDefinition> {
         vec![ParameterDefinition {
             is_mut: false,
@@ -18,7 +19,7 @@ impl<A: Component> QueryParam for &A {
     }
 }
 
-impl<A: Component> QueryParam for &mut A {
+impl<A: crate::ecs::Component> QueryParam for &mut A {
     fn get_components() -> Vec<ParameterDefinition> {
         vec![ParameterDefinition {
             is_mut: true,
@@ -55,22 +56,22 @@ impl_query_param_tuple!(A, B, C, D, E, F, G, H);
 mod tests {
     use super::*;
 
+    #[derive(Component)]
     struct Transform;
-    impl Component for Transform {}
+    #[derive(Component)]
     struct Health;
-    impl Component for Health {}
+    #[derive(Component)]
     struct Velocity;
-    impl Component for Velocity {}
+    #[derive(Component)]
     struct Mana;
-    impl Component for Mana {}
+    #[derive(Component)]
     struct Name;
-    impl Component for Name {}
+    #[derive(Component)]
     struct Parent;
-    impl Component for Parent {}
+    #[derive(Component)]
     struct Speed;
-    impl Component for Speed {}
+    #[derive(Component)]
     struct Armor;
-    impl Component for Armor {}
 
     /// Flattens definitions into `(name, is_mut)` pairs so they can be
     /// compared with `assert_eq!`.

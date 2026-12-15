@@ -2,6 +2,10 @@
 //! The developer SDK for the Terobit Platform. Helps developers have an easy
 //! way to access the host engine.
 
+// Lets `::terobit_sdk::...` paths emitted by our derive macros resolve inside
+// this crate too (e.g. in its own tests).
+extern crate self as terobit_sdk;
+
 pub mod ecs;
 pub mod prelude;
 
