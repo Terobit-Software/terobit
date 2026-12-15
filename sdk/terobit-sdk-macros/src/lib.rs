@@ -223,6 +223,8 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         quote::format_ident!("__SYSTEM_{}_META_CONST", fn_name.to_string().to_uppercase());
     let meta_fn_ident =
         quote::format_ident!("__system_{}_meta", fn_name.to_string().to_lowercase());
+    let entry_fn_ident =
+        quote::format_ident!("__system_{}_entry", fn_name.to_string().to_lowercase());
 
     // 3. Generate the replacement function
     quote! {
@@ -240,6 +242,15 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
             (#meta_const_ident.as_ptr() as u64) << 32 | (#meta_const_ident.len() as u64)
         }
 
+        #[allow(unsafe_code)]
+        #[unsafe(no_mangle)]
+        #[doc(hidden)]
+        #[cfg(target_arch = "wasm32")]
+        pub extern "C" fn #entry_fn_ident() {
+            #fn_name()
+        }
+
+        #[allow(unused)]
         #input_fn
     }
     .into()
