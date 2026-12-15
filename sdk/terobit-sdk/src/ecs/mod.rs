@@ -4,3 +4,5 @@ pub mod query;
 
 mod component;
 pub use component::*;
+
+pub mod components;

@@ -1,3 +1,4 @@
 use terobit_sdk::prelude::*;
 
-fn example() {}
+#[system]
+fn example(query: Query<&Transform>) {}

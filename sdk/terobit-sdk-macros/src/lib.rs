@@ -212,7 +212,7 @@ use syn::{parse_macro_input, DeriveInput, ItemFn, LitStr};
 pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
     // 1. Parse the attribute arguments (expects a string literal, e.g.,
     //    #[trace("API")])
-    let tag = parse_macro_input!(attr as LitStr);
+    // let tag = parse_macro_input!(attr as LitStr);
 
     // 2. Parse the attached function
     let input_fn = parse_macro_input!(item as ItemFn);
@@ -221,11 +221,20 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
     let fn_block = &input_fn.block;
     let fn_name = &fn_sig.ident;
 
+    let const_ident = quote::format_ident!(
+        "__SYSTEM_{}_META_CONST",
+        &&fn_name.to_string().to_uppercase()
+    );
+    let fn_ident = quote::format_ident!("__system_{}_meta", &&fn_name.to_string().to_lowercase());
+
     // 3. Generate the replacement function
     quote! {
-        #fn_vis #fn_sig {
-            let result = (|| #fn_block)();
-            result
+        #[unsafe(no_mangle)]
+        pub static #const_ident: &'static str = "";
+
+        #[unsafe(no_mangle)]
+        pub extern "C" fn #fn_ident() -> u64 {
+            ((#const_ident.as_ptr() as u64) << 32 | (#const_ident.len() as u64))
         }
     }
     .into()
