@@ -216,26 +216,31 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
 
     // 2. Parse the attached function
     let input_fn = parse_macro_input!(item as ItemFn);
-    let fn_vis = &input_fn.vis;
     let fn_sig = &input_fn.sig;
-    let fn_block = &input_fn.block;
     let fn_name = &fn_sig.ident;
 
-    let const_ident = quote::format_ident!(
-        "__SYSTEM_{}_META_CONST",
-        &&fn_name.to_string().to_uppercase()
-    );
-    let fn_ident = quote::format_ident!("__system_{}_meta", &&fn_name.to_string().to_lowercase());
+    let meta_const_ident =
+        quote::format_ident!("__SYSTEM_{}_META_CONST", fn_name.to_string().to_uppercase());
+    let meta_fn_ident =
+        quote::format_ident!("__system_{}_meta", fn_name.to_string().to_lowercase());
 
     // 3. Generate the replacement function
     quote! {
+        #[allow(unsafe_code)]
         #[unsafe(no_mangle)]
-        pub static #const_ident: &'static str = "";
+        #[doc(hidden)]
+        #[cfg(target_arch = "wasm32")]
+        pub static #meta_const_ident: &'static str = "";
 
+        #[allow(unsafe_code)]
         #[unsafe(no_mangle)]
-        pub extern "C" fn #fn_ident() -> u64 {
-            ((#const_ident.as_ptr() as u64) << 32 | (#const_ident.len() as u64))
+        #[doc(hidden)]
+        #[cfg(target_arch = "wasm32")]
+        pub extern "C" fn #meta_fn_ident() -> u64 {
+            (#meta_const_ident.as_ptr() as u64) << 32 | (#meta_const_ident.len() as u64)
         }
+
+        #input_fn
     }
     .into()
 }
