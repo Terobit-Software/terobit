@@ -273,8 +273,9 @@ fn generate_query_meta(t: &syn::Type, arg: &syn::FnArg) -> Result<String, syn::E
                 Some(_) => "write",
                 _ => "read"
             };
+            row += " ";
 
-            row += match &*v.elem {
+            row += &match &*v.elem {
                 syn::Type::Path(path) => {
                     let seg = match path.path.segments.last() {
                         Some(seg) => seg,
@@ -287,8 +288,8 @@ fn generate_query_meta(t: &syn::Type, arg: &syn::FnArg) -> Result<String, syn::E
                     };
 
                     match seg.ident.to_string().as_str() {
-                        "t" => "t",
-                        v => todo!("{v}")
+                        "t" => String::new(),
+                        v => format!("{} {}", "builtin", v)
                     }
                 },
                 _ => return Err(syn::Error::new_spanned(
@@ -324,7 +325,15 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
     let mut query_count = 0;
 
     content += "abiv 1\n";
-    content += &format!("system {}\n", name.to_string());
+
+    let sysname = name.to_string();
+    if sysname.len() > 64 {
+        return Err(syn::Error::new_spanned(
+            &name,
+            format!("error while parsing system name, is too long; expected `64` characters or less, found `{}` characters", sysname.len()),
+        ));
+    }
+    content += &format!("system {}\n", sysname);
 
     // prepare yourself, FOR NEVER DEBUGGING THIS EVER AGAIN
     // this code is disgusting, if it works please dont touch it
@@ -345,10 +354,20 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
 
                     match segment.ident.to_string().as_str() {
                         "Query" => {
+                            if query_count == 16 {
+                                return Err(syn::Error::new_spanned(
+                                    &argument,
+                                    &format!(
+                                        "too many queries, expected 16 or less, found {}",
+                                        query_count + 1
+                                    ),
+                                ));
+                            }
+
                             content += &format!("query {}\n", query_count);
                             query_count += 1;
 
-                            let generics = match &segment.arguments {
+                            match &segment.arguments {
                                 syn::PathArguments::AngleBracketed(generics) => {
                                     match generics.args.first() {
                                         Some(syn::GenericArgument::Type(inner)) => {
@@ -369,9 +388,26 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
                                     ))
                                 }
                             };
+
+                            content += "endquery\n";
+                        }
+                        "Res" => {
+                            todo!("Res needs implementation")
+                        }
+                        "Commands" => {
+                            todo!("Cmds needs implementation")
+                        }
+                        "MessageWriter" => {
+                            todo!("Msgw needs implementation")
+                        }
+                        "MessageReader" => {
+                            todo!("Msgr needs implementation")
                         }
                         _ => {
-                            todo!("Idk brah")
+                            return Err(syn::Error::new_spanned(
+                                &argument,
+                                "system parameters can only contain `Query<...>`, `Res<...>`, `Commands`, `MessageWriter`, or a `MessageReader`.",
+                            ))
                         }
                     }
                 }
