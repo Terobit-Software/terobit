@@ -264,7 +264,56 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
     .into()
 }
 
-fn generate_query_meta ()
+fn generate_query_meta(t: &syn::Type, arg: &syn::FnArg) -> Result<String, syn::Error> {
+    match t {
+        Type::Reference(v) => {
+            let mut row = String::new();
+
+            row += match v.mutability {
+                Some(_) => "write",
+                _ => "read"
+            };
+
+            row += match &*v.elem {
+                syn::Type::Path(path) => {
+                    let seg = match path.path.segments.last() {
+                        Some(seg) => seg,
+                        None => {
+                            return Err(syn::Error::new_spanned(
+                                &arg,
+                                "error while parsing generic, unknown",
+                            ))
+                        }
+                    };
+
+                    match seg.ident.to_string().as_str() {
+                        "t" => "t",
+                        v => todo!("{v}")
+                    }
+                },
+                _ => return Err(syn::Error::new_spanned(
+                    &arg,
+                    "generic is not defined",
+                ))
+            };
+
+            return Ok(format!("{}\n", row));
+        }
+        Type::Tuple(v) => {
+            let mut content = String::new();
+
+            for element in &v.elems {
+                content += &generate_query_meta(element, arg)?;
+            }
+
+            return Ok(content);
+        }
+        _ => return Err(syn::Error::new_spanned(
+            &arg,
+            "unexpected generic in `Query<...>`, please remove and change it to a `&T` or `&mut T` or a `(&A, &mut B, ...)`",
+        ))
+    }
+}
 
 /// Builds the metadata for the `#[system]` and returns it as a token stream.
 fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
@@ -303,48 +352,7 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
                                 syn::PathArguments::AngleBracketed(generics) => {
                                     match generics.args.first() {
                                         Some(syn::GenericArgument::Type(inner)) => {
-                                            match inner {
-                                                Type::Reference(v) => {
-                                                    let mut row = String::new();
-
-                                                    row += match v.mutability {
-                                                        Some(_) => "write",
-                                                        _ => "read"
-                                                    };
-
-                                                    row += match &*v.elem {
-                                                        syn::Type::Path(path) => {
-                                                            let seg = match path.path.segments.last() {
-                                                                Some(seg) => seg,
-                                                                None => {
-                                                                    return Err(syn::Error::new_spanned(
-                                                                        &argument,
-                                                                        "error while parsing generic, unknown",
-                                                                    ))
-                                                                }
-                                                            };
-
-                                                            match segment.ident.to_string().as_str() {
-                                                                "t" => "t",
-                                                                _ => todo!()
-                                                            }
-                                                        },
-                                                        _ => return Err(syn::Error::new_spanned(
-                                                            &argument,
-                                                            "generic is not defined",
-                                                        ))
-                                                    };
-
-                                                    content += &format!("{}\n", row);
-                                                }
-                                                Type::Tuple(v) => {
-                                                    v.elems.first().unwrap()
-                                                }
-                                                _ => return Err(syn::Error::new_spanned(
-                                                    &argument,
-                                                    "unexpected generic in `Query<...>`, please remove and change it to a `&T` or `&mut T` or a `(&A, &mut B, ...)`",
-                                                ))
-                                            }
+                                            content += &generate_query_meta(inner, argument)?;
                                         }
                                         _ => {
                                             return Err(syn::Error::new_spanned(
@@ -368,7 +376,7 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
                     }
                 }
                 _ => {
-                    todo!()
+                    todo!("not path")
                 }
             },
             _ => {
