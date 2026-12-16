@@ -264,7 +264,14 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
     .into()
 }
 
-fn generate_query_meta(t: &syn::Type, arg: &syn::FnArg) -> Result<String, syn::Error> {
+/// Returns the content to be added to the query, and any custom component
+/// definitions.
+/// (Content, CustomComps)
+fn generate_query_meta(
+    t: &syn::Type,
+    arg: &syn::FnArg,
+) -> Result<(String, Vec<String>), syn::Error> {
+    let mut custom_comps: Vec<String> = Vec::new();
     match t {
         Type::Reference(v) => {
             let mut row = String::new();
@@ -295,6 +302,16 @@ fn generate_query_meta(t: &syn::Type, arg: &syn::FnArg) -> Result<String, syn::E
                         "custom"
                     };
 
+                    if comp_type == "custom" {
+                        let mut comp_row = String::new();
+
+                        comp_row += "component ";
+                        comp_row += &format!("{} ", name);
+                        comp_row += "0";
+
+                        custom_comps.push(comp_row);
+                    }
+
                     format!("{} {}", comp_type, name)
                 },
                 _ => return Err(syn::Error::new_spanned(
@@ -303,16 +320,19 @@ fn generate_query_meta(t: &syn::Type, arg: &syn::FnArg) -> Result<String, syn::E
                 ))
             };
 
-            return Ok(format!("{}\n", row));
+            return Ok((format!("{}\n", row), custom_comps));
         }
         Type::Tuple(v) => {
             let mut content = String::new();
 
             for element in &v.elems {
-                content += &generate_query_meta(element, arg)?;
+                let mut data = generate_query_meta(element, arg)?;
+
+                content += &data.0;
+                custom_comps.append(&mut data.1);
             }
 
-            return Ok(content);
+            return Ok((content, custom_comps));
         }
         _ => return Err(syn::Error::new_spanned(
             &arg,
@@ -371,12 +391,16 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
 
                             content += &format!("query {}\n", query_count);
                             query_count += 1;
+                            let mut custom_comps: Vec<String> = Vec::new();
 
                             match &segment.arguments {
                                 syn::PathArguments::AngleBracketed(generics) => {
                                     match generics.args.first() {
                                         Some(syn::GenericArgument::Type(inner)) => {
-                                            content += &generate_query_meta(inner, argument)?;
+                                            let mut data = generate_query_meta(inner, argument)?;
+
+                                            content += &data.0;
+                                            custom_comps.append(&mut data.1);
                                         }
                                         _ => {
                                             return Err(syn::Error::new_spanned(
@@ -395,6 +419,9 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
                             };
 
                             content += "endquery\n";
+                            for c in custom_comps.drain(..) {
+                                content += &c;
+                            }
                         }
                         "Res" => {
                             todo!("Res needs implementation")
@@ -441,6 +468,15 @@ pub fn derive_component(item: TokenStream) -> TokenStream {
     let ident = &input.ident;
 
     let name = LitStr::new(&ident.to_string(), proc_macro2::Span::call_site());
+
+    if terobit_abi::components::builtin::BUILTIN_COMPONENTS.contains(&ident.to_string().as_str()) {
+        return syn::Error::new_spanned(
+            &ident,
+            &format!("`{ident}` is reserved for a builtin component; rename this component"),
+        )
+        .to_compile_error()
+        .into();
+    }
 
     quote! {
         impl ::terobit_sdk::ecs::Component for #ident {

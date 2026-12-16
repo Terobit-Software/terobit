@@ -57,7 +57,7 @@ mod tests {
     use super::*;
 
     #[derive(Component)]
-    struct Transform;
+    struct Position;
     #[derive(Component)]
     struct Health;
     #[derive(Component)]
@@ -94,8 +94,8 @@ mod tests {
 
     #[test]
     fn single_ref_returns_exactly_one_definition() {
-        assert_eq!(defs::<&Transform>().len(), 1);
-        assert_eq!(defs::<&mut Transform>().len(), 1);
+        assert_eq!(defs::<&Position>().len(), 1);
+        assert_eq!(defs::<&mut Position>().len(), 1);
     }
 
     #[test]
@@ -107,25 +107,25 @@ mod tests {
     #[test]
     fn tuple_of_reads() {
         assert_eq!(
-            defs::<(&Transform, &Health)>(),
-            vec![("Transform", false), ("Health", false)]
+            defs::<(&Position, &Health)>(),
+            vec![("Position", false), ("Health", false)]
         );
     }
 
     #[test]
     fn tuple_of_writes() {
         assert_eq!(
-            defs::<(&mut Transform, &mut Health)>(),
-            vec![("Transform", true), ("Health", true)]
+            defs::<(&mut Position, &mut Health)>(),
+            vec![("Position", true), ("Health", true)]
         );
     }
 
     #[test]
     fn mixed_tuple_keeps_order_and_mutability() {
         assert_eq!(
-            defs::<(&mut Transform, &Health, &Velocity, &mut Mana, &Name)>(),
+            defs::<(&mut Position, &Health, &Velocity, &mut Mana, &Name)>(),
             vec![
-                ("Transform", true),
+                ("Position", true),
                 ("Health", false),
                 ("Velocity", false),
                 ("Mana", true),
@@ -137,8 +137,8 @@ mod tests {
     #[test]
     fn order_follows_tuple_not_component() {
         assert_eq!(
-            defs::<(&Health, &Transform)>(),
-            vec![("Health", false), ("Transform", false)]
+            defs::<(&Health, &Position)>(),
+            vec![("Health", false), ("Position", false)]
         );
     }
 
@@ -146,7 +146,7 @@ mod tests {
     fn largest_tuple_returns_all_eight() {
         assert_eq!(
             defs::<(
-                &Transform,
+                &Position,
                 &mut Health,
                 &Velocity,
                 &mut Mana,
@@ -156,7 +156,7 @@ mod tests {
                 &mut Armor,
             )>(),
             vec![
-                ("Transform", false),
+                ("Position", false),
                 ("Health", true),
                 ("Velocity", false),
                 ("Mana", true),
@@ -171,8 +171,8 @@ mod tests {
     #[test]
     fn nested_tuples_flatten_in_order() {
         assert_eq!(
-            defs::<((&Transform, &mut Health), &Velocity)>(),
-            vec![("Transform", false), ("Health", true), ("Velocity", false)]
+            defs::<((&Position, &mut Health), &Velocity)>(),
+            vec![("Position", false), ("Health", true), ("Velocity", false)]
         );
     }
 }

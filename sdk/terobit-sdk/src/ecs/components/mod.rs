@@ -1,12 +1,12 @@
 //! Builtin components owned by the host engine.
 
-use crate::prelude::Component;
+use crate::ecs::Component;
 
 /// Position, rotation and scale of an entity, mirroring the host's `Transform`.
 ///
 /// Builtin: the host owns this component and copies it in and out of guest
 /// memory, so the field order and types here are part of the ABI.
-#[derive(Component, Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[repr(C)]
 pub struct Transform {
     /// Position as `[x, y, z]`.
@@ -15,6 +15,13 @@ pub struct Transform {
     pub rotation: [f32; 4],
     /// Scale as `[x, y, z]`.
     pub scale: [f32; 3],
+}
+
+// Implemented by hand: `#[derive(Component)]` rejects builtin names.
+impl Component for Transform {
+    fn name() -> &'static str {
+        "Transform"
+    }
 }
 
 impl Transform {
