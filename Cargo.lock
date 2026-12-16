@@ -4428,6 +4428,7 @@ version = "0.1.0"
 name = "terobit-sdk"
 version = "0.1.0"
 dependencies = [
+ "terobit-abi",
  "terobit-sdk-macros",
 ]
 
@@ -4438,6 +4439,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "terobit-abi",
 ]
 
 [[package]]

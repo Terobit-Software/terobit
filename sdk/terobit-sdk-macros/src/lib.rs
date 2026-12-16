@@ -287,10 +287,15 @@ fn generate_query_meta(t: &syn::Type, arg: &syn::FnArg) -> Result<String, syn::E
                         }
                     };
 
-                    match seg.ident.to_string().as_str() {
-                        "t" => String::new(),
-                        v => format!("{} {}", "builtin", v)
-                    }
+                    let name = seg.ident.to_string();
+
+                    let comp_type = if terobit_abi::components::builtin::BUILTIN_COMPONENTS.contains(&name.as_str()) {
+                        "builtin"
+                    } else {
+                        "custom"
+                    };
+
+                    format!("{} {}", comp_type, name)
                 },
                 _ => return Err(syn::Error::new_spanned(
                     &arg,
