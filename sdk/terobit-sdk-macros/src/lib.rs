@@ -203,10 +203,10 @@
 //! msgw custom PlayerHit 0
 //! ```
 
-use proc_macro::TokenStream;
+use proc_macro::{Ident, TokenStream};
 use proc_macro2::{Literal, Span, TokenTree};
 use quote::{quote, ToTokens};
-use syn::{parse_macro_input, DeriveInput, ItemFn, LitStr};
+use syn::{parse_macro_input, DeriveInput, ItemFn, LitStr, PatType, Token, TypePath};
 
 /// System macro
 #[proc_macro_attribute]
@@ -226,7 +226,10 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         quote::format_ident!("__system_{}_meta", fn_name.to_string().to_lowercase());
     let entry_fn_ident =
         quote::format_ident!("__system_{}_entry", fn_name.to_string().to_lowercase());
-    let meta = generate_meta(&input_fn).unwrap();
+    let meta = match generate_meta(&input_fn) {
+        Ok(v) => v,
+        Err(e) => return e.to_compile_error().into(),
+    };
 
     // 3. Generate the replacement function
     quote! {
@@ -264,27 +267,44 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input_fn.sig.ident;
 
     let mut content = String::new();
+    let mut query_count = 0;
 
     content += "abiv 1\n";
     content += &format!("system {}\n", name.to_string());
 
     for argument in args {
-        let tokens = argument.to_token_stream();
-        let mut buff = String::new();
-        for token in tokens {
-            match token {
-                TokenTree::Group(group) => {}
-                TokenTree::Ident(ident) => {}
-                TokenTree::Punct(punct) => {
-                    panic!("`{}`", punct.to_string())
+        match argument {
+            syn::FnArg::Typed(v) => match &*v.ty {
+                syn::Type::Path(path) => {
+                    let segment = match path.path.segments.last() {
+                        Some(seg) => seg,
+                        None => {
+                            return Err(syn::Error::new_spanned(
+                                &argument,
+                                "error while parsing argument, unknown",
+                            ))
+                        }
+                    };
+
+                    match segment.ident.to_string().as_str() {
+                        "Query" => {
+                            todo!("Houston, we found a query.");
+                        }
+                        _ => {
+                            todo!("Idk brah")
+                        }
+                    }
                 }
-                TokenTree::Literal(literal) => {
-                    panic!(
-                        "A literal was not expected, but a literal was found: `{}`",
-                        literal.to_string()
-                    )
+                _ => {
+                    todo!()
                 }
-            };
+            },
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    &argument,
+                    "a non-typed argument was found, likely `&self` or `&mut self`. try removing?",
+                ))
+            }
         }
     }
 
@@ -309,4 +329,168 @@ pub fn derive_component(item: TokenStream) -> TokenStream {
         }
     }
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use syn::parse_quote;
+
+    use super::*;
+
+    /// Runs `generate_meta` and returns the metadata text it produced.
+    fn meta(input_fn: &ItemFn) -> String {
+        let tokens = match generate_meta(input_fn) {
+            Ok(tokens) => tokens,
+            Err(e) => panic!("generate_meta failed: {e}"),
+        };
+        match syn::parse2::<LitStr>(tokens.clone()) {
+            Ok(lit) => lit.value(),
+            Err(e) => panic!("expected a string literal, got `{tokens}`: {e}"),
+        }
+    }
+
+    /// Non-empty lines with surrounding whitespace removed, so indentation
+    /// inside `query` blocks doesn't matter.
+    fn lines(meta: &str) -> Vec<&str> {
+        meta.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect()
+    }
+
+    /// Parses a function from source, for signatures built at runtime.
+    fn parse_fn(src: &str) -> ItemFn {
+        match syn::parse_str(src) {
+            Ok(f) => f,
+            Err(e) => panic!("test source didn't parse: {e}\n{src}"),
+        }
+    }
+
+    /// Asserts a `<read|write> <builtin|custom> <Name>` line, without
+    /// deciding builtin vs custom.
+    fn assert_param(line: &str, access: &str, name: &str) {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(parts.len(), 3, "malformed parameter line `{line}`");
+        assert_eq!(parts.first(), Some(&access), "wrong access in `{line}`");
+        assert!(
+            matches!(parts.get(1), Some(&"builtin" | &"custom")),
+            "expected builtin or custom in `{line}`"
+        );
+        assert_eq!(parts.get(2), Some(&name), "wrong name in `{line}`");
+    }
+
+    #[test]
+    fn no_params_is_just_header() {
+        let f: ItemFn = parse_quote! { fn example() {} };
+        assert_eq!(lines(&meta(&f)), vec!["abiv 1", "system example"]);
+    }
+
+    #[test]
+    fn abiv_is_first_line() {
+        let f: ItemFn = parse_quote! { fn example(q: Query<&Transform>) {} };
+        assert_eq!(lines(&meta(&f)).first(), Some(&"abiv 1"));
+    }
+
+    #[test]
+    fn system_line_uses_fn_name() {
+        let f: ItemFn = parse_quote! { fn move_cubes() {} };
+        assert_eq!(lines(&meta(&f)).get(1), Some(&"system move_cubes"));
+    }
+
+    #[test]
+    fn shared_ref_query_is_read() {
+        let f: ItemFn = parse_quote! { fn example(q: Query<&Transform>) {} };
+        let meta = meta(&f);
+        let l = lines(&meta);
+        assert_eq!(l.len(), 5, "unexpected meta:\n{meta}");
+        assert_eq!(l.get(2), Some(&"query 0"));
+        assert_param(l.get(3).copied().unwrap_or_default(), "read", "Transform");
+        assert_eq!(l.get(4), Some(&"endquery"));
+    }
+
+    #[test]
+    fn mut_ref_query_is_write() {
+        let f: ItemFn = parse_quote! { fn example(q: Query<&mut Health>) {} };
+        let meta = meta(&f);
+        let l = lines(&meta);
+        assert_eq!(l.len(), 5, "unexpected meta:\n{meta}");
+        assert_param(l.get(3).copied().unwrap_or_default(), "write", "Health");
+    }
+
+    #[test]
+    fn tuple_query_keeps_order_and_access() {
+        let f: ItemFn = parse_quote! {
+            fn example(q: Query<(&mut Transform, &Health, &mut Mana)>) {}
+        };
+        let meta = meta(&f);
+        let l = lines(&meta);
+        assert_eq!(l.len(), 7, "unexpected meta:\n{meta}");
+        assert_eq!(l.get(2), Some(&"query 0"));
+        assert_param(l.get(3).copied().unwrap_or_default(), "write", "Transform");
+        assert_param(l.get(4).copied().unwrap_or_default(), "read", "Health");
+        assert_param(l.get(5).copied().unwrap_or_default(), "write", "Mana");
+        assert_eq!(l.get(6), Some(&"endquery"));
+    }
+
+    #[test]
+    fn queries_are_numbered_in_order() {
+        let f: ItemFn = parse_quote! {
+            fn example(a: Query<&Transform>, b: Query<&mut Health>) {}
+        };
+        let meta = meta(&f);
+        let l = lines(&meta);
+        assert_eq!(l.len(), 8, "unexpected meta:\n{meta}");
+        assert_eq!(l.get(2), Some(&"query 0"));
+        assert_param(l.get(3).copied().unwrap_or_default(), "read", "Transform");
+        assert_eq!(l.get(4), Some(&"endquery"));
+        assert_eq!(l.get(5), Some(&"query 1"));
+        assert_param(l.get(6).copied().unwrap_or_default(), "write", "Health");
+        assert_eq!(l.get(7), Some(&"endquery"));
+    }
+
+    #[test]
+    fn sixteen_queries_are_allowed() {
+        let params: Vec<String> = (0..16)
+            .map(|i| format!("q{i}: Query<&Transform>"))
+            .collect();
+        let f = parse_fn(&format!("fn example({}) {{}}", params.join(", ")));
+        let meta = meta(&f);
+        assert!(
+            lines(&meta).contains(&"query 15"),
+            "unexpected meta:\n{meta}"
+        );
+    }
+
+    #[test]
+    fn seventeen_queries_is_an_error() {
+        let params: Vec<String> = (0..17)
+            .map(|i| format!("q{i}: Query<&Transform>"))
+            .collect();
+        let f = parse_fn(&format!("fn example({}) {{}}", params.join(", ")));
+        assert!(generate_meta(&f).is_err());
+    }
+
+    #[test]
+    fn unsupported_param_is_an_error_not_a_panic() {
+        let f: ItemFn = parse_quote! { fn example(x: u32) {} };
+        assert!(generate_meta(&f).is_err());
+    }
+
+    #[test]
+    fn non_query_generic_is_an_error() {
+        let f: ItemFn = parse_quote! { fn example(x: Vec<&Transform>) {} };
+        assert!(generate_meta(&f).is_err());
+    }
+
+    #[test]
+    fn system_name_of_64_chars_is_allowed() {
+        let f = parse_fn(&format!("fn {}() {{}}", "a".repeat(64)));
+        assert!(generate_meta(&f).is_ok());
+    }
+
+    #[test]
+    fn system_name_over_64_chars_is_an_error() {
+        let f = parse_fn(&format!("fn {}() {{}}", "a".repeat(65)));
+        assert!(generate_meta(&f).is_err());
+    }
 }
