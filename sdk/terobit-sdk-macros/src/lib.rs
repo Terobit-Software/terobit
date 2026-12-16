@@ -203,10 +203,13 @@
 //! msgw custom PlayerHit 0
 //! ```
 
-use proc_macro::{Ident, TokenStream};
+use proc_macro::TokenStream;
 use proc_macro2::{Literal, Span, TokenTree};
 use quote::{quote, ToTokens};
-use syn::{parse_macro_input, DeriveInput, ItemFn, LitStr, PatType, Token, TypePath};
+use syn::{
+    parse_macro_input, token::Mut, DeriveInput, Ident, ItemFn, LitStr, PatType, Token, Type,
+    TypePath,
+};
 
 /// System macro
 #[proc_macro_attribute]
@@ -261,6 +264,8 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
     .into()
 }
 
+fn generate_query_meta ()
+
 /// Builds the metadata for the `#[system]` and returns it as a token stream.
 fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
     let args = &input_fn.sig.inputs;
@@ -271,6 +276,9 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
 
     content += "abiv 1\n";
     content += &format!("system {}\n", name.to_string());
+
+    // prepare yourself, FOR NEVER DEBUGGING THIS EVER AGAIN
+    // this code is disgusting, if it works please dont touch it
 
     for argument in args {
         match argument {
@@ -288,7 +296,71 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
 
                     match segment.ident.to_string().as_str() {
                         "Query" => {
-                            todo!("Houston, we found a query.");
+                            content += &format!("query {}\n", query_count);
+                            query_count += 1;
+
+                            let generics = match &segment.arguments {
+                                syn::PathArguments::AngleBracketed(generics) => {
+                                    match generics.args.first() {
+                                        Some(syn::GenericArgument::Type(inner)) => {
+                                            match inner {
+                                                Type::Reference(v) => {
+                                                    let mut row = String::new();
+
+                                                    row += match v.mutability {
+                                                        Some(_) => "write",
+                                                        _ => "read"
+                                                    };
+
+                                                    row += match &*v.elem {
+                                                        syn::Type::Path(path) => {
+                                                            let seg = match path.path.segments.last() {
+                                                                Some(seg) => seg,
+                                                                None => {
+                                                                    return Err(syn::Error::new_spanned(
+                                                                        &argument,
+                                                                        "error while parsing generic, unknown",
+                                                                    ))
+                                                                }
+                                                            };
+
+                                                            match segment.ident.to_string().as_str() {
+                                                                "t" => "t",
+                                                                _ => todo!()
+                                                            }
+                                                        },
+                                                        _ => return Err(syn::Error::new_spanned(
+                                                            &argument,
+                                                            "generic is not defined",
+                                                        ))
+                                                    };
+
+                                                    content += &format!("{}\n", row);
+                                                }
+                                                Type::Tuple(v) => {
+                                                    v.elems.first().unwrap()
+                                                }
+                                                _ => return Err(syn::Error::new_spanned(
+                                                    &argument,
+                                                    "unexpected generic in `Query<...>`, please remove and change it to a `&T` or `&mut T` or a `(&A, &mut B, ...)`",
+                                                ))
+                                            }
+                                        }
+                                        _ => {
+                                            return Err(syn::Error::new_spanned(
+                                                &argument,
+                                                "unexpected generic in `Query<...>`, please remove and change it to a `&T` or `&mut T`",
+                                            ))
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    return Err(syn::Error::new_spanned(
+                                        &argument,
+                                        "there is a non-generic argument found in the query, please make it generic `Query<...>`",
+                                    ))
+                                }
+                            };
                         }
                         _ => {
                             todo!("Idk brah")
