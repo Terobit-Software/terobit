@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 terobit-sdk-macros.workspace = true
+const_format.workspace = true
 terobit-abi.workspace = true
 
 [lints]

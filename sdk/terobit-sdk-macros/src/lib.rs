@@ -204,16 +204,13 @@
 //! ```
 
 use proc_macro::TokenStream;
-use proc_macro2::{Literal, Span, TokenTree};
-use quote::{quote, ToTokens};
-use syn::{
-    parse_macro_input, token::Mut, DeriveInput, Ident, ItemFn, LitStr, PatType, Token, Type,
-    TypePath,
-};
+use proc_macro2::{Literal, TokenTree};
+use quote::quote;
+use syn::{parse_macro_input, DeriveInput, ItemFn, LitStr, Type};
 
 /// System macro
 #[proc_macro_attribute]
-pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn system(_attr: TokenStream, item: TokenStream) -> TokenStream {
     // 1. Parse the attribute arguments (expects a string literal, e.g.,
     //    #[trace("API")])
     // let tag = parse_macro_input!(attr as LitStr);
@@ -229,10 +226,23 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         quote::format_ident!("__system_{}_meta", fn_name.to_string().to_lowercase());
     let entry_fn_ident =
         quote::format_ident!("__system_{}_entry", fn_name.to_string().to_lowercase());
-    let meta = match generate_meta(&input_fn) {
+    let (fmt, types) = match generate_meta(&input_fn) {
         Ok(v) => v,
         Err(e) => return e.to_compile_error().into(),
     };
+    let args: Vec<proc_macro2::TokenStream> = types
+        .iter()
+        .flat_map(|v| {
+            vec![
+                quote! {
+                    ::core::mem::size_of::<#v>()
+                },
+                quote! {
+                    ::core::mem::align_of::<#v>()
+                },
+            ]
+        })
+        .collect();
 
     // 3. Generate the replacement function
     quote! {
@@ -240,7 +250,7 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         #[unsafe(no_mangle)]
         #[doc(hidden)]
         #[cfg(target_arch = "wasm32")]
-        pub static #meta_const_ident: &'static str = #meta;
+        pub static #meta_const_ident: &'static str = ::terobit_sdk::const_format::formatcp!(#fmt, #(#args),*);
 
         #[allow(unsafe_code)]
         #[unsafe(no_mangle)]
@@ -260,18 +270,18 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
 
         #[allow(unused)]
         #input_fn
-    }
-    .into()
+    }.into()
 }
 
 /// Returns the content to be added to the query, and any custom component
 /// definitions.
-/// (Content, CustomComps)
+/// (Content, CustomComps, CustomTypes)
 fn generate_query_meta(
     t: &syn::Type,
     arg: &syn::FnArg,
-) -> Result<(String, Vec<String>), syn::Error> {
+) -> Result<(String, Vec<String>, Vec<syn::Type>), syn::Error> {
     let mut custom_comps: Vec<String> = Vec::new();
+    let mut custom_types: Vec<syn::Type> = Vec::new();
     match t {
         Type::Reference(v) => {
             let mut row = String::new();
@@ -306,9 +316,9 @@ fn generate_query_meta(
                         let mut comp_row = String::new();
 
                         comp_row += "component ";
-                        comp_row += &format!("{} ", name);
-                        comp_row += "0";
+                        comp_row += &format!("{} {{}} {{}}\n", name);
 
+                        custom_types.push(*v.elem.clone());
                         custom_comps.push(comp_row);
                     }
 
@@ -320,7 +330,7 @@ fn generate_query_meta(
                 ))
             };
 
-            return Ok((format!("{}\n", row), custom_comps));
+            return Ok((format!("{}\n", row), custom_comps, custom_types));
         }
         Type::Tuple(v) => {
             let mut content = String::new();
@@ -330,9 +340,10 @@ fn generate_query_meta(
 
                 content += &data.0;
                 custom_comps.append(&mut data.1);
+                custom_types.append(&mut data.2);
             }
 
-            return Ok((content, custom_comps));
+            return Ok((content, custom_comps, custom_types));
         }
         _ => return Err(syn::Error::new_spanned(
             &arg,
@@ -342,12 +353,13 @@ fn generate_query_meta(
 }
 
 /// Builds the metadata for the `#[system]` and returns it as a token stream.
-fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
+fn generate_meta(input_fn: &ItemFn) -> syn::Result<(proc_macro2::TokenStream, Vec<syn::Type>)> {
     let args = &input_fn.sig.inputs;
     let name = &input_fn.sig.ident;
 
     let mut content = String::new();
     let mut query_count = 0;
+    let mut custom_types: Vec<syn::Type> = Vec::new();
 
     content += "abiv 1\n";
 
@@ -401,6 +413,7 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
 
                                             content += &data.0;
                                             custom_comps.append(&mut data.1);
+                                            custom_types.append(&mut data.2);
                                         }
                                         _ => {
                                             return Err(syn::Error::new_spanned(
@@ -456,7 +469,10 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
         }
     }
 
-    syn::Result::Ok(TokenTree::Literal(Literal::string(&content)).into())
+    syn::Result::Ok((
+        TokenTree::Literal(Literal::string(&content)).into(),
+        custom_types,
+    ))
 }
 
 /// Implements `Component` for a struct, using its identifier as the ABI name.
@@ -494,24 +510,43 @@ mod tests {
 
     use super::*;
 
-    /// Runs `generate_meta` and returns the metadata text it produced.
-    fn meta(input_fn: &ItemFn) -> String {
-        let tokens = match generate_meta(input_fn) {
-            Ok(tokens) => tokens,
-            Err(e) => panic!("generate_meta failed: {e}"),
-        };
-        match syn::parse2::<LitStr>(tokens.clone()) {
-            Ok(lit) => lit.value(),
-            Err(e) => panic!("expected a string literal, got `{tokens}`: {e}"),
-        }
+    /// What `generate_meta` produced, in a form that's easy to assert on.
+    struct Meta {
+        /// The `formatcp!` format string, with `{}` for each size/alignment.
+        fmt: String,
+        /// The custom component types, as token text (e.g. `Health`).
+        types: Vec<String>,
     }
 
-    /// Non-empty lines with surrounding whitespace removed, so indentation
-    /// inside `query` blocks doesn't matter.
-    fn lines(meta: &str) -> Vec<&str> {
-        meta.lines()
+    /// Runs `generate_meta` and unpacks its output.
+    fn meta(input_fn: &ItemFn) -> Meta {
+        let (tokens, types) = match generate_meta(input_fn) {
+            Ok(out) => out,
+            Err(e) => panic!("generate_meta failed: {e}"),
+        };
+        let fmt = match syn::parse2::<LitStr>(tokens.clone()) {
+            Ok(lit) => lit.value(),
+            Err(e) => panic!("expected the format string as a literal, got `{tokens}`: {e}"),
+        };
+        let types = types.iter().map(|t| quote!(#t).to_string()).collect();
+        Meta { fmt, types }
+    }
+
+    /// Non-empty, trimmed lines that aren't `component` definitions, so the
+    /// header and query blocks can be checked without caring where the
+    /// `component` lines are placed.
+    fn query_lines(fmt: &str) -> Vec<&str> {
+        fmt.lines()
             .map(str::trim)
-            .filter(|l| !l.is_empty())
+            .filter(|l| !l.is_empty() && !l.starts_with("component "))
+            .collect()
+    }
+
+    /// The trimmed `component` definition lines, in order.
+    fn component_lines(fmt: &str) -> Vec<&str> {
+        fmt.lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("component "))
             .collect()
     }
 
@@ -523,55 +558,64 @@ mod tests {
         }
     }
 
-    /// Asserts a `<read|write> <builtin|custom> <Name>` line, without
-    /// deciding builtin vs custom.
-    fn assert_param(line: &str, access: &str, name: &str) {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        assert_eq!(parts.len(), 3, "malformed parameter line `{line}`");
-        assert_eq!(parts.first(), Some(&access), "wrong access in `{line}`");
-        assert!(
-            matches!(parts.get(1), Some(&"builtin" | &"custom")),
-            "expected builtin or custom in `{line}`"
+    /// Asserts that line `index` is exactly `<access> <kind> <name>`.
+    fn assert_param(lines: &[&str], index: usize, access: &str, kind: &str, name: &str) {
+        let expected = format!("{access} {kind} {name}");
+        assert_eq!(
+            lines.get(index).copied(),
+            Some(expected.as_str()),
+            "wrong parameter line {index} in {lines:#?}"
         );
-        assert_eq!(parts.get(2), Some(&name), "wrong name in `{line}`");
     }
+
+    // Header
 
     #[test]
     fn no_params_is_just_header() {
         let f: ItemFn = parse_quote! { fn example() {} };
-        assert_eq!(lines(&meta(&f)), vec!["abiv 1", "system example"]);
+        let m = meta(&f);
+        assert_eq!(query_lines(&m.fmt), vec!["abiv 1", "system example"]);
+        assert!(m.types.is_empty());
     }
 
     #[test]
     fn abiv_is_first_line() {
-        let f: ItemFn = parse_quote! { fn example(q: Query<&Transform>) {} };
-        assert_eq!(lines(&meta(&f)).first(), Some(&"abiv 1"));
+        let f: ItemFn = parse_quote! { fn example(q: Query<&mut Health>) {} };
+        let m = meta(&f);
+        assert_eq!(m.fmt.lines().next(), Some("abiv 1"));
     }
 
     #[test]
     fn system_line_uses_fn_name() {
         let f: ItemFn = parse_quote! { fn move_cubes() {} };
-        assert_eq!(lines(&meta(&f)).get(1), Some(&"system move_cubes"));
+        let m = meta(&f);
+        assert_eq!(query_lines(&m.fmt).get(1), Some(&"system move_cubes"));
     }
 
+    // Query blocks
+
     #[test]
-    fn shared_ref_query_is_read() {
+    fn builtin_read_has_no_component_definition() {
         let f: ItemFn = parse_quote! { fn example(q: Query<&Transform>) {} };
-        let meta = meta(&f);
-        let l = lines(&meta);
-        assert_eq!(l.len(), 5, "unexpected meta:\n{meta}");
+        let m = meta(&f);
+        let l = query_lines(&m.fmt);
+        assert_eq!(l.len(), 5, "unexpected meta:\n{}", m.fmt);
         assert_eq!(l.get(2), Some(&"query 0"));
-        assert_param(l.get(3).copied().unwrap_or_default(), "read", "Transform");
+        assert_param(&l, 3, "read", "builtin", "Transform");
         assert_eq!(l.get(4), Some(&"endquery"));
+        assert!(component_lines(&m.fmt).is_empty());
+        assert!(m.types.is_empty());
     }
 
     #[test]
-    fn mut_ref_query_is_write() {
+    fn custom_write_is_defined_as_component() {
         let f: ItemFn = parse_quote! { fn example(q: Query<&mut Health>) {} };
-        let meta = meta(&f);
-        let l = lines(&meta);
-        assert_eq!(l.len(), 5, "unexpected meta:\n{meta}");
-        assert_param(l.get(3).copied().unwrap_or_default(), "write", "Health");
+        let m = meta(&f);
+        let l = query_lines(&m.fmt);
+        assert_eq!(l.len(), 5, "unexpected meta:\n{}", m.fmt);
+        assert_param(&l, 3, "write", "custom", "Health");
+        assert_eq!(component_lines(&m.fmt), vec!["component Health {} {}"]);
+        assert_eq!(m.types, vec!["Health"]);
     }
 
     #[test]
@@ -579,13 +623,13 @@ mod tests {
         let f: ItemFn = parse_quote! {
             fn example(q: Query<(&mut Transform, &Health, &mut Mana)>) {}
         };
-        let meta = meta(&f);
-        let l = lines(&meta);
-        assert_eq!(l.len(), 7, "unexpected meta:\n{meta}");
+        let m = meta(&f);
+        let l = query_lines(&m.fmt);
+        assert_eq!(l.len(), 7, "unexpected meta:\n{}", m.fmt);
         assert_eq!(l.get(2), Some(&"query 0"));
-        assert_param(l.get(3).copied().unwrap_or_default(), "write", "Transform");
-        assert_param(l.get(4).copied().unwrap_or_default(), "read", "Health");
-        assert_param(l.get(5).copied().unwrap_or_default(), "write", "Mana");
+        assert_param(&l, 3, "write", "builtin", "Transform");
+        assert_param(&l, 4, "read", "custom", "Health");
+        assert_param(&l, 5, "write", "custom", "Mana");
         assert_eq!(l.get(6), Some(&"endquery"));
     }
 
@@ -594,16 +638,74 @@ mod tests {
         let f: ItemFn = parse_quote! {
             fn example(a: Query<&Transform>, b: Query<&mut Health>) {}
         };
-        let meta = meta(&f);
-        let l = lines(&meta);
-        assert_eq!(l.len(), 8, "unexpected meta:\n{meta}");
+        let m = meta(&f);
+        let l = query_lines(&m.fmt);
+        assert_eq!(l.len(), 8, "unexpected meta:\n{}", m.fmt);
         assert_eq!(l.get(2), Some(&"query 0"));
-        assert_param(l.get(3).copied().unwrap_or_default(), "read", "Transform");
+        assert_param(&l, 3, "read", "builtin", "Transform");
         assert_eq!(l.get(4), Some(&"endquery"));
         assert_eq!(l.get(5), Some(&"query 1"));
-        assert_param(l.get(6).copied().unwrap_or_default(), "write", "Health");
+        assert_param(&l, 6, "write", "custom", "Health");
         assert_eq!(l.get(7), Some(&"endquery"));
     }
+
+    // Custom component types (these feed size_of/align_of in formatcp!)
+
+    #[test]
+    fn custom_types_are_the_component_not_the_reference() {
+        let f: ItemFn = parse_quote! { fn example(q: Query<(&Health, &mut Mana)>) {} };
+        let m = meta(&f);
+        assert_eq!(m.types, vec!["Health", "Mana"]);
+    }
+
+    #[test]
+    fn tuple_custom_types_are_returned() {
+        let f: ItemFn = parse_quote! {
+            fn example(q: Query<(&Transform, &mut Health)>) {}
+        };
+        let m = meta(&f);
+        assert_eq!(component_lines(&m.fmt), vec!["component Health {} {}"]);
+        assert_eq!(m.types, vec!["Health"]);
+    }
+
+    #[test]
+    fn one_type_per_component_line_in_the_same_order() {
+        let f: ItemFn = parse_quote! {
+            fn example(a: Query<(&Health, &Transform)>, b: Query<&mut Mana>) {}
+        };
+        let m = meta(&f);
+        let names: Vec<&str> = component_lines(&m.fmt)
+            .iter()
+            .filter_map(|l| l.split_whitespace().nth(1))
+            .collect();
+        assert_eq!(names, m.types, "unexpected meta:\n{}", m.fmt);
+    }
+
+    #[test]
+    fn two_placeholders_per_custom_type() {
+        let f: ItemFn = parse_quote! {
+            fn example(a: Query<(&Transform, &mut Health)>, b: Query<(&Mana, &Name)>) {}
+        };
+        let m = meta(&f);
+        assert_eq!(
+            m.fmt.matches("{}").count(),
+            m.types.len() * 2,
+            "format string and type list disagree:\n{}\ntypes: {:?}",
+            m.fmt,
+            m.types
+        );
+    }
+
+    #[test]
+    fn path_type_keeps_path_but_uses_last_segment_as_name() {
+        let f: ItemFn = parse_quote! { fn example(q: Query<&mut components::Health>) {} };
+        let m = meta(&f);
+        assert_param(&query_lines(&m.fmt), 3, "write", "custom", "Health");
+        assert_eq!(component_lines(&m.fmt), vec!["component Health {} {}"]);
+        assert_eq!(m.types, vec!["components :: Health"]);
+    }
+
+    // Limits and errors
 
     #[test]
     fn sixteen_queries_are_allowed() {
@@ -611,10 +713,11 @@ mod tests {
             .map(|i| format!("q{i}: Query<&Transform>"))
             .collect();
         let f = parse_fn(&format!("fn example({}) {{}}", params.join(", ")));
-        let meta = meta(&f);
+        let m = meta(&f);
         assert!(
-            lines(&meta).contains(&"query 15"),
-            "unexpected meta:\n{meta}"
+            query_lines(&m.fmt).contains(&"query 15"),
+            "unexpected meta:\n{}",
+            m.fmt
         );
     }
 

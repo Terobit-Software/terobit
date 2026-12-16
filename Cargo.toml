@@ -43,6 +43,8 @@ wasmtime = { version = "51.0.1"}
 syn = { version = "3.0.10", features = ["full"] }
 quote = { version = "1.0.47" }
 proc-macro2 = { version = "1.0.107" }
+# compile-time metadata strings emitted by #[system]
+const_format = { version = "0.2.37" }
 
 # local deps
 runtime-assets = { path = "crates/runtime/runtime-assets" }
