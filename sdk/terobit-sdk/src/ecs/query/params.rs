@@ -1,4 +1,3 @@
-use terobit_sdk_macros::Component;
 extern crate self as terobit_sdk;
 
 pub struct ParameterDefinition {

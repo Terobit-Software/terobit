@@ -10,7 +10,7 @@ pub struct TomlManifestV1 {
     pub server: TomlManifestSideV1,
 }
 
-/// The [client] definition of TomlManifestV1.
+/// The [client] definition of `TomlManifestV1`.
 #[derive(Debug, Deserialize)]
 pub struct TomlManifestSideV1 {
     /// The modules that are apart of the client.
@@ -27,7 +27,7 @@ pub struct TomlManifestResourceV1 {
     pub path: PathBuf,
 }
 
-/// The [package] definition of TomlManifestV1.
+/// The [package] definition of `TomlManifestV1`.
 #[derive(Debug, Deserialize)]
 pub struct TomlManifestPackageV1 {
     pub realm_id: u64,

@@ -9,4 +9,4 @@ struct TestComponent {
 
 #[system]
 /// test
-fn example(query: Query<(&Transform, &mut TestComponent)>, quer1: Query<&TestComponent>) {}
+const fn example(query: Query<(&Transform, &mut TestComponent)>, quer1: Query<&TestComponent>) {}

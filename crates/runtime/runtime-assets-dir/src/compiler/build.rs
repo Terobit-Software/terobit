@@ -66,7 +66,7 @@ fn build_one_module(manifest: &SourceManifestV1, module: &AssetHandle) -> Result
     }
 
     let py_install = find_python();
-    if py_install == "" {
+    if py_install.is_empty() {
         return CouldNotFindPythonInstallationSnafu {}.fail();
     }
 
@@ -105,15 +105,14 @@ fn find_python() -> String {
                 .args(["-c", "import sys; print(sys.executable)"])
                 .output();
 
-            if let Ok(out) = output {
-                if out.status.success() {
-                    let real_path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if let Ok(out) = output
+                && out.status.success() {
+                    let real_path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
                     if !real_path.is_empty() {
                         tracing::info!("Found python path, lives at `{}`", real_path);
                         return real_path;
                     }
                 }
-            }
         }
     }
 
@@ -123,6 +122,7 @@ fn find_python() -> String {
 
 /// Builds every module in the list, one by one and returns `Vec<Result>` with a
 /// compile error. Does not stop or full-fail on one failure.
+#[must_use]
 pub fn build_modules(
     manifest: &SourceManifestV1,
     modules: Vec<AssetHandle>,

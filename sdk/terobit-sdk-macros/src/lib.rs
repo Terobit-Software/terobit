@@ -275,7 +275,7 @@ pub fn system(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// Returns the content to be added to the query, and any custom component
 /// definitions.
-/// (Content, CustomComps, CustomTypes)
+/// (`Content`, `CustomComps`, `CustomTypes`)
 fn generate_query_meta(
     t: &syn::Type,
     arg: &syn::FnArg,
@@ -298,7 +298,7 @@ fn generate_query_meta(
                         Some(seg) => seg,
                         None => {
                             return Err(syn::Error::new_spanned(
-                                &arg,
+                                arg,
                                 "error while parsing generic, unknown",
                             ))
                         }
@@ -316,21 +316,21 @@ fn generate_query_meta(
                         let mut comp_row = String::new();
 
                         comp_row += "component ";
-                        comp_row += &format!("{} {{}} {{}}\n", name);
+                        comp_row += &format!("{name} {{}} {{}}\n");
 
                         custom_types.push(*v.elem.clone());
                         custom_comps.push(comp_row);
                     }
 
-                    format!("{} {}", comp_type, name)
+                    format!("{comp_type} {name}")
                 },
                 _ => return Err(syn::Error::new_spanned(
-                    &arg,
+                    arg,
                     "generic is not defined",
                 ))
             };
 
-            return Ok((format!("{}\n", row), custom_comps, custom_types));
+            Ok((format!("{row}\n"), custom_comps, custom_types))
         }
         Type::Tuple(v) => {
             let mut content = String::new();
@@ -343,10 +343,10 @@ fn generate_query_meta(
                 custom_types.append(&mut data.2);
             }
 
-            return Ok((content, custom_comps, custom_types));
+            Ok((content, custom_comps, custom_types))
         }
-        _ => return Err(syn::Error::new_spanned(
-            &arg,
+        _ => Err(syn::Error::new_spanned(
+            arg,
             "unexpected generic in `Query<...>`, please remove and change it to a `&T` or `&mut T` or a `(&A, &mut B, ...)`",
         ))
     }
@@ -366,11 +366,11 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<(proc_macro2::TokenStream, Ve
     let sysname = name.to_string();
     if sysname.len() > 64 {
         return Err(syn::Error::new_spanned(
-            &name,
+            name,
             format!("error while parsing system name, is too long; expected `64` characters or less, found `{}` characters", sysname.len()),
         ));
     }
-    content += &format!("system {}\n", sysname);
+    content += &format!("system {sysname}\n");
 
     // prepare yourself, FOR NEVER DEBUGGING THIS EVER AGAIN
     // this code is disgusting, if it works please dont touch it
@@ -383,7 +383,7 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<(proc_macro2::TokenStream, Ve
                         Some(seg) => seg,
                         None => {
                             return Err(syn::Error::new_spanned(
-                                &argument,
+                                argument,
                                 "error while parsing argument, unknown",
                             ))
                         }
@@ -393,15 +393,15 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<(proc_macro2::TokenStream, Ve
                         "Query" => {
                             if query_count == 16 {
                                 return Err(syn::Error::new_spanned(
-                                    &argument,
-                                    &format!(
+                                    argument,
+                                    format!(
                                         "too many queries, expected 16 or less, found {}",
                                         query_count + 1
                                     ),
                                 ));
                             }
 
-                            content += &format!("query {}\n", query_count);
+                            content += &format!("query {query_count}\n");
                             query_count += 1;
                             let mut custom_comps: Vec<String> = Vec::new();
 
@@ -417,7 +417,7 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<(proc_macro2::TokenStream, Ve
                                         }
                                         _ => {
                                             return Err(syn::Error::new_spanned(
-                                                &argument,
+                                                argument,
                                                 "unexpected generic in `Query<...>`, please remove and change it to a `&T` or `&mut T`",
                                             ))
                                         }
@@ -425,11 +425,11 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<(proc_macro2::TokenStream, Ve
                                 }
                                 _ => {
                                     return Err(syn::Error::new_spanned(
-                                        &argument,
+                                        argument,
                                         "there is a non-generic argument found in the query, please make it generic `Query<...>`",
                                     ))
                                 }
-                            };
+                            }
 
                             content += "endquery\n";
                             for c in custom_comps.drain(..) {
@@ -450,7 +450,7 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<(proc_macro2::TokenStream, Ve
                         }
                         _ => {
                             return Err(syn::Error::new_spanned(
-                                &argument,
+                                argument,
                                 "system parameters can only contain `Query<...>`, `Res<...>`, `Commands`, `MessageWriter`, or a `MessageReader`.",
                             ))
                         }
@@ -462,7 +462,7 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<(proc_macro2::TokenStream, Ve
             },
             _ => {
                 return Err(syn::Error::new_spanned(
-                    &argument,
+                    argument,
                     "a non-typed argument was found, likely `&self` or `&mut self`. try removing?",
                 ))
             }
@@ -487,8 +487,8 @@ pub fn derive_component(item: TokenStream) -> TokenStream {
 
     if terobit_abi::components::builtin::BUILTIN_COMPONENTS.contains(&ident.to_string().as_str()) {
         return syn::Error::new_spanned(
-            &ident,
-            &format!("`{ident}` is reserved for a builtin component; rename this component"),
+            ident,
+            format!("`{ident}` is reserved for a builtin component; rename this component"),
         )
         .to_compile_error()
         .into();

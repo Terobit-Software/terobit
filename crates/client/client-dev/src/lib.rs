@@ -38,28 +38,24 @@ impl Plugin for ClientDevPlugin {
                 tracing::warn!("The --dev flag was enabled, but the client was not built with the dev feature. This is likely a release build, so --dev will not work.");
                 return;
             }
-        } else {
-            tracing::info!("Running in regular mode.");
-            return;
         }
+        tracing::info!("Running in regular mode.");
+        return;
 
         // interpreted as "unreachable" since `--features enabled` isnt in code
         // editors
         #[allow(unreachable_code)]
-        match cli.pack {
-            Some(path) => {
-                tracing::info!("Loading a pack by command line, path is {}", path.display());
+        if let Some(path) = cli.pack {
+            tracing::info!("Loading a pack by command line, path is {}", path.display());
 
-                if !path.exists() || !path.is_absolute() {
-                    tracing::error!(
-                        "Pack at path {} does not exist, ignoring --pack",
-                        path.display()
-                    )
-                } else {
-                    app.world_mut().trigger(LoadPackFromPathEvent { path });
-                }
+            if !path.exists() || !path.is_absolute() {
+                tracing::error!(
+                    "Pack at path {} does not exist, ignoring --pack",
+                    path.display()
+                );
+            } else {
+                app.world_mut().trigger(LoadPackFromPathEvent { path });
             }
-            None => {}
         }
     }
 }

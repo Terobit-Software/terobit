@@ -30,7 +30,8 @@ pub enum ManifestSideV1 {
 }
 
 impl SourceManifestV1 {
-    pub fn get_side_ref(&self) -> &TomlManifestSideV1 {
+    #[must_use]
+    pub const fn get_side_ref(&self) -> &TomlManifestSideV1 {
         match self.side {
             ManifestSideV1::Client => &self.toml.client,
             ManifestSideV1::Server => &self.toml.server,
@@ -87,7 +88,7 @@ impl ManifestV1 for SourceManifestV1 {
         None
     }
 
-    fn resolve_path(&self, path: &std::path::Path) -> Option<Vec<u8>> {
+    fn resolve_path(&self, _path: &std::path::Path) -> Option<Vec<u8>> {
         todo!()
     }
 

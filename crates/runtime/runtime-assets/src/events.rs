@@ -17,7 +17,7 @@ pub struct LoadPackFromPathEvent {
     pub path: PathBuf,
 }
 
-pub(crate) fn requested_load_pack_from_path(
+pub fn requested_load_pack_from_path(
     event: On<LoadPackFromPathEvent>,
     mut registry: ResMut<PackRegistry>,
     mut commands: Commands,
@@ -46,14 +46,14 @@ pub(crate) fn requested_load_pack_from_path(
             Ok(v) => {
                 let namespace = v.toml.package.namespace.clone();
                 match registry.insert_entry(v) {
-                    Ok(_) => commands.trigger(PackSuccessfullyLoadedEvent { namespace }),
+                    Ok(()) => commands.trigger(PackSuccessfullyLoadedEvent { namespace }),
                     Err(e) => tracing::error!("{}", snafu::Report::from_error(e)),
                 }
             }
             Err(v) => {
-                tracing::error!("{}", snafu::Report::from_error(v))
+                tracing::error!("{}", snafu::Report::from_error(v));
             }
-        };
+        }
     }
 }
 

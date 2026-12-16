@@ -18,7 +18,7 @@ impl Plugin for RuntimeSandboxPlugin {
 
         let engine = match Engine::new(&config) {
             Ok(v) => v,
-            Err(e) => panic!("Failed to create wasmtime::Engine due to error {}", e),
+            Err(e) => panic!("Failed to create wasmtime::Engine due to error {e}"),
         };
 
         let store = Store::new(&engine, ());

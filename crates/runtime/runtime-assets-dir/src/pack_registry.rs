@@ -30,6 +30,7 @@ pub struct PackRegistry {
 
 impl PackRegistry {
     /// Resolves an asset handle to a path, if the path exists.
+    #[must_use]
     pub fn resolve_handle(&self, handle: &AssetHandle) -> Option<&Path> {
         let entry = self.index.get(handle.namespace())?;
 
@@ -38,6 +39,7 @@ impl PackRegistry {
 
     /// Resolves an asset handle to a path and the entry it came from, if the
     /// path and entry exist.
+    #[must_use]
     pub fn resolve_handle_and_entry(
         &self,
         handle: &AssetHandle,
@@ -50,6 +52,7 @@ impl PackRegistry {
     }
 
     /// Resolves a handle to the entry it belongs to.
+    #[must_use]
     pub fn resolve_entry(&self, handle: &AssetHandle) -> Option<&RegistryEntry> {
         self.index.get(handle.namespace())
     }

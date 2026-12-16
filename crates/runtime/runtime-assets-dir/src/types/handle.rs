@@ -30,16 +30,19 @@ pub struct AssetHandle {
 
 impl AssetHandle {
     /// Creates a new asset handle from a `namespace` and a `handle`.
+    #[must_use]
     pub fn new(namespace: String, handle: String) -> Self {
         Self::from(namespace + ":" + &handle)
     }
 
     /// Returns the namespace.
+    #[must_use]
     pub fn namespace(&self) -> &str {
         &self.namespace
     }
 
     /// Returns the namespace.
+    #[must_use]
     pub fn handle(&self) -> &str {
         &self.handle
     }
@@ -56,16 +59,16 @@ impl From<&str> for AssetHandle {
         // namespace + handle + the colon in between
         if value.len() > 20 + 256 + 1 || value.is_empty() {
             return Self {
-                namespace: "invalid".to_string(),
-                handle: "too/long".to_string(),
+                namespace: "invalid".to_owned(),
+                handle: "too/long".to_owned(),
             };
         }
 
-        let parts: Vec<&str> = value.split(":").collect();
+        let parts: Vec<&str> = value.split(':').collect();
         if parts.len() != 2 {
             return Self {
-                namespace: "invalid".to_string(),
-                handle: "not/exactly/two/colons".to_string(),
+                namespace: "invalid".to_owned(),
+                handle: "not/exactly/two/colons".to_owned(),
             };
         }
 
@@ -84,22 +87,22 @@ impl From<&str> for AssetHandle {
 
         if !is_all_ascii_lowercase(namespace) {
             return Self {
-                namespace: "invalid".to_string(),
-                handle: "namespace/isnt/all/lowercase/ascii".to_string(),
+                namespace: "invalid".to_owned(),
+                handle: "namespace/isnt/all/lowercase/ascii".to_owned(),
             };
         }
 
         if !is_valid_handle_part(handle) {
             return Self {
-                namespace: "invalid".to_string(),
-                handle: "handle/has/invalid/part".to_string(),
+                namespace: "invalid".to_owned(),
+                handle: "handle/has/invalid/part".to_owned(),
             };
         }
 
-        return Self {
-            namespace: namespace.to_string(),
-            handle: handle.to_string(),
-        };
+        Self {
+            namespace: namespace.to_owned(),
+            handle: handle.to_owned(),
+        }
     }
 }
 

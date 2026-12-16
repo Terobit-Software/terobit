@@ -29,37 +29,44 @@ impl Transform {
     pub const IDENTITY: Self = todo!();
 
     /// A transform at `(x, y, z)` with no rotation and a scale of one.
-    pub fn from_xyz(x: f32, y: f32, z: f32) -> Self {
+    #[must_use]
+    pub fn from_xyz(_x: f32, _y: f32, _z: f32) -> Self {
         todo!()
     }
 
     /// A transform at `translation` with no rotation and a scale of one.
-    pub fn from_translation(translation: [f32; 3]) -> Self {
+    #[must_use]
+    pub fn from_translation(_translation: [f32; 3]) -> Self {
         todo!()
     }
 
     /// A transform with `rotation` at the origin and a scale of one.
-    pub fn from_rotation(rotation: [f32; 4]) -> Self {
+    #[must_use]
+    pub fn from_rotation(_rotation: [f32; 4]) -> Self {
         todo!()
     }
 
     /// A transform with `scale` at the origin and no rotation.
-    pub fn from_scale(scale: [f32; 3]) -> Self {
+    #[must_use]
+    pub fn from_scale(_scale: [f32; 3]) -> Self {
         todo!()
     }
 
     /// Returns this transform moved to `translation`.
-    pub fn with_translation(self, translation: [f32; 3]) -> Self {
+    #[must_use]
+    pub fn with_translation(self, _translation: [f32; 3]) -> Self {
         todo!()
     }
 
     /// Returns this transform with its rotation replaced by `rotation`.
-    pub fn with_rotation(self, rotation: [f32; 4]) -> Self {
+    #[must_use]
+    pub fn with_rotation(self, _rotation: [f32; 4]) -> Self {
         todo!()
     }
 
     /// Returns this transform with its scale replaced by `scale`.
-    pub fn with_scale(self, scale: [f32; 3]) -> Self {
+    #[must_use]
+    pub fn with_scale(self, _scale: [f32; 3]) -> Self {
         todo!()
     }
 }
