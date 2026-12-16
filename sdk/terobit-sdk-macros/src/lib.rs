@@ -204,6 +204,7 @@
 //! ```
 
 use proc_macro::TokenStream;
+use proc_macro2::{Literal, Span, TokenTree};
 use quote::{quote, ToTokens};
 use syn::{parse_macro_input, DeriveInput, ItemFn, LitStr};
 
@@ -225,6 +226,7 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         quote::format_ident!("__system_{}_meta", fn_name.to_string().to_lowercase());
     let entry_fn_ident =
         quote::format_ident!("__system_{}_entry", fn_name.to_string().to_lowercase());
+    let meta = generate_meta(&input_fn).unwrap();
 
     // 3. Generate the replacement function
     quote! {
@@ -232,7 +234,7 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         #[unsafe(no_mangle)]
         #[doc(hidden)]
         #[cfg(target_arch = "wasm32")]
-        pub static #meta_const_ident: &'static str = "";
+        pub static #meta_const_ident: &'static str = #meta;
 
         #[allow(unsafe_code)]
         #[unsafe(no_mangle)]
@@ -254,6 +256,39 @@ pub fn system(attr: TokenStream, item: TokenStream) -> TokenStream {
         #input_fn
     }
     .into()
+}
+
+/// Builds the metadata for the `#[system]` and returns it as a token stream.
+fn generate_meta(input_fn: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
+    let args = &input_fn.sig.inputs;
+    let name = &input_fn.sig.ident;
+
+    let mut content = String::new();
+
+    content += "abiv 1\n";
+    content += &format!("system {}\n", name.to_string());
+
+    for argument in args {
+        let tokens = argument.to_token_stream();
+        let mut buff = String::new();
+        for token in tokens {
+            match token {
+                TokenTree::Group(group) => {}
+                TokenTree::Ident(ident) => {}
+                TokenTree::Punct(punct) => {
+                    panic!("`{}`", punct.to_string())
+                }
+                TokenTree::Literal(literal) => {
+                    panic!(
+                        "A literal was not expected, but a literal was found: `{}`",
+                        literal.to_string()
+                    )
+                }
+            };
+        }
+    }
+
+    syn::Result::Ok(TokenTree::Literal(Literal::string(&content)).into())
 }
 
 /// Implements `Component` for a struct, using its identifier as the ABI name.
