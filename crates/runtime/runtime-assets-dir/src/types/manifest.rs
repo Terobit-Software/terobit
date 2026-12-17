@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 
 use snafu::{OptionExt, ResultExt};
-use which::Path;
 
 use crate::{
     compiler::build_side_modules,
@@ -101,7 +100,7 @@ impl ManifestV1 for SourceManifestV1 {
             return std::fs::read(&mod_path).ok();
         }
 
-        return None;
+        None
     }
 
     fn from_absolute_path(

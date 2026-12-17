@@ -12,8 +12,8 @@ use crate::RuntimeSandboxResources;
 
 fn load_module(
     handle: &AssetHandle,
-    resources: &mut ResMut<RuntimeSandboxResources>,
-    registry: &ResMut<PackRegistry>,
+    resources: &mut RuntimeSandboxResources,
+    registry: &PackRegistry,
 ) {
     tracing::info!(
         "Loading a module with handle: `{}` into the sandbox",
@@ -64,12 +64,12 @@ fn load_module(
 
 pub(crate) fn new_pack_loaded_observer(
     event: On<PackSuccessfullyLoadedEvent>,
-    registry: ResMut<PackRegistry>,
-    resources: ResMut<RuntimeSandboxResources>,
+    registry: Res<PackRegistry>,
+    mut resources: ResMut<RuntimeSandboxResources>,
 ) {
     let modules = &event.modules;
 
     for module in modules {
-        load_module(&module, &resources, &registry);
+        load_module(module, &mut resources, &registry);
     }
 }
