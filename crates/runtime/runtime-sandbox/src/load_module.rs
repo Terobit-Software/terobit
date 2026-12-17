@@ -20,27 +20,21 @@ fn load_module(
         handle
     );
 
-    let (path, entry) = match registry.resolve_handle_and_entry(handle) {
-        Some(v) => v,
-        None => {
-            error!(
-                "Could not resolve handle to path while loading module, handle was `{}`",
-                handle
-            );
-            return;
-        }
+    let Some((path, entry)) = registry.resolve_handle_and_entry(handle) else {
+        error!(
+            "Could not resolve handle to path while loading module, handle was `{}`",
+            handle
+        );
+        return;
     };
 
-    let data = match entry.source.resolve_path(path) {
-        Some(v) => v,
-        None => {
-            error!(
-                "Could not resolve handle to source while loading module, handle was `{}` and path was `{}`",
-                handle,
-                path.display()
-            );
-            return;
-        }
+    let Some(data) = entry.source.resolve_path(path) else {
+        error!(
+            "Could not resolve handle to source while loading module, handle was `{}` and path was `{}`",
+            handle,
+            path.display()
+        );
+        return;
     };
 
     let module = match wasmtime::Module::from_binary(&resources.engine, &data) {
