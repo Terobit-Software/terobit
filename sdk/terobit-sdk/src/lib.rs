@@ -32,6 +32,31 @@ static VERSION_PATCH: u16 = parse_version_part(env!("CARGO_PKG_VERSION_PATCH"));
 
 #[unsafe(no_mangle)]
 /// Returns the version to the host that the sdk requests.
+///
+/// The name must match `terobit_abi::exports::VERSION_MAJOR_FN`; the test
+/// below checks it.
 pub extern "C" fn __terobit_version_major() -> u16 {
     VERSION_MAJOR
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fails if an exported function is renamed without updating its name in
+    /// `terobit_abi::exports`, since `no_mangle` can't take a const.
+    macro_rules! assert_export_name {
+        ($f:ident, $name:expr) => {{
+            let _ = $f;
+            assert_eq!(stringify!($f), $name);
+        }};
+    }
+
+    #[test]
+    fn version_major_export_matches_abi() {
+        assert_export_name!(
+            __terobit_version_major,
+            terobit_abi::exports::VERSION_MAJOR_FN
+        );
+    }
 }

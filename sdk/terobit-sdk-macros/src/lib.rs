@@ -207,6 +207,7 @@ use proc_macro::TokenStream;
 use proc_macro2::{Literal, TokenTree};
 use quote::quote;
 use syn::{parse_macro_input, DeriveInput, ItemFn, LitStr, Type};
+use terobit_abi::exports;
 
 /// System macro
 #[proc_macro_attribute]
@@ -220,12 +221,26 @@ pub fn system(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let fn_sig = &input_fn.sig;
     let fn_name = &fn_sig.ident;
 
-    let meta_const_ident =
-        quote::format_ident!("__SYSTEM_{}_META_CONST", fn_name.to_string().to_uppercase());
-    let meta_fn_ident =
-        quote::format_ident!("__system_{}_meta", fn_name.to_string().to_lowercase());
-    let entry_fn_ident =
-        quote::format_ident!("__system_{}_entry", fn_name.to_string().to_lowercase());
+    let upper_name = fn_name.to_string().to_uppercase();
+    let lower_name = fn_name.to_string().to_lowercase();
+    let meta_const_ident = quote::format_ident!(
+        "{}{}{}",
+        exports::SYSTEM_META_STATIC_PREFIX,
+        upper_name,
+        exports::SYSTEM_META_STATIC_SUFFIX
+    );
+    let meta_fn_ident = quote::format_ident!(
+        "{}{}{}",
+        exports::SYSTEM_FN_PREFIX,
+        lower_name,
+        exports::SYSTEM_META_FN_SUFFIX
+    );
+    let entry_fn_ident = quote::format_ident!(
+        "{}{}{}",
+        exports::SYSTEM_FN_PREFIX,
+        lower_name,
+        exports::SYSTEM_ENTRY_FN_SUFFIX
+    );
     let (fmt, types) = match generate_meta(&input_fn) {
         Ok(v) => v,
         Err(e) => return e.to_compile_error().into(),

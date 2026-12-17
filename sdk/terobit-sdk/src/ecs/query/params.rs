@@ -53,6 +53,8 @@ impl_query_param_tuple!(A, B, C, D, E, F, G, H);
 
 #[cfg(test)]
 mod tests {
+    use terobit_sdk_macros::Component;
+
     use super::*;
 
     #[derive(Component)]
