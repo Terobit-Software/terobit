@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use snafu::{OptionExt, ResultExt};
+use which::Path;
 
 use crate::{
     compiler::build_side_modules,
@@ -88,8 +89,19 @@ impl ManifestV1 for SourceManifestV1 {
         None
     }
 
-    fn resolve_path(&self, _path: &std::path::Path) -> Option<Vec<u8>> {
-        todo!()
+    fn resolve_path(&self, path: &std::path::Path) -> Option<Vec<u8>> {
+        let true_path = self.root.clone().join(path);
+
+        if true_path.is_file() {
+            return std::fs::read(&true_path).ok();
+        }
+
+        if true_path.is_dir() {
+            let mod_path = true_path.join("module.wasm");
+            return std::fs::read(&mod_path).ok();
+        }
+
+        return None;
     }
 
     fn from_absolute_path(

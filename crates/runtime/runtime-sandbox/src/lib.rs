@@ -25,11 +25,14 @@ impl Plugin for RuntimeSandboxPlugin {
 
         let store = Store::new(&engine, ());
 
+        let linker = wasmtime::Linker::new(&engine);
+
         app.insert_resource(RuntimeSandboxResources {
             config,
             engine,
             store,
             instances: Vec::new(),
+            linker,
         });
 
         // ---- Observers -----
@@ -49,4 +52,6 @@ pub struct RuntimeSandboxResources {
     pub store: wasmtime::Store<()>,
     /// The instances currently registered.
     pub instances: Vec<wasmtime::Instance>,
+    /// The linker.
+    pub linker: wasmtime::Linker<()>,
 }

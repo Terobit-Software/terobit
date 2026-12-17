@@ -38,9 +38,10 @@ impl Plugin for ClientDevPlugin {
                 tracing::warn!("The --dev flag was enabled, but the client was not built with the dev feature. This is likely a release build, so --dev will not work.");
                 return;
             }
+        } else {
+            tracing::info!("Running in regular mode.");
+            return;
         }
-        tracing::info!("Running in regular mode.");
-        return;
 
         // interpreted as "unreachable" since `--features enabled` isnt in code
         // editors
