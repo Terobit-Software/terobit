@@ -1,0 +1,10 @@
+[package]
+name = "terobit-server"
+version.workspace = true
+publish.workspace = true
+edition = "2024"
+
+[dependencies]
+
+[lints]
+workspace = true

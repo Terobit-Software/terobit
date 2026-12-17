@@ -1,0 +1,12 @@
+//! doc
+
+use terobit_sdk::prelude::*;
+
+#[derive(Component)]
+struct TestComponent {
+    pub value: bool,
+}
+
+#[system]
+/// test
+const fn example(query: Query<(&Transform, &mut TestComponent)>, quer1: Query<&TestComponent>) {}

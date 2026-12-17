@@ -59,14 +59,14 @@ Contains build targets for the project.
 
 ## Binaries
 
-### Client (terobit_client)
-Runs and parses .client.tbpk files. Not started. See [README](bins/terobit_client/README.md).
+### Client (terobit-client)
+Runs and parses .client.tbpk files. Not started. See [README](bins/terobit-client/README.md).
 
-### Editor (terobit_editor)
-Runs, parses, edits, and creates .tbpk files. The main editing suite for Terobit realms. Not started. See [README](bins/terobit_editor/README.md).
+### Editor (terobit-editor)
+Runs, parses, edits, and creates .tbpk files. The main editing suite for Terobit realms. Not started. See [README](bins/terobit-editor/README.md).
 
-### Server (terobit_server)
-Runs .server.tbpk files, and handles client connections for realm servers. Not started. See [README](bins/terobit_server/README.md).
+### Server (terobit-server)
+Runs .server.tbpk files, and handles client connections for realm servers. Not started. See [README](bins/terobit-server/README.md).
 
 ## Editing
 For those who edit this repo, please read [CONVENTIONS](CONVENTIONS.md) to read about rules and conventions set in place.

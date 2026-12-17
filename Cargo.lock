@@ -1579,12 +1579,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
-name = "client_dev"
+name = "client-dev"
 version = "0.1.0"
 dependencies = [
  "bevy",
  "clap",
- "runtime_assets",
+ "runtime-assets",
  "tracing",
 ]
 
@@ -1656,6 +1656,27 @@ name = "const-fnv1a-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32b13ea120a812beba79e34316b3942a857c86ec1593cb34f27bb28272ce2cca"
+
+[[package]]
+name = "const_format"
+version = "0.2.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3decb4d6965448659923544a634a0571ba44cede4e11ef15a5a317126840454"
+dependencies = [
+ "const_format_proc_macros",
+ "konst",
+]
+
+[[package]]
+name = "const_format_proc_macros"
+version = "0.2.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "941b570269a642506f08cb5b688c04bfa6cfd41a26f8bcdc49db8fd00c0ab659"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "unicode-xid",
+]
 
 [[package]]
 name = "const_panic"
@@ -2782,6 +2803,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "konst"
+version = "0.2.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "128133ed7824fcd73d6e7b17957c5eb7bacb885649bd8c69708b2331a10bcefb"
+dependencies = [
+ "konst_macro_rules",
+]
+
+[[package]]
+name = "konst_macro_rules"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
+
+[[package]]
 name = "lalrpop-util"
 version = "0.23.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3009,6 +3045,9 @@ dependencies = [
 [[package]]
 name = "mod1"
 version = "0.1.0"
+dependencies = [
+ "terobit-sdk",
+]
 
 [[package]]
 name = "mod2"
@@ -3953,18 +3992,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "runtime_assets"
+name = "runtime-assets"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "runtime_assets_dir",
- "runtime_assets_pack",
+ "runtime-assets-dir",
+ "runtime-assets-pack",
  "snafu",
  "tracing",
 ]
 
 [[package]]
-name = "runtime_assets_dir"
+name = "runtime-assets-dir"
 version = "0.1.0"
 dependencies = [
  "bevy",
@@ -3976,21 +4015,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "runtime_assets_pack"
+name = "runtime-assets-pack"
 version = "0.1.0"
 dependencies = [
- "runtime_assets_dir",
+ "runtime-assets-dir",
 ]
 
 [[package]]
-name = "runtime_core"
+name = "runtime-core"
 version = "0.1.0"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
-name = "runtime_logging"
+name = "runtime-logging"
 version = "0.1.0"
 dependencies = [
  "snafu",
@@ -4000,24 +4039,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "runtime_render"
+name = "runtime-render"
 version = "0.1.0"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
-name = "runtime_sandbox"
+name = "runtime-sandbox"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "runtime_assets",
+ "runtime-assets",
  "tracing",
  "wasmtime",
 ]
 
 [[package]]
-name = "runtime_window"
+name = "runtime-window"
 version = "0.1.0"
 dependencies = [
  "bevy",
@@ -4134,9 +4173,9 @@ checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -4144,18 +4183,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4400,29 +4439,48 @@ dependencies = [
 ]
 
 [[package]]
-name = "terobit_client"
+name = "terobit-abi"
+version = "0.1.0"
+
+[[package]]
+name = "terobit-client"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "client_dev",
- "runtime_assets",
- "runtime_core",
- "runtime_logging",
- "runtime_render",
- "runtime_sandbox",
- "runtime_window",
+ "client-dev",
+ "runtime-assets",
+ "runtime-core",
+ "runtime-logging",
+ "runtime-render",
+ "runtime-sandbox",
+ "runtime-window",
 ]
 
 [[package]]
-name = "terobit_editor"
+name = "terobit-editor"
 version = "0.1.0"
 
 [[package]]
-name = "terobit_sdk"
+name = "terobit-sdk"
 version = "0.1.0"
+dependencies = [
+ "const_format",
+ "terobit-abi",
+ "terobit-sdk-macros",
+]
 
 [[package]]
-name = "terobit_server"
+name = "terobit-sdk-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "terobit-abi",
+]
+
+[[package]]
+name = "terobit-server"
 version = "0.1.0"
 
 [[package]]
