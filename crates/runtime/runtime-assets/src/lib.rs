@@ -7,3 +7,13 @@ pub use plugins::*;
 
 mod events;
 pub use events::*;
+
+pub mod assets_dir {
+    #[allow(unused)]
+    pub use runtime_assets_dir::*;
+}
+
+pub mod assets_pack {
+    #[allow(unused)]
+    pub use runtime_assets_pack::*;
+}

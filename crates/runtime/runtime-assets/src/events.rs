@@ -5,7 +5,7 @@ use bevy::{
     prelude::{Commands, Event, On},
 };
 use runtime_assets_dir::{
-    types::{ManifestLoadInfoV1, ManifestSideV1, ManifestV1, SourceManifestV1},
+    types::{AssetHandle, ManifestLoadInfoV1, ManifestSideV1, ManifestV1, SourceManifestV1},
     PackRegistry,
 };
 
@@ -45,8 +45,9 @@ pub fn requested_load_pack_from_path(
         match source {
             Ok(v) => {
                 let namespace = v.toml.package.namespace.clone();
+                let modules = v.list_modules();
                 match registry.insert_entry(v) {
-                    Ok(()) => commands.trigger(PackSuccessfullyLoadedEvent { namespace }),
+                    Ok(()) => commands.trigger(PackSuccessfullyLoadedEvent { namespace, modules }),
                     Err(e) => tracing::error!("{}", snafu::Report::from_error(e)),
                 }
             }
@@ -62,4 +63,7 @@ pub fn requested_load_pack_from_path(
 pub struct PackSuccessfullyLoadedEvent {
     /// Namespace this pack or source reserves.
     pub namespace: String,
+
+    /// Modules which this pack contains.
+    pub modules: Vec<AssetHandle>,
 }

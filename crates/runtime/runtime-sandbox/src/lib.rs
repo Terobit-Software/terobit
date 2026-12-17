@@ -3,6 +3,8 @@
 use bevy::prelude::{Plugin, Resource};
 use wasmtime::{Config, Engine, Store};
 
+use crate::load_module::new_pack_loaded_observer;
+
 mod load_module;
 
 /// Plugin for handling sandboxing of modules. Must be added AFTER
@@ -29,6 +31,10 @@ impl Plugin for RuntimeSandboxPlugin {
             store,
             instances: Vec::new(),
         });
+
+        // ---- Observers -----
+
+        app.add_observer(new_pack_loaded_observer);
     }
 }
 
