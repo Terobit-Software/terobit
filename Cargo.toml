@@ -38,7 +38,7 @@ tracing-appender = { version = "0.2.6" }
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 # for finding the python executable
 which = { version = "8.0.7" }
-wasmtime = { version = "51.0.1"}
+wasmtime = { version = "51.0.2"}
 # proc-macro deps for terobit-sdk-macros
 syn = { version = "3.0.10", features = ["full"] }
 quote = { version = "1.0.47" }
