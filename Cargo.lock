@@ -4051,6 +4051,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "runtime-assets",
+ "terobit-abi",
  "tracing",
  "wasmtime",
 ]

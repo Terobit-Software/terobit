@@ -261,16 +261,16 @@ pub fn system(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
     // 3. Generate the replacement function
     quote! {
-        #[allow(unsafe_code)]
-        #[unsafe(no_mangle)]
+        // Defined on every target so the copied component types type-check (and
+        // stay active in rust-analyzer) on the host; only wasm exports it.
+        #[allow(unsafe_code, dead_code)]
+        #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
         #[doc(hidden)]
-        #[cfg(target_arch = "wasm32")]
         pub static #meta_const_ident: &'static str = ::terobit_sdk::const_format::formatcp!(#fmt, #(#args),*);
 
-        #[allow(unsafe_code)]
-        #[unsafe(no_mangle)]
+        #[allow(unsafe_code, dead_code)]
+        #[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
         #[doc(hidden)]
-        #[cfg(target_arch = "wasm32")]
         pub extern "C" fn #meta_fn_ident() -> u64 {
             (#meta_const_ident.as_ptr() as u64) << 32 | (#meta_const_ident.len() as u64)
         }

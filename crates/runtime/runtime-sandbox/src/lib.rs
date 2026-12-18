@@ -31,7 +31,7 @@ impl Plugin for RuntimeSandboxPlugin {
             config,
             engine,
             store,
-            instances: Vec::new(),
+            entries: Vec::new(),
             linker,
         });
 
@@ -39,6 +39,16 @@ impl Plugin for RuntimeSandboxPlugin {
 
         app.add_observer(new_pack_loaded_observer);
     }
+}
+
+/// Represents a singular module entry. Contains system names, metadata for
+/// sytems, and more.
+pub struct ModuleEntry {
+    /// The `wasmtime::Instance` that this module represents.
+    instance: wasmtime::Instance,
+    /// The names of each system. System entrypoints are at
+    /// `__system_[name]_entry` as defined in the ABI.
+    system_names: Vec<String>,
 }
 
 /// Resources that the sandbox depends on, mostly Wasmtime structs.
@@ -51,7 +61,7 @@ pub struct RuntimeSandboxResources {
     /// State and store. Holds all instances/modules.
     pub store: wasmtime::Store<()>,
     /// The instances currently registered.
-    pub instances: Vec<wasmtime::Instance>,
+    pub entries: Vec<ModuleEntry>,
     /// The linker.
     pub linker: wasmtime::Linker<()>,
 }

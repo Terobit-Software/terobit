@@ -8,7 +8,7 @@ use runtime_assets::{
 };
 use tracing::error;
 
-use crate::RuntimeSandboxResources;
+use crate::{ModuleEntry, RuntimeSandboxResources};
 
 fn load_module(
     handle: &AssetHandle,
@@ -45,6 +45,16 @@ fn load_module(
         }
     };
 
+    let systems = module
+        .exports()
+        .filter_map(|v| {
+            v.name()
+                .strip_prefix(terobit_abi::exports::SYSTEM_FN_PREFIX)?
+                .strip_suffix(terobit_abi::exports::SYSTEM_META_FN_SUFFIX)
+                .map(str::to_owned)
+        })
+        .collect::<Vec<String>>();
+
     let instance = match resources.linker.instantiate(&mut resources.store, &module) {
         Ok(v) => v,
         Err(e) => {
@@ -53,7 +63,12 @@ fn load_module(
         }
     };
 
-    resources.instances.push(instance);
+    let entry = ModuleEntry {
+        instance,
+        system_names: systems,
+    };
+
+    resources.entries.push(entry);
 }
 
 pub(crate) fn new_pack_loaded_observer(
