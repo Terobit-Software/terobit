@@ -278,7 +278,7 @@ pub fn system(_attr: TokenStream, item: TokenStream) -> TokenStream {
         #[allow(unsafe_code)]
         #[unsafe(no_mangle)]
         #[doc(hidden)]
-        #[cfg(target_arch = "wasm32")]
+        //#[cfg(target_arch = "wasm32")]
         pub extern "C" fn #entry_fn_ident() {
             //#fn_name()
         }
