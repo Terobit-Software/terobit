@@ -106,13 +106,14 @@ fn find_python() -> String {
                 .output();
 
             if let Ok(out) = output
-                && out.status.success() {
-                    let real_path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-                    if !real_path.is_empty() {
-                        tracing::info!("Found python path, lives at `{}`", real_path);
-                        return real_path;
-                    }
+                && out.status.success()
+            {
+                let real_path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                if !real_path.is_empty() {
+                    tracing::info!("Found python path, lives at `{}`", real_path);
+                    return real_path;
                 }
+            }
         }
     }
 

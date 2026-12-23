@@ -203,6 +203,8 @@
 //! msgw custom PlayerHit 0
 //! ```
 
+use std::collections::HashSet;
+
 use proc_macro::TokenStream;
 use proc_macro2::{Literal, TokenTree};
 use quote::quote;
@@ -482,6 +484,32 @@ fn generate_meta(input_fn: &ItemFn) -> syn::Result<(proc_macro2::TokenStream, Ve
                 ))
             }
         }
+    }
+
+    // Define each component once. The Nth `component` line gets its size and
+    // alignment from the Nth custom type, so both must be removed together.
+    // Components are compared by name only, so `a::Health` and `b::Health` count
+    // as the same one.
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut lines = content.split('\n').collect::<Vec<&str>>();
+    let mut component_idx = 0;
+    let mut custom_types_to_remove: Vec<usize> = Vec::new();
+    lines.retain(|v| {
+        if v.starts_with("component") {
+            let idx = component_idx;
+            component_idx += 1;
+            if seen.insert(v) {
+                return true;
+            }
+            custom_types_to_remove.push(idx);
+            return false;
+        }
+        true
+    });
+    content = lines.join("\n");
+    // Each removal shifts the later types down by one.
+    for (removed, idx) in custom_types_to_remove.into_iter().enumerate() {
+        custom_types.remove(idx - removed);
     }
 
     syn::Result::Ok((
