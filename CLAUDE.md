@@ -1,3 +1,4 @@
-IMPORTANT/REQUIRED:
+IMPORTANT/REQUIRED: follow everything in these files.
 
-READ: [AGENTS.md](AGENTS.md).
+@AGENTS.md
+@CONVENTIONS.md
