@@ -199,3 +199,161 @@ pub fn init_logging(first_name: &'static str, last_name: &'static str) -> Option
 
     guard
 }
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use tracing::Level;
+
+    use super::*;
+
+    // Names and folders
+
+    #[test]
+    fn log_file_name_is_lowercase() {
+        assert_eq!(log_file_name("Terobit", "Client"), "terobit-client.log");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_log_directory_keeps_capitalization() {
+        let user = std::env::var("USER").unwrap();
+        assert_eq!(
+            get_log_directory("Terobit", "Client").unwrap(),
+            PathBuf::from(format!("/Users/{user}/Library/Logs/Terobit/Client"))
+        );
+    }
+
+    #[test]
+    fn a_missing_variable_is_named_in_the_error() {
+        let e = env("TEROBIT_TEST_NEVER_SET").unwrap_err();
+        assert!(e.to_string().contains("TEROBIT_TEST_NEVER_SET"), "{e}");
+        assert!(matches!(e, LoggingError::MissingEnv { .. }));
+    }
+
+    // Levels
+
+    /// Whether `$target` logs at `$level` with this `RUST_LOG`.
+    macro_rules! logs {
+        ($rust_log:expr, $target:literal, $level:expr) => {{
+            let subscriber = tracing_subscriber::registry().with(level_filter_from($rust_log));
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::enabled!(target: $target, $level)
+            })
+        }};
+    }
+
+    #[test]
+    fn default_level_is_info() {
+        assert!(logs!(None, "runtime_assets", Level::INFO));
+        assert!(!logs!(None, "runtime_assets", Level::DEBUG));
+    }
+
+    #[test]
+    fn empty_rust_log_is_info() {
+        assert!(logs!(Some(""), "runtime_assets", Level::INFO));
+        assert!(!logs!(Some(""), "runtime_assets", Level::DEBUG));
+    }
+
+    #[test]
+    fn rust_log_can_raise_everything() {
+        assert!(logs!(Some("trace"), "runtime_assets", Level::TRACE));
+    }
+
+    #[test]
+    fn rust_log_can_raise_one_target() {
+        let v = Some("runtime_assets=debug");
+        assert!(logs!(v, "runtime_assets", Level::DEBUG));
+        assert!(!logs!(v, "runtime_assets", Level::TRACE));
+        assert!(!logs!(v, "something_else", Level::DEBUG));
+    }
+
+    #[test]
+    fn only_bad_directives_fall_back_to_info() {
+        for bad in ["runtime_assets=loud", "=====", "a=b=c"] {
+            assert!(logs!(Some(bad), "runtime_assets", Level::INFO), "`{bad}`");
+            assert!(!logs!(Some(bad), "runtime_assets", Level::DEBUG), "`{bad}`");
+        }
+    }
+
+    #[test]
+    fn bad_directives_do_not_affect_good_ones() {
+        let v = Some("nope=loud,runtime_assets=debug");
+        assert!(logs!(v, "runtime_assets", Level::DEBUG));
+    }
+
+    // `init_logging` sets process-wide state and reads the environment, so
+    // these run in a child process. Without the variables the log directory
+    // can't be found, so no real log file is ever touched.
+
+    const CHILD: &str = "TEROBIT_LOGGING_TEST_CHILD";
+
+    /// Reruns the named test as the child and returns what it printed.
+    fn run_child(test: &str) -> String {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("tests::{test}"), "--nocapture"])
+            .env(CHILD, "1")
+            .env_remove("RUST_LOG")
+            .env_remove("USER")
+            .env_remove("HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("LOCALAPPDATA")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "child failed:\n{text}");
+        text
+    }
+
+    fn is_child() -> bool {
+        std::env::var_os(CHILD).is_some()
+    }
+
+    #[test]
+    fn without_a_log_directory_it_warns_and_uses_the_terminal() {
+        if is_child() {
+            assert!(init_logging("Terobit", "Test").is_none());
+            tracing::info!("still logging");
+            return;
+        }
+        let text = run_child("without_a_log_directory_it_warns_and_uses_the_terminal");
+        assert!(text.contains("WARN"), "{text}");
+        assert!(
+            text.contains("environment variable"),
+            "should say why:\n{text}"
+        );
+        assert!(text.contains("still logging"), "{text}");
+    }
+
+    #[test]
+    fn a_second_init_does_not_fail() {
+        if is_child() {
+            let _ = init_logging("Terobit", "Test");
+            let _ = init_logging("Terobit", "Test");
+            tracing::info!("still logging");
+            return;
+        }
+        let text = run_child("a_second_init_does_not_fail");
+        assert!(text.contains("already set"), "{text}");
+        assert!(text.contains("still logging"), "{text}");
+    }
+
+    #[test]
+    fn panics_are_logged_with_message_and_location() {
+        if is_child() {
+            let _ = init_logging("Terobit", "Test");
+            assert!(std::panic::catch_unwind(|| panic!("boom {}", 42)).is_err());
+            return;
+        }
+        let text = run_child("panics_are_logged_with_message_and_location");
+        let line = text
+            .lines()
+            .find(|l| l.contains("A PANIC occurred"))
+            .unwrap_or_else(|| panic!("the panic wasn't logged:\n{text}"));
+        assert!(line.contains("ERROR"), "{line}");
+        assert!(line.contains("boom 42"), "{line}");
+        assert!(line.contains("lib.rs:"), "{line}");
+    }
+}

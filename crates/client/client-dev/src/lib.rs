@@ -60,3 +60,52 @@ impl Plugin for ClientDevPlugin {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once(&"terobit-client").chain(args))
+    }
+
+    #[test]
+    fn everything_is_off_by_default() {
+        let cli = parse(&[]).unwrap();
+        assert!(!cli.dev);
+        assert!(cli.pack.is_none());
+    }
+
+    #[test]
+    fn dev_has_a_long_and_short_flag() {
+        assert!(parse(&["--dev"]).unwrap().dev);
+        assert!(parse(&["-d"]).unwrap().dev);
+    }
+
+    #[test]
+    fn pack_has_a_long_and_short_flag() {
+        for flag in ["--pack", "-p"] {
+            let cli = parse(&["--dev", flag, "/some/pack"]).unwrap();
+            assert_eq!(cli.pack.as_deref(), Some(Path::new("/some/pack")));
+        }
+    }
+
+    #[test]
+    fn pack_keeps_spaces_in_the_path() {
+        let cli = parse(&["--dev", "--pack", "/a dir/pack"]).unwrap();
+        assert_eq!(cli.pack.as_deref(), Some(Path::new("/a dir/pack")));
+    }
+
+    #[test]
+    fn pack_needs_a_path() {
+        assert!(parse(&["--dev", "--pack"]).is_err());
+    }
+
+    #[test]
+    fn unknown_arguments_are_errors() {
+        assert!(parse(&["--nope"]).is_err());
+        assert!(parse(&["stray"]).is_err());
+    }
+}

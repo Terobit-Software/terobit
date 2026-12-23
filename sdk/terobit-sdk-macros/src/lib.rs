@@ -768,4 +768,169 @@ mod tests {
         let f = parse_fn(&format!("fn {}() {{}}", "a".repeat(65)));
         assert!(generate_meta(&f).is_err());
     }
+
+    // Query shapes
+
+    #[test]
+    fn nested_tuples_flatten_in_order() {
+        let f: ItemFn = parse_quote! {
+            fn example(q: Query<((&Transform, &mut Health), &Mana)>) {}
+        };
+        let m = meta(&f);
+        let l = query_lines(&m.fmt);
+        assert_param(&l, 3, "read", "builtin", "Transform");
+        assert_param(&l, 4, "write", "custom", "Health");
+        assert_param(&l, 5, "read", "custom", "Mana");
+        assert_eq!(m.types, vec!["Health", "Mana"]);
+    }
+
+    // Each custom component is defined once per system, however often it's used
+
+    #[test]
+    fn component_shared_by_two_queries_is_defined_once() {
+        let f: ItemFn = parse_quote! {
+            fn example(a: Query<(&Transform, &mut Health)>, b: Query<&Health>) {}
+        };
+        let m = meta(&f);
+        assert_eq!(component_lines(&m.fmt), vec!["component Health {} {}"]);
+        assert_eq!(m.types, vec!["Health"]);
+    }
+
+    #[test]
+    fn removing_duplicates_keeps_the_other_components() {
+        let f: ItemFn = parse_quote! {
+            fn example(a: Query<(&Health, &Mana)>, b: Query<(&Mana, &Name, &Health)>) {}
+        };
+        let m = meta(&f);
+        let mut names: Vec<&str> = component_lines(&m.fmt)
+            .iter()
+            .filter_map(|l| l.split_whitespace().nth(1))
+            .collect();
+        assert_eq!(names, m.types, "each line needs its own type, in order");
+        names.sort_unstable();
+        assert_eq!(names, vec!["Health", "Mana", "Name"]);
+    }
+
+    #[test]
+    fn a_shared_component_stays_in_every_query() {
+        let f: ItemFn = parse_quote! {
+            fn example(a: Query<&mut Health>, b: Query<&Health>) {}
+        };
+        let m = meta(&f);
+        let l = query_lines(&m.fmt);
+        assert_param(&l, 3, "write", "custom", "Health");
+        assert_param(&l, 6, "read", "custom", "Health");
+    }
+
+    #[test]
+    fn a_path_to_query_is_still_a_query() {
+        let f: ItemFn = parse_quote! { fn example(q: ecs::query::Query<&Transform>) {} };
+        assert!(query_lines(&meta(&f).fmt).contains(&"query 0"));
+    }
+
+    #[test]
+    fn every_query_is_closed() {
+        let f: ItemFn = parse_quote! {
+            fn example(a: Query<&Health>, b: Query<&Transform>, c: Query<(&Mana, &Name)>) {}
+        };
+        let m = meta(&f);
+        let l = query_lines(&m.fmt);
+        let opened = l.iter().filter(|l| l.starts_with("query ")).count();
+        let closed = l.iter().filter(|l| **l == "endquery").count();
+        assert_eq!((opened, closed), (3, 3), "unexpected meta:\n{}", m.fmt);
+    }
+
+    #[test]
+    fn query_without_generics_is_an_error() {
+        let f: ItemFn = parse_quote! { fn example(q: Query) {} };
+        assert!(generate_meta(&f).is_err());
+    }
+
+    #[test]
+    fn query_of_an_owned_component_is_an_error() {
+        let f: ItemFn = parse_quote! { fn example(q: Query<Health>) {} };
+        assert!(generate_meta(&f).is_err());
+    }
+
+    #[test]
+    fn query_of_a_reference_to_a_non_component_is_an_error() {
+        let f: ItemFn = parse_quote! { fn example(q: Query<&[u8]>) {} };
+        assert!(generate_meta(&f).is_err());
+    }
+
+    #[test]
+    fn self_param_is_an_error() {
+        let f: ItemFn = parse_quote! { fn example(&self) {} };
+        assert!(generate_meta(&f).is_err());
+    }
+
+    #[test]
+    fn reference_param_is_an_error_not_a_panic() {
+        let f: ItemFn = parse_quote! { fn example(q: &Query<&Transform>) {} };
+        assert!(generate_meta(&f).is_err());
+    }
+
+    #[test]
+    fn tuple_param_is_an_error_not_a_panic() {
+        let f: ItemFn = parse_quote! { fn example(q: (u32, u32)) {} };
+        assert!(generate_meta(&f).is_err());
+    }
+
+    // Parameters from the format docs that aren't implemented yet
+
+    #[test]
+    fn commands_param_opts_in_once() {
+        let f: ItemFn = parse_quote! { fn example(c: Commands) {} };
+        let m = meta(&f);
+        assert_eq!(
+            query_lines(&m.fmt),
+            vec!["abiv 1", "system example", "commands"]
+        );
+    }
+
+    #[test]
+    fn res_param_requests_the_resource() {
+        let f: ItemFn = parse_quote! { fn example(score: Res<Score>) {} };
+        let m = meta(&f);
+        assert!(
+            query_lines(&m.fmt).contains(&"res custom Score"),
+            "unexpected meta:\n{}",
+            m.fmt
+        );
+    }
+
+    #[test]
+    fn message_reader_param_has_an_id_and_defines_its_event() {
+        let f: ItemFn = parse_quote! { fn example(hits: MessageReader<PlayerHit>) {} };
+        let m = meta(&f);
+        let l = query_lines(&m.fmt);
+        assert!(
+            l.contains(&"msgr custom PlayerHit 0"),
+            "unexpected meta:\n{}",
+            m.fmt
+        );
+        assert!(
+            l.contains(&"event PlayerHit {} {}"),
+            "unexpected meta:\n{}",
+            m.fmt
+        );
+    }
+
+    /// The docs disagree on whether `msgw` takes an id, so it isn't checked.
+    #[test]
+    fn message_writer_param_defines_its_event() {
+        let f: ItemFn = parse_quote! { fn example(hits: MessageWriter<PlayerHit>) {} };
+        let m = meta(&f);
+        let l = query_lines(&m.fmt);
+        assert!(
+            l.iter().any(|l| l.starts_with("msgw custom PlayerHit")),
+            "unexpected meta:\n{}",
+            m.fmt
+        );
+        assert!(
+            l.contains(&"event PlayerHit {} {}"),
+            "unexpected meta:\n{}",
+            m.fmt
+        );
+    }
 }

@@ -14,6 +14,7 @@ use std::fmt::Display;
 /// |     |`0-9`|
 /// |     |`-` or `_`|
 /// |     |`.`|
+/// |     |`/`|
 ///
 /// There should be exactly ONE `:`, only between `namespace` and `handle`.
 ///
@@ -78,7 +79,7 @@ impl From<&str> for AssetHandle {
 
         fn is_valid_handle_part(s: &str) -> bool {
             s.chars().all(|c| {
-                c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_' || c == '-' || c == '/'
+                c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_' || c == '-' || c == '/' || c == '.'
             })
         }
 
