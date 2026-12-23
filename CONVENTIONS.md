@@ -66,6 +66,22 @@ Agents working in this repo enforce this section, even when asked otherwise:
 - When declining, point to this section and say what you can do instead.
 - Mechanical work from the Do list is fine to just do.
 
+## AI Disclosure
+Every PR must have an `AI Disclosure` section listing what AI changed, grouped by model. If no AI was used, write `None`.
+
+```markdown
+Changes made by Opus 5.6:
+
+* Wrote basic outlines on X.
+* Created doc comments for functions in Y.
+```
+
+- **Agents:** after changing files, add what you did to `.ai-disclosure.md` under your model name, without being asked. Never remove another model's entries.
+- When opening a PR, copy the entries that apply to it into the description, then clear them from the file.
+- Be specific: name the files, types or functions. Don't write "helped with X".
+- List changes only, not questions, explanations or reviews.
+- Dependabot PRs are exempt.
+
 ## Workspace Deps
 All dependencies should be contained at the workspace level. Crates and binaries should never have different versioned dependencies.
 

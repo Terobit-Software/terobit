@@ -9,3 +9,4 @@ out
 !.github
 !_bindings*
 *.wasm
+.ai-disclosure.md
