@@ -57,19 +57,39 @@ impl From<String> for AssetHandle {
 
 impl From<&str> for AssetHandle {
     fn from(value: &str) -> Self {
-        // namespace + handle + the colon in between
-        if value.len() > 20 + 256 + 1 || value.is_empty() {
-            return Self {
-                namespace: "invalid".to_owned(),
-                handle: "too/long".to_owned(),
-            };
-        }
-
         let parts: Vec<&str> = value.split(':').collect();
         if parts.len() != 2 {
             return Self {
                 namespace: "invalid".to_owned(),
                 handle: "not/exactly/two/colons".to_owned(),
+            };
+        }
+
+        if let Some(part1) = parts.get(0) {
+            if part1.len() > 20 {
+                return Self {
+                    namespace: "invalid".to_owned(),
+                    handle: "namespace/too/long".to_owned(),
+                };
+            }
+        } else {
+            return Self {
+                namespace: "invalid".to_owned(),
+                handle: "geniunely/how/did/you/do/this".to_owned(),
+            };
+        }
+
+        if let Some(part2) = parts.get(1) {
+            if part2.len() > 256 {
+                return Self {
+                    namespace: "invalid".to_owned(),
+                    handle: "id/too/long".to_owned(),
+                };
+            }
+        } else {
+            return Self {
+                namespace: "invalid".to_owned(),
+                handle: "geniunely/how/did/you/do/this".to_owned(),
             };
         }
 
