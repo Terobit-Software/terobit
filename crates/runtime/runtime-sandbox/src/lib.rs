@@ -6,6 +6,7 @@ use wasmtime::{Config, Engine, Store};
 use crate::load_module::new_pack_loaded_observer;
 
 mod load_module;
+mod system_meta;
 
 /// Plugin for handling sandboxing of modules. Must be added AFTER
 /// `RuntimeAssetsPlugin` and `RuntimeCorePlugins`.
