@@ -1,4 +1,6 @@
 ## Summary
 
-## AI Disclosure
-<!-- Copy from .ai-disclosure.md, or write "None". -->
+<details>
+<summary>AI Usage</summary>
+<!-- paste `.ai-disclosure.md` here, or `None` if it is empty -->
+</details>
