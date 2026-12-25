@@ -78,7 +78,10 @@ Changes made by Opus 5.6:
 
 - **Agents:** after changing files, add what you did to `.ai-disclosure.md` under your model name, without being asked. Never remove another model's entries.
 - When opening a PR, copy the entries that apply to it into the description, then clear them from the file.
+- When opening a PR, check each entry against later commits to the same files. Reword entries that a human has since changed, and drop ones where nothing from the AI is left.
 - Be specific: name the files, types or functions. Don't write "helped with X".
+- Start each entry with the short hash of the commit it landed in, or `[uncommitted]` if it isn't committed yet.
+- **Agents:** before adding an entry, replace any `[uncommitted]` tags whose changes have since been committed. Use `git log -- <file>` to find the hash.
 - List changes only, not questions, explanations or reviews.
 - Dependabot PRs are exempt.
 

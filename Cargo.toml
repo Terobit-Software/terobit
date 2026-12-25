@@ -7,6 +7,7 @@ members = [
     "bins/terobit-server",
     "crates/runtime/runtime-assets",
     "crates/runtime/runtime-core",
+    "crates/runtime/runtime-consts",
     "crates/runtime/runtime-assets-dir",
     "crates/runtime/runtime-assets-pack",
     "crates/runtime/runtime-render",
@@ -51,6 +52,7 @@ zstd = { version = "0.14.6" }
 runtime-assets = { path = "crates/runtime/runtime-assets" }
 runtime-assets-dir = { path = "crates/runtime/runtime-assets-dir" }
 runtime-assets-pack = { path = "crates/runtime/runtime-assets-pack" }
+runtime-consts = { path = "crates/runtime/runtime-consts" }
 runtime-core = { path = "crates/runtime/runtime-core" }
 runtime-render = { path = "crates/runtime/runtime-render" }
 runtime-window = { path = "crates/runtime/runtime-window" }

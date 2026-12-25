@@ -10,6 +10,7 @@ runtime-assets.workspace = true
 tracing.workspace = true
 wasmtime.workspace = true
 terobit-abi.workspace = true
+runtime-consts.workspace = true
 
 [lints]
 workspace = true

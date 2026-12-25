@@ -4020,6 +4020,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "runtime-consts"
+version = "0.1.0"
+
+[[package]]
 name = "runtime-core"
 version = "0.1.0"
 dependencies = [
@@ -4049,6 +4053,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "runtime-assets",
+ "runtime-consts",
  "terobit-abi",
  "tracing",
  "wasmtime",

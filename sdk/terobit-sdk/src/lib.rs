@@ -22,20 +22,20 @@ const fn parse_version_part(part: &str) -> u16 {
 }
 
 /// The major version that this module requests, from `Cargo.toml`.
-static VERSION_MAJOR: u16 = parse_version_part(env!("CARGO_PKG_VERSION_MAJOR"));
+static VERSION_MAJOR: i32 = parse_version_part(env!("CARGO_PKG_VERSION_MAJOR")) as i32;
 
 /// The minor version that this module requests, from `Cargo.toml`.
-static VERSION_MINOR: u16 = parse_version_part(env!("CARGO_PKG_VERSION_MINOR"));
+static VERSION_MINOR: i32 = parse_version_part(env!("CARGO_PKG_VERSION_MINOR")) as i32;
 
 /// The patch version that this module requests, from `Cargo.toml`.
-static VERSION_PATCH: u16 = parse_version_part(env!("CARGO_PKG_VERSION_PATCH"));
+static VERSION_PATCH: i32 = parse_version_part(env!("CARGO_PKG_VERSION_PATCH")) as i32;
 
 #[unsafe(no_mangle)]
 /// Returns the version to the host that the sdk requests.
 ///
 /// The name must match `terobit_abi::exports::VERSION_MAJOR_FN`; the test
 /// below checks it.
-pub extern "C" fn __terobit_version_major() -> u16 {
+pub extern "C" fn __terobit_version_major() -> i32 {
     VERSION_MAJOR
 }
 

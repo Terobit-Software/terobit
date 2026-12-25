@@ -6,6 +6,7 @@ use runtime_assets::{
     assets_dir::{types::AssetHandle, PackRegistry},
     PackSuccessfullyLoadedEvent,
 };
+use runtime_consts::sandbox::loading::MODULE_ABI_SUPPORT;
 use tracing::error;
 
 use crate::{ModuleEntry, RuntimeSandboxResources};
@@ -63,12 +64,42 @@ fn load_module(
         }
     };
 
+    let major_v: i32 = match instance
+        .get_typed_func(&mut resources.store, terobit_abi::exports::VERSION_MAJOR_FN)
+    {
+        Ok(func) => match func.call(&mut resources.store, ()) {
+            Ok(v) => v,
+            Err(e) => {
+                error!("Failed to call abi function, error {e}");
+                return;
+            }
+        },
+        Err(e) => {
+            error!("Failed to get typed func for abi, error {e}");
+            return;
+        }
+    };
+
+    if !MODULE_ABI_SUPPORT.contains(&major_v) {
+        error!(
+            "Abi version is outside of range of `{:?}`, expected value of 1, found {}",
+            MODULE_ABI_SUPPORT, major_v
+        );
+        return;
+    }
+
     let entry = ModuleEntry {
         instance,
         system_names: systems,
     };
 
     resources.entries.push(entry);
+
+    tracing::info!(
+        "Module with handle: `{}` and abi version: `{}` successfully loaded into the sandbox",
+        handle,
+        major_v
+    );
 }
 
 pub(crate) fn new_pack_loaded_observer(

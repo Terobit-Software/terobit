@@ -1,0 +1,8 @@
+[package]
+name = "runtime-consts"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
