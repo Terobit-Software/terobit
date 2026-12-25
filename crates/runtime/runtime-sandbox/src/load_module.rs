@@ -82,7 +82,7 @@ fn load_module(
 
     if !MODULE_ABI_SUPPORT.contains(&major_v) {
         error!(
-            "Abi version is outside of range of `{:?}`, expected value of 1, found {}",
+            "Abi version is outside of range of `{:?}`, expected value within range, found {}",
             MODULE_ABI_SUPPORT, major_v
         );
         return;
@@ -201,20 +201,55 @@ mod tests {
         out
     }
 
+    /// Encodes an `i32.const` operand, which wasm stores as signed LEB128.
+    fn sleb128(mut n: i32) -> Vec<u8> {
+        let mut out = Vec::new();
+        loop {
+            let byte = n.to_le_bytes()[0] & 0x7f;
+            n >>= 7;
+            let sign_bit_set = byte & 0x40 != 0;
+            if (n == 0 && !sign_bit_set) || (n == -1 && sign_bit_set) {
+                out.push(byte);
+                return out;
+            }
+            out.push(byte | 0x80);
+        }
+    }
+
     /// A valid wasm module with one empty function, exported under every name.
-    fn wasm(exports: &[&str]) -> Vec<u8> {
-        let mut names = vec![len(exports.len())];
-        for name in exports {
+    /// With a version, it also exports a version function returning it.
+    fn wasm_with_version(version: Option<i32>, exports: &[&str]) -> Vec<u8> {
+        let mut functions: Vec<(&str, u8)> = exports.iter().map(|name| (*name, 0)).collect();
+        if version.is_some() {
+            functions.push((terobit_abi::exports::VERSION_MAJOR_FN, 1));
+        }
+
+        let mut names = vec![len(functions.len())];
+        for (name, index) in functions {
             names.push(len(name.len()));
             names.extend(name.as_bytes());
-            names.extend([0, 0]); // function 0
+            names.extend([0, index]);
         }
+
+        let mut version_body = vec![0, 0x41]; // no locals, i32.const
+        version_body.extend(sleb128(version.unwrap_or_default()));
+        version_body.push(0x0b);
+        let mut code = vec![2, 2, 0, 0x0b]; // two bodies, the first is empty
+        code.push(len(version_body.len()));
+        code.extend(version_body);
+
         let mut out = b"\0asm\x01\0\0\0".to_vec();
-        out.extend(section(1, &[1, 0x60, 0, 0])); // type: () -> ()
-        out.extend(section(3, &[1, 0])); // function 0 has type 0
+        // type 0: () -> (), type 1: () -> i32
+        out.extend(section(1, &[2, 0x60, 0, 0, 0x60, 0, 1, 0x7f]));
+        out.extend(section(3, &[2, 0, 1])); // function n has type n
         out.extend(section(7, &names));
-        out.extend(section(10, &[1, 2, 0, 0x0b])); // empty body
+        out.extend(section(10, &code));
         out
+    }
+
+    /// A module with a supported version, exporting every name.
+    fn wasm(exports: &[&str]) -> Vec<u8> {
+        wasm_with_version(Some(*MODULE_ABI_SUPPORT.start()), exports)
     }
 
     /// A valid wasm module importing a function the host doesn't provide.
@@ -287,7 +322,6 @@ mod tests {
     #[test]
     fn exports_that_are_not_systems_are_ignored() {
         let data = wasm(&[
-            "__terobit_version_major",
             "__system_only_entry",
             "other_meta",
             "add",
@@ -317,6 +351,36 @@ mod tests {
     #[test]
     fn a_module_with_an_unknown_import_is_not_registered() {
         assert!(load_one(Some(wasm_with_missing_import())).is_empty());
+    }
+
+    #[test]
+    fn every_supported_version_is_registered() {
+        for version in MODULE_ABI_SUPPORT {
+            let data = wasm_with_version(Some(version), &["__system_a_meta"]);
+            assert_eq!(load_one(Some(data)), [["a"]], "version {version}");
+        }
+    }
+
+    #[test]
+    fn a_version_below_the_supported_range_is_not_registered() {
+        for version in [MODULE_ABI_SUPPORT.start() - 1, i32::MIN] {
+            let data = wasm_with_version(Some(version), &["__system_a_meta"]);
+            assert!(load_one(Some(data)).is_empty(), "version {version}");
+        }
+    }
+
+    #[test]
+    fn a_version_above_the_supported_range_is_not_registered() {
+        for version in [MODULE_ABI_SUPPORT.end() + 1, i32::MAX] {
+            let data = wasm_with_version(Some(version), &["__system_a_meta"]);
+            assert!(load_one(Some(data)).is_empty(), "version {version}");
+        }
+    }
+
+    #[test]
+    fn a_module_without_a_version_is_not_registered() {
+        let data = wasm_with_version(None, &["__system_a_meta"]);
+        assert!(load_one(Some(data)).is_empty());
     }
 
     #[test]
