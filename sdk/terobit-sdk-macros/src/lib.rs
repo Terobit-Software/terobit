@@ -155,9 +155,9 @@
 //! commands
 //! ```
 //!
-//! ## Message Reader/Writer: `<msgr|msgw> <builtin|custom> <ChannelName/EventName> <msgr_id>`
+//! ## Message Reader/Writer: `<msgr|msgw> <builtin|custom> <ChannelName/EventName> <msgr_id|msgw_id>`
 //! - Adds access to a message reader or writer for events.
-//! - `msgr_id` is a u8 integer for ONLY `msgr`.
+//! - `<msgr_id|msgw_id>` is the u8 id of the reader or writer.
 //! - `<ChannelName/EventName>` is the name of the channel or event that this
 //!   reader or writer subscribes to.
 //!

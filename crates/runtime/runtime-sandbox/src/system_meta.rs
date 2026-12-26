@@ -110,9 +110,10 @@ pub struct SystemMessageReader {
 }
 
 /// A message writer requested by a system:
-/// `msgw <builtin|custom> <ChannelName/EventName>`. Unlike a reader, it has no
-/// id.
+/// `msgw <builtin|custom> <ChannelName/EventName> <msgw_id>`.
 pub struct SystemMessageWriter {
+    /// Id of the writer.
+    id: u8,
     /// Where the event is defined.
     ty: SystemComponentType,
     /// Name of the channel or event this writer sends to.
